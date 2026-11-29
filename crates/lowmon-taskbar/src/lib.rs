@@ -40,6 +40,8 @@ pub struct Grid {
     pub rows: [Vec<Line>; 2],
     /// Hücre metni sütunun sağına yaslanır (AI); değilse sola (sistem ızgarası)
     pub right: bool,
+    /// Satırların solunda sağlayıcı simgesi (Claude ışın yıldızı), 0xRRGGBB (ADR-0045)
+    pub icon: Option<u32>,
 }
 
 impl Grid {
@@ -48,6 +50,14 @@ impl Grid {
         Self {
             rows: [vec![a], vec![b]],
             right: true,
+            icon: None,
+        }
+    }
+
+    pub fn with_icon(self, rgb: u32) -> Self {
+        Self {
+            icon: Some(rgb),
+            ..self
         }
     }
 }

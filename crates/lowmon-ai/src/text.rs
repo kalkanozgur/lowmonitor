@@ -56,8 +56,8 @@ pub enum Msg {
 pub fn t(lang: Lang, m: Msg) -> &'static str {
     use Msg::*;
     let (en, tr) = match m {
-        Session => ("Session", "Oturum"),
-        Week => ("Week", "Hafta"),
+        Session => ("S", "S"),
+        Week => ("W", "W"),
         OAuthNoLogin => (
             "OAuth: not signed in to Claude Code",
             "OAuth: Claude Code girişi yok",
@@ -113,7 +113,7 @@ pub fn remaining(lang: Lang, secs: i64) -> String {
     }
 }
 
-/// Taskbar satırları: "Oturum %23 · 2s14dk" / "Hafta %41 · 3g05s".
+/// Taskbar satırları: "S %23 · 2s14dk" / "W %41 · 3g05s" (S = oturum, W = hafta; ADR-0045).
 pub fn lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
     let one = |label, w: &Option<Window>| match w {
         None => format!("{} —", t(lang, label)),
@@ -148,13 +148,10 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            lines(&s, now, Lang::En),
-            ["Session 23% · 2h14m", "Week 81% · 3d05h"]
-        );
+        assert_eq!(lines(&s, now, Lang::En), ["S 23% · 2h14m", "W 81% · 3d05h"]);
         assert_eq!(
             lines(&s, now, Lang::Tr),
-            ["Oturum %23 · 2s14dk", "Hafta %81 · 3g05s"]
+            ["S %23 · 2s14dk", "W %81 · 3g05s"]
         );
         let s = Snapshot {
             seven_day: Some(Window {
@@ -163,7 +160,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(lines(&s, now, Lang::En), ["Session —", "Week 10% · —"]);
+        assert_eq!(lines(&s, now, Lang::En), ["S —", "W 10% · —"]);
         assert_eq!(remaining(Lang::Tr, -5), "0dk");
         assert_eq!(remaining(Lang::En, 12 * 60 + 59), "12m");
     }

@@ -305,7 +305,16 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
         let col_gap = scale(10, dpi);
-        let w = cols.iter().sum::<i32>() + col_gap * (cols.len() as i32 - 1).max(0) + 2 * pad;
+        // simge: iki satır yüksekliğinin ~%90'ı kare, metnin solunda
+        let (isz, igap) = match grid.icon {
+            Some(_) => ((1.8 * lh).round() as i32, scale(5, dpi)),
+            None => (0, 0),
+        };
+        let w = cols.iter().sum::<i32>()
+            + col_gap * (cols.len() as i32 - 1).max(0)
+            + 2 * pad
+            + isz
+            + igap;
         let h = h.max(1);
 
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -343,7 +352,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         GdipGraphicsClear(g.0, 0x0100_0000);
         let y0 = ((h as f32 - 2.0 * lh) / 2.0).max(0.0);
         for (r, (row, cells)) in text.iter().zip(&grid.rows).enumerate() {
-            let mut x = pad;
+            let mut x = pad + isz + igap;
             for (c, (t, cell)) in row.iter().zip(cells).enumerate() {
                 let mut brush: *mut GpSolidFill = null_mut();
                 GdipCreateSolidFill(0xFF00_0000 | cell.rgb, &mut brush);
@@ -364,6 +373,36 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                     brush.0,
                 );
                 x += cols[c] + col_gap;
+            }
+        }
+        if let Some(rgb) = grid.icon {
+            // 8 yuvarlak uçlu ışın (Claude yıldızı)
+            GdipSetSmoothingMode(g.0, SmoothingModeAntiAlias);
+            let mut pen = null_mut();
+            GdipCreatePen1(
+                0xFF00_0000 | rgb,
+                (isz as f32 / 8.0).max(1.0),
+                UnitPixel,
+                &mut pen,
+            );
+            let pen = Gp(pen, GdipDeletePen);
+            GdipSetPenStartCap(pen.0, LineCapRound);
+            GdipSetPenEndCap(pen.0, LineCapRound);
+            let (cx, cy, r) = (
+                pad as f32 + isz as f32 / 2.0,
+                h as f32 / 2.0,
+                isz as f32 / 2.0,
+            );
+            for k in 0..8 {
+                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                GdipDrawLine(
+                    g.0,
+                    pen.0,
+                    cx + 0.2 * r * c,
+                    cy + 0.2 * r * s,
+                    cx + 0.92 * r * c,
+                    cy + 0.92 * r * s,
+                );
             }
         }
         drop(g); // flush → bits
