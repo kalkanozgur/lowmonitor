@@ -175,7 +175,10 @@ pub fn set_ai_key(text: &str, key: &str, value: &str) -> String {
     let line = format!("{key} = {value}");
     let mut out: Vec<String> = text.lines().map(str::to_owned).collect();
     let is_header = |l: &str| l.trim_start().starts_with('[');
-    let Some(start) = out.iter().position(|l| l.trim() == "[ai]") else {
+    let Some(start) = out.iter().position(|l| {
+        let t = l.trim();
+        t == "[ai]" || t.starts_with("[ai] ") || t.starts_with("[ai]\t") || t.starts_with("[ai]#")
+    }) else {
         if !out.last().is_none_or(|l| l.is_empty()) {
             out.push(String::new());
         }
@@ -409,6 +412,12 @@ bubble = true
 mode = 1
 bubble = true
 "
+        );
+        assert_eq!(
+            set_ai_key("[ai] # not\nx = 1\n", "mode", "1")
+                .matches("[ai]")
+                .count(),
+            1
         );
     }
 

@@ -434,7 +434,7 @@ fn menu(hwnd: HWND) {
             ai::ID_HOOK_DEL => ai::hooks(hwnd, false),
             ai::ID_VIEW_SIDE => ai::set_view(hwnd, lowmon_taskbar::AiMode::Side),
             ai::ID_VIEW_ROT => ai::set_view(hwnd, lowmon_taskbar::AiMode::Rotate),
-            id @ ai::ID_PROV..=52 => {
+            id @ ai::ID_PROV..=ai::ID_PROV_LAST => {
                 ai::toggle_provider(hwnd, lowmon_taskbar::Provider::ALL[id - ai::ID_PROV]);
             }
             ID_LOG => open_notepad(hwnd, &lowmon_deck::config_path().with_file_name("deck.log")),
@@ -625,8 +625,8 @@ fn update_menu() -> HMENU {
             MF_STRING | check_flag(prefs::update_check()),
             ID_UPDATE_AUTO,
             wide(tr(
-                "Otomatik denetle (açılışta ve 24 saatte bir)",
-                "Check automatically (at startup and every 24 hours)",
+                "Otomatik denetle (yalnız yeni 1.x sürümleri; açılışta, 24 saatte bir)",
+                "Check automatically (new 1.x releases only; at startup, every 24 h)",
             ))
             .as_ptr(),
         );

@@ -42,6 +42,7 @@ pub const ID_VIEW_SIDE: usize = 28;
 pub const ID_VIEW_ROT: usize = 29;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
 pub const ID_PROV: usize = 50;
+pub const ID_PROV_LAST: usize = ID_PROV + Provider::ALL.len() - 1;
 const TICK_MS: u32 = 30_000;
 /// AI bloğu: sistem ızgarasının (`sys::BLOCK` = 0) solunda.
 const BLOCK: usize = 1;
@@ -113,7 +114,7 @@ pub fn start(hwnd: HWND) {
     if providers.is_empty() {
         providers.push(Provider::Claude);
     }
-    let (mode, rotate_ms) = (tb.ai.mode, tb.ai.rotate_sec.max(2) * 1000);
+    let (mode, rotate_ms) = (tb.ai.mode, tb.ai.rotate_sec.max(2).saturating_mul(1000));
     let blocks = if mode == AiMode::Side {
         providers.len()
     } else {

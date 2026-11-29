@@ -307,7 +307,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         let col_gap = scale(10, dpi);
         // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
         let (isz, igap) = match grid.icon {
-            Some(_) => ((1.1 * lh).round() as i32, scale(5, dpi)),
+            Some(_) => (((1.1 * lh).round() as i32).min(h.max(1)), scale(5, dpi)),
             None => (0, 0),
         };
         let w = cols.iter().sum::<i32>()
