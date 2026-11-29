@@ -299,13 +299,19 @@ pub fn render() {
         });
         BAR.with_borrow_mut(|b| {
             let Some(b) = b else { return };
-            let Some(s) = st.snapshot.as_ref().filter(|_| SHOW.get()) else {
+            if !SHOW.get() {
                 b.hide(BLOCK);
                 return;
-            };
+            }
+            // Veri hiç yoksa boş anlık görüntü: "… —" satırları, hep gri (ADR-0045)
+            let empty = Default::default();
+            let s = st.snapshot.as_ref().unwrap_or(&empty);
+            let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
             let [t1, t2] = text::lines(s, now, cfg.language);
-            let (v1, v2) = usage::levels(s, now, &cfg.colors, st.stale(now, cfg.refresh_sec));
+            let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
             let light = lowmon_taskbar::light_theme();
+            // Claude simgesi: renksiz, metin rengi; eski/veri yokken gri
+            let icon = color(if stale { Level::Dim } else { Level::Normal }, light);
             b.show(
                 BLOCK,
                 Grid::lines([
@@ -317,7 +323,8 @@ pub fn render() {
                         text: t2,
                         rgb: color(v2, light),
                     },
-                ]),
+                ])
+                .with_icon(icon),
             );
         });
     });
@@ -677,6 +684,17 @@ mod tests {
         assert_eq!(color(Level::Normal, true), 0x1A1A1A);
         assert_eq!(color(Level::Critical, true), 0xE5484D);
         assert_eq!(color(Level::Dim, false), 0x9A9A9A);
+    }
+
+    #[test]
+    fn empty_is_dim() {
+        let s = lowmon_ai::api::Snapshot::default();
+        let cfg = Config::default();
+        assert_eq!(
+            usage::levels(&s, 0, &cfg.colors, true),
+            (Level::Dim, Level::Dim)
+        );
+        assert_eq!(text::lines(&s, 0, text::Lang::En), ["S —", "W —"]);
     }
 
     #[test]

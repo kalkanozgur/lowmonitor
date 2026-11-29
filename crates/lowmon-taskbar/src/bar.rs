@@ -305,7 +305,16 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
         let col_gap = scale(10, dpi);
-        let w = cols.iter().sum::<i32>() + col_gap * (cols.len() as i32 - 1).max(0) + 2 * pad;
+        // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
+        let (isz, igap) = match grid.icon {
+            Some(_) => ((1.1 * lh).round() as i32, scale(5, dpi)),
+            None => (0, 0),
+        };
+        let w = cols.iter().sum::<i32>()
+            + col_gap * (cols.len() as i32 - 1).max(0)
+            + 2 * pad
+            + isz
+            + igap;
         let h = h.max(1);
 
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -343,7 +352,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         GdipGraphicsClear(g.0, 0x0100_0000);
         let y0 = ((h as f32 - 2.0 * lh) / 2.0).max(0.0);
         for (r, (row, cells)) in text.iter().zip(&grid.rows).enumerate() {
-            let mut x = pad;
+            let mut x = pad + isz + igap;
             for (c, (t, cell)) in row.iter().zip(cells).enumerate() {
                 let mut brush: *mut GpSolidFill = null_mut();
                 GdipCreateSolidFill(0xFF00_0000 | cell.rgb, &mut brush);
@@ -368,6 +377,34 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         }
         drop(g); // flush → bits
         drop(bitmap);
+        if let Some(rgb) = grid.icon {
+            // Claude kıvılcımı: 64×64 alfa maskesi, alan ortalamasıyla isz×isz'e indirilir ve
+            // PARGB (önceden çarpılmış) olarak doğrudan DIB'e yazılır.
+            const MASK: &[u8; 64 * 64] = include_bytes!("claude.a8");
+            let px = bits.cast::<u32>();
+            let (y0, ch) = ((h - isz) / 2, |sh: u32| (rgb >> sh & 0xFF) as f32);
+            for dy in 0..isz {
+                for dx in 0..isz {
+                    let (sx0, sy0) = (dx * 64 / isz, dy * 64 / isz);
+                    let (sx1, sy1) = (
+                        (((dx + 1) * 64 / isz).max(sx0 + 1)),
+                        ((dy + 1) * 64 / isz).max(sy0 + 1),
+                    );
+                    let (mut sum, mut n) = (0u32, 0u32);
+                    for sy in sy0..sy1.min(64) {
+                        for sx in sx0..sx1.min(64) {
+                            sum += MASK[(sy * 64 + sx) as usize] as u32;
+                            n += 1;
+                        }
+                    }
+                    let a = sum as f32 / (255.0 * n.max(1) as f32);
+                    let q = |c: f32| (c * a).round() as u32;
+                    let v = q(255.0) << 24 | q(ch(16)) << 16 | q(ch(8)) << 8 | q(ch(0));
+                    // (pad+dx, y0+dy) bitmap sınırları içinde (w ≥ pad + isz, h ≥ isz); üstteki SAFETY geçerli
+                    *px.add(((y0 + dy) * w + pad + dx) as usize) = v;
+                }
+            }
+        }
         Some(img)
     }
 }

@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Değişti
+- AI taskbar göstergesi hep görünür: veri yoksa gri `S —` / `W —` (`[ai] enabled = false` hâlâ gizler); etiketler `S` / `W` (TR + EN); satırların solunda Claude kıvılcım simgesi (renksiz: canlıyken metin rengi, eski/veri yokken gri) (ADR-0045)
 
 ## [1.4.0] - 2026-11-27
 Telefondan PC güç komutları (LowDeck), AI balonu solması, tray ikon paleti, servis bellek düzeltmesi.

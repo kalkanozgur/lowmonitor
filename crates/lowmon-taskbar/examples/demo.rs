@@ -25,11 +25,11 @@ fn lines(n: u32) -> [Line; 2] {
     };
     [
         Line {
-            text: format!("Oturum %{} · 2s14dk", 23 + n),
+            text: format!("S %{} · 2s14dk", 23 + n),
             rgb: if n % 2 == 1 { 0xF0A030 } else { fg },
         },
         Line {
-            text: "Hafta %64 · 3g05s".into(),
+            text: "W %64 · 3g05s".into(),
             rgb: if n % 3 == 2 { 0xE5484D } else { fg },
         },
     ]
@@ -110,6 +110,7 @@ fn main() {
                     row(["CPU: 63 °C", "GPU: 44 °C", "HDD: 35 °C", "↓: 22.6 KB/s"]),
                 ],
                 right: false,
+                icon: None,
             },
         );
         bar.show(1, Grid::lines(lines(0)));
