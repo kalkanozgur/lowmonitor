@@ -40,7 +40,7 @@ pub struct Grid {
     pub rows: [Vec<Line>; 2],
     /// Hücre metni sütunun sağına yaslanır (AI); değilse sola (sistem ızgarası)
     pub right: bool,
-    /// Satırların solunda sağlayıcı simgesi (Claude ışın yıldızı), 0xRRGGBB (ADR-0045)
+    /// Satırların solunda sağlayıcı simgesi (Claude kıvılcımı, `claude.a8` maskesi), 0xRRGGBB (ADR-0045)
     pub icon: Option<u32>,
 }
 

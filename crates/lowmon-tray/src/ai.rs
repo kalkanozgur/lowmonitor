@@ -310,12 +310,8 @@ pub fn render() {
             let [t1, t2] = text::lines(s, now, cfg.language);
             let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
             let light = lowmon_taskbar::light_theme();
-            // Claude simgesi: canlıyken marka rengi, eski/veri yokken gri
-            let icon = if stale {
-                color(Level::Dim, light)
-            } else {
-                0xD97757
-            };
+            // Claude simgesi: renksiz, metin rengi; eski/veri yokken gri
+            let icon = color(if stale { Level::Dim } else { Level::Normal }, light);
             b.show(
                 BLOCK,
                 Grid::lines([

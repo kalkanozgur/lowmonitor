@@ -305,9 +305,9 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
         let col_gap = scale(10, dpi);
-        // simge: iki satır yüksekliğinin ~%90'ı kare, metnin solunda
+        // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
         let (isz, igap) = match grid.icon {
-            Some(_) => ((1.8 * lh).round() as i32, scale(5, dpi)),
+            Some(_) => ((1.1 * lh).round() as i32, scale(5, dpi)),
             None => (0, 0),
         };
         let w = cols.iter().sum::<i32>()
@@ -375,38 +375,36 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                 x += cols[c] + col_gap;
             }
         }
-        if let Some(rgb) = grid.icon {
-            // 8 yuvarlak uçlu ışın (Claude yıldızı)
-            GdipSetSmoothingMode(g.0, SmoothingModeAntiAlias);
-            let mut pen = null_mut();
-            GdipCreatePen1(
-                0xFF00_0000 | rgb,
-                (isz as f32 / 8.0).max(1.0),
-                UnitPixel,
-                &mut pen,
-            );
-            let pen = Gp(pen, GdipDeletePen);
-            GdipSetPenStartCap(pen.0, LineCapRound);
-            GdipSetPenEndCap(pen.0, LineCapRound);
-            let (cx, cy, r) = (
-                pad as f32 + isz as f32 / 2.0,
-                h as f32 / 2.0,
-                isz as f32 / 2.0,
-            );
-            for k in 0..8 {
-                let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-                GdipDrawLine(
-                    g.0,
-                    pen.0,
-                    cx + 0.2 * r * c,
-                    cy + 0.2 * r * s,
-                    cx + 0.92 * r * c,
-                    cy + 0.92 * r * s,
-                );
-            }
-        }
         drop(g); // flush → bits
         drop(bitmap);
+        if let Some(rgb) = grid.icon {
+            // Claude kıvılcımı: 64×64 alfa maskesi, alan ortalamasıyla isz×isz'e indirilir ve
+            // PARGB (önceden çarpılmış) olarak doğrudan DIB'e yazılır.
+            const MASK: &[u8; 64 * 64] = include_bytes!("claude.a8");
+            let px = bits.cast::<u32>();
+            let (y0, ch) = ((h - isz) / 2, |sh: u32| (rgb >> sh & 0xFF) as f32);
+            for dy in 0..isz {
+                for dx in 0..isz {
+                    let (sx0, sy0) = (dx * 64 / isz, dy * 64 / isz);
+                    let (sx1, sy1) = (
+                        (((dx + 1) * 64 / isz).max(sx0 + 1)),
+                        ((dy + 1) * 64 / isz).max(sy0 + 1),
+                    );
+                    let (mut sum, mut n) = (0u32, 0u32);
+                    for sy in sy0..sy1.min(64) {
+                        for sx in sx0..sx1.min(64) {
+                            sum += MASK[(sy * 64 + sx) as usize] as u32;
+                            n += 1;
+                        }
+                    }
+                    let a = sum as f32 / (255.0 * n.max(1) as f32);
+                    let q = |c: f32| (c * a).round() as u32;
+                    let v = q(255.0) << 24 | q(ch(16)) << 16 | q(ch(8)) << 8 | q(ch(0));
+                    // (pad+dx, y0+dy) bitmap sınırları içinde (w ≥ pad + isz, h ≥ isz); üstteki SAFETY geçerli
+                    *px.add(((y0 + dy) * w + pad + dx) as usize) = v;
+                }
+            }
+        }
         Some(img)
     }
 }
