@@ -71,16 +71,13 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// Token / anahtar içeren satırları çıkarır; `user` geçen yerleri maskeler.
+/// Sır *değeri* taşıyabilen satırları çıkarır (`token = …`, `Authorization: …`, `sk-ant-…`);
+/// "OAuth token yenilendi" gibi yalnız sözcük geçen satırlar kalır. `user` geçen yerleri maskeler.
 fn redact(text: &str, user: &str) -> String {
     let mut out: Vec<String> = text
         .lines()
         .map(|l| {
-            let low = l.to_ascii_lowercase();
-            if ["token", "secret", "password", "sessionkey"]
-                .iter()
-                .any(|k| low.contains(k))
-            {
+            if secret_line(l) {
                 "<gizli satır çıkarıldı>".to_string()
             } else {
                 l.to_string()
@@ -94,6 +91,28 @@ fn redact(text: &str, user: &str) -> String {
     } else {
         joined.replace(user, "<kullanıcı>")
     }
+}
+
+fn secret_line(l: &str) -> bool {
+    let low = l.to_ascii_lowercase();
+    let key = [
+        "token",
+        "secret",
+        "password",
+        "sessionkey",
+        "authorization",
+        "bearer",
+        "api_key",
+        "apikey",
+    ];
+    // anahtar sözcük + hemen ardından `=` / `:` (değer ataması) ya da bilinen sır biçimleri
+    let assigned = key.iter().any(|k| {
+        low.match_indices(k).any(|(i, _)| {
+            let rest = low[i + k.len()..].trim_start_matches(['"', '\'', ' ']);
+            rest.starts_with('=') || rest.starts_with(':')
+        })
+    });
+    assigned || low.contains("sk-ant-") || low.contains("eyj") || low.contains("bearer ")
 }
 
 fn file(path: &std::path::Path) -> String {
@@ -243,6 +262,18 @@ pub fn copy_to_clipboard(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_harmless_token_words() {
+        let t = "ai: OAuth token yenilendi
+ai: sorgu başarısız: OAuth: token süresi dolmuş
+Authorization: Bearer abc
+x sk-ant-oat01-zzz
+api_key=\"q\"";
+        let r = redact(t, "");
+        assert!(r.contains("OAuth token yenilendi") && r.contains("token süresi dolmuş"));
+        assert!(!r.contains("abc") && !r.contains("zzz") && !r.contains("\"q\""));
+    }
 
     #[test]
     fn redacts_secrets_and_user() {

@@ -49,8 +49,7 @@ impl Store {
 
     fn write(&self, name: &str, data: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
-        // shortcut: atomik değil (tmp + rename yok); yarım yazılmış dosya DPAPI'de reddedilir → token'lar yeniden eşleştirilir
-        fs::write(self.dir.join(name), dpapi(data, true)?)
+        lowmon_core::fs::write_atomic(&self.dir.join(name), &dpapi(data, true)?)
     }
 
     /// Yeni 6 haneli kod; öncekini geçersiz kılar.

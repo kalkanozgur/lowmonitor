@@ -47,8 +47,8 @@
   - Faz 2 canlı doğrulanmadı: explorer yeniden başlatma, bildirim alanı genişleyince yeniden konum, açık tema, gösterge tıkları gerçek fareyle
 
 ## Kısayollar (`shortcut:` borcu)
-- Firewall kuralı portu sabit 47800; `tokens.bin` atomik değil; istemcisiz `/v1/info` ağ thread'ini ≤ 1 örnek bloklar
-- state.bin atomik yazılmıyor; anahtar bellekten silinmiyor (zeroize yok)
+- Firewall kuralı portu sabit 47800; istemcisiz `/v1/info` ağ thread'ini ≤ 1 örnek bloklar
+- Anahtar bellekten silinmiyor (zeroize yok)
 - ~~Export yazıcının bellekteki son ≤ 60 s'sini içermiyor~~ → M4 flush (döngü ≤ 1 s içinde, 3 s zaman aşımı); QueryRange hâlâ son ≤ 60 s'siz (her kullanıcı tetikleyebileceği için flush yok)
 - Tray ikonu sabit 16 px (DPI); menüden autostart kayıt hatası sessiz
 - `install.ps1`: farklı admin hesabıyla yükseltilirse HKCU/`%APPDATA%` (autostart, UiExe temizliği, deck.toml portu) o hesabınki

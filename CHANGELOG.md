@@ -4,6 +4,9 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ## [Unreleased]
 ### Eklendi
 - AI göstergesi sağlayıcı altyapısı (ADR-0046): `taskbar.toml` `[ai]` `providers` (varsayılan `["claude"]`), `mode` (`side` yan yana / `rotate` dönüşümlü), `rotate_sec`; tray menüsü "AI kullanımı ▸" altında görünüm ve Claude / Codex / Gemini onay kutuları. Codex ve Gemini veri okuyucusu henüz yok (gri `S —` / `W —`, ADR-0047)
+### Düzeltildi
+- Tanılama raporu maskelemesi daraldı: yalnız sır *değeri* taşıyabilen satırlar çıkar (`token = …`, `Authorization`, `Bearer`, `sk-ant-`); "OAuth token yenilendi" gibi satırlar artık raporda kalır (ADR-0043)
+- `tokens.bin` ve servis `state.bin` atomik yazılır (geçici dosya + `ReplaceFileW`, ortak `lowmon-core::fs::write_atomic`)
 ### Değişti
 - `lowmon-ui` Canlı/geçmiş metinleri taskbar biçimine geçti: hız `22.6 KB/s` (K/M/G kalktı), ağ `↑: … ↓: …`, yüzdeler `15 %`, RAM `88 %  (7.1 / 16 GB)`; hız biçimi ortak `lowmon-core::fmt::rate`
 - AI taskbar göstergesi hep görünür: veri yoksa gri `S —` / `W —` (`[ai] enabled = false` hâlâ gizler); etiketler `S` / `W` (TR + EN); satırların solunda Claude kıvılcım simgesi (renksiz: canlıyken metin rengi, eski/veri yokken gri) (ADR-0045)

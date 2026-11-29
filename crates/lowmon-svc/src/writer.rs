@@ -337,8 +337,10 @@ fn save_state(root: &Path, seg: &Segment) -> io::Result<()> {
         blocks,
         prev: prev.to_vec(),
     };
-    // shortcut: atomik değil (yaz-yeniden adlandır yok); bozuk state.bin → Gap(Integrity), veri kaybı yok
-    fs::write(root.join("state").join("state.bin"), st.encode())
+    // ReplaceFileW hedefin (ayrı) ACL'ini korur; yarım yazım state.bin'i bozmaz.
+    // shortcut: dizinde geçici dosya açma yetkisi yoksa eski düz yazıma düşer (servis ACL'i gerçek kurulumda doğrulanmadı)
+    let (path, data) = (root.join("state").join("state.bin"), st.encode());
+    lowmon_core::fs::write_atomic(&path, &data).or_else(|_| fs::write(&path, &data))
 }
 
 #[cfg(test)]
