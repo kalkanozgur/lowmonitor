@@ -1,6 +1,6 @@
 # ADR-0046: AI sağlayıcıları — yerleşim ve sağlayıcı arayüzü
 - Tarih: 2026-11-29
-- Durum: Taslak (kullanıcı onayı bekliyor)
+- Durum: Kabul (kullanıcı, 2026-11-29: "Onaylıyorum, kodla"); uygulandı, canlı denendi
 - İlgili: ADR-0045 (hep görünür, S/W, simge), ADR-0032 (AI taskbar), ADR-0047 (Codex / Gemini veri kaynakları)
 
 ## Bağlam
@@ -14,6 +14,11 @@ AI bloğu yalnız Claude'u gösteriyor (`lowmon-ai`). Codex ve Gemini (Antigravi
    - `rotate` — tek blok, sağlayıcılar `rotate_sec` (varsayılan 8) aralıkla dönüşür; sol tık tüm sağlayıcıların raporunu açar
 4. **Etkinlik**: `[ai] providers = ["claude"]` (varsayılan yalnız Claude). Listede olmayan sağlayıcı çizilmez, sorgulanmaz. Tray menüsünde her biri onay kutusudur.
 5. **Kapsam dışı**: etkinlik balonu (ADR-0034) yalnız Claude Code hook'larıyla kalır; deck/telefon `TOPIC_AI` Claude'da kalır (sağlayıcı alanı ayrı ADR).
+
+## Uygulama notları
+- Menü seçimleri `taskbar.toml` `[ai]` anahtarlarını yerinde değiştirir (`lowmon_taskbar::set_ai_key`; yorumlar korunur), sonra gösterge yeniden kurulur. Son açık sağlayıcı kapatılamaz; boş liste `claude`a düşer.
+- Maskesi olmayan sağlayıcı (Codex, Gemini) simge yerine baş harfle çizilir; veri okuyucusu yoksa gri `S —` / `W —`.
+- Etkinlik balonu ilk bloğa bağlı kalır.
 
 ## Sonuçlar
 - (+) Yeni sağlayıcı = bir okuyucu + bir simge maskesi; yerleşim kodu değişmez.

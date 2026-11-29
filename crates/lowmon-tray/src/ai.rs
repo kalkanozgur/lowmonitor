@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line};
+use lowmon_taskbar::{AiMode, Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -14,8 +14,8 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, HMENU, KillTimer, MB_ICONERROR, MB_ICONINFORMATION,
-        MB_ICONWARNING, MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, PostMessageW, SetTimer,
-        WM_APP,
+        MB_ICONWARNING, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, PostMessageW,
+        SetTimer, WM_APP,
     },
 };
 
@@ -26,6 +26,8 @@ pub const TIMER: usize = 0xA1;
 pub const TIMER_BUBBLE: usize = 0xA3;
 /// Balonu `FADE_AFTER_MS` sonra soldurur ("bekliyor" hariç), sonra `FADE_STEP_MS` adımlarla
 pub const TIMER_FADE: usize = 0xA4;
+/// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
+pub const TIMER_ROT: usize = 0xA5;
 const FADE_AFTER_MS: u32 = 10_000;
 const FADE_STEP_MS: u32 = 30;
 pub const ID_NOW: usize = 20;
@@ -36,6 +38,10 @@ pub const ID_KEY_DEL: usize = 24;
 pub const ID_REPORT: usize = 25;
 pub const ID_HOOK_SET: usize = 26;
 pub const ID_HOOK_DEL: usize = 27;
+pub const ID_VIEW_SIDE: usize = 28;
+pub const ID_VIEW_ROT: usize = 29;
+/// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
+pub const ID_PROV: usize = 50;
 const TICK_MS: u32 = 30_000;
 /// AI bloğu: sistem ızgarasının (`sys::BLOCK` = 0) solunda.
 const BLOCK: usize = 1;
@@ -55,6 +61,11 @@ thread_local! {
     static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// `[ai] bubble`
     static BUBBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// `[ai] providers` / `mode` (ADR-0046); `start` sonrası boş olmaz (Claude'a düşer)
+    static PROVIDERS: RefCell<Vec<Provider>> = const { RefCell::new(Vec::new()) };
+    static MODE: std::cell::Cell<AiMode> = const { std::cell::Cell::new(AiMode::Side) };
+    /// `rotate` modunda sıradaki sağlayıcı
+    static ROT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
@@ -98,7 +109,30 @@ pub fn start(hwnd: HWND) {
     BUBBLE.set(tb.ai.bubble);
     OWNER.set(hwnd as usize);
     let sys = tb.sys;
-    let monitors = [sys.monitor, tb.ai.monitor]; // sıra: sys::BLOCK, BLOCK
+    let mut providers = tb.ai.providers.clone();
+    if providers.is_empty() {
+        providers.push(Provider::Claude);
+    }
+    let (mode, rotate_ms) = (tb.ai.mode, tb.ai.rotate_sec.max(2) * 1000);
+    let blocks = if mode == AiMode::Side {
+        providers.len()
+    } else {
+        1
+    };
+    // sıra: sys::BLOCK, sonra sağlayıcı blokları (BLOCK..)
+    let mut monitors = vec![sys.monitor];
+    monitors.extend(std::iter::repeat_n(tb.ai.monitor, blocks));
+    MODE.set(mode);
+    ROT.set(0);
+    // SAFETY: kendi penceremiz.
+    unsafe {
+        if mode == AiMode::Rotate && providers.len() > 1 {
+            SetTimer(hwnd, TIMER_ROT, rotate_ms, None);
+        } else {
+            KillTimer(hwnd, TIMER_ROT);
+        }
+    }
+    PROVIDERS.set(providers);
     BAR.set(Some(Bar::new(hwnd, WM_BAR, tb, &monitors)));
     crate::sys::start(hwnd, sys);
     // SAFETY: kendi penceremiz; aynı kimlik yeniden kurulursa süre güncellenir.
@@ -109,7 +143,10 @@ pub fn start(hwnd: HWND) {
 
 pub fn stop(hwnd: HWND) {
     // SAFETY: kendi penceremiz.
-    unsafe { KillTimer(hwnd, TIMER) };
+    unsafe {
+        KillTimer(hwnd, TIMER);
+        KillTimer(hwnd, TIMER_ROT);
+    }
     crate::sys::stop();
     BAR.set(None);
     AI.set(None);
@@ -299,35 +336,110 @@ pub fn render() {
         });
         BAR.with_borrow_mut(|b| {
             let Some(b) = b else { return };
+            let provs = PROVIDERS.with_borrow(Vec::clone);
+            let side = MODE.get() == AiMode::Side;
+            let blocks = if side { provs.len() } else { 1 };
             if !SHOW.get() {
-                b.hide(BLOCK);
+                for i in 0..blocks {
+                    b.hide(BLOCK + i);
+                }
                 return;
             }
-            // Veri hiç yoksa boş anlık görüntü: "… —" satırları, hep gri (ADR-0045)
-            let empty = Default::default();
-            let s = st.snapshot.as_ref().unwrap_or(&empty);
-            let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
-            let [t1, t2] = text::lines(s, now, cfg.language);
-            let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
             let light = lowmon_taskbar::light_theme();
-            // Claude simgesi: renksiz, metin rengi; eski/veri yokken gri
-            let icon = color(if stale { Level::Dim } else { Level::Normal }, light);
-            b.show(
-                BLOCK,
-                Grid::lines([
-                    Line {
-                        text: t1,
-                        rgb: color(v1, light),
-                    },
-                    Line {
-                        text: t2,
-                        rgb: color(v2, light),
-                    },
-                ])
-                .with_icon(icon),
-            );
+            let grid = |p: Provider| match p {
+                Provider::Claude => claude_grid(&st, cfg, now, light),
+                _ => placeholder_grid(p, cfg, now, light),
+            };
+            if side {
+                for (i, &p) in provs.iter().enumerate() {
+                    b.show(BLOCK + i, grid(p));
+                }
+            } else if !provs.is_empty() {
+                b.show(BLOCK, grid(provs[ROT.get() % provs.len()]));
+            }
         });
     });
+}
+
+/// Claude bloğu: canlı veri; veri hiç yoksa boş anlık görüntüyle gri `S —` / `W —` (ADR-0045).
+fn claude_grid(st: &State, cfg: &Config, now: i64, light: bool) -> Grid {
+    let empty = Default::default();
+    let s = st.snapshot.as_ref().unwrap_or(&empty);
+    let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
+    let [t1, t2] = text::lines(s, now, cfg.language);
+    let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
+    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri
+    let icon = color(if stale { Level::Dim } else { Level::Normal }, light);
+    Grid::lines([
+        Line {
+            text: t1,
+            rgb: color(v1, light),
+        },
+        Line {
+            text: t2,
+            rgb: color(v2, light),
+        },
+    ])
+    .with_icon(Provider::Claude, icon)
+}
+
+/// Veri okuyucusu olmayan sağlayıcı (Codex / Gemini, ADR-0047): gri `S —` / `W —`.
+fn placeholder_grid(p: Provider, cfg: &Config, now: i64, light: bool) -> Grid {
+    let dim = color(Level::Dim, light);
+    let [t1, t2] = text::lines(&Default::default(), now, cfg.language);
+    Grid::lines([Line { text: t1, rgb: dim }, Line { text: t2, rgb: dim }]).with_icon(p, dim)
+}
+
+/// `TIMER_ROT`: `rotate` modunda sıradaki sağlayıcıya geçer.
+pub fn rotate_tick() {
+    ROT.set(ROT.get().wrapping_add(1));
+    render();
+}
+
+/// `taskbar.toml` `[ai]` anahtarını değiştirir, sonra göstergeyi yeniden kurar (menü seçimleri).
+fn set_cfg(hwnd: HWND, key: &str, value: &str) {
+    let path = lowmon_taskbar::config_path();
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let new = lowmon_taskbar::set_ai_key(&old, key, value);
+    let r = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| lowmon_ai::win::write_atomic(&path, new.as_bytes()));
+    if let Err(e) = r {
+        log(&format!("taskbar.toml yazılamadı: {e}"));
+        message(
+            hwnd,
+            &format!("{}: {e}", tr("Ayar yazılamadı", "Could not write config")),
+            MB_ICONERROR,
+        );
+        return;
+    }
+    start(hwnd);
+}
+
+/// Menü: görünüm modu.
+pub fn set_view(hwnd: HWND, mode: AiMode) {
+    let v = if mode == AiMode::Side {
+        "side"
+    } else {
+        "rotate"
+    };
+    set_cfg(hwnd, "mode", &format!("\"{v}\""));
+}
+
+/// Menü: sağlayıcıyı aç/kapat (en az biri açık kalır).
+pub fn toggle_provider(hwnd: HWND, p: Provider) {
+    let mut list = PROVIDERS.with_borrow(Vec::clone);
+    if let Some(i) = list.iter().position(|&x| x == p) {
+        if list.len() > 1 {
+            list.remove(i);
+        }
+    } else {
+        list.push(p);
+        list.sort_by_key(|x| Provider::ALL.iter().position(|a| a == x));
+    }
+    let v: Vec<String> = list.iter().map(|p| format!("\"{}\"", p.key())).collect();
+    set_cfg(hwnd, "providers", &format!("[{}]", v.join(", ")));
 }
 
 /// Gösterge tıklamasında çağıranın yapacağı iş.
@@ -618,6 +730,33 @@ pub fn menu() -> HMENU {
             (ID_RELOAD, tr("Ayarı yeniden yükle", "Reload config")),
         ] {
             AppendMenuW(sub, MF_STRING, id, crate::wide(t).as_ptr());
+        }
+        // ADR-0046: görünüm modu ve sağlayıcılar (taskbar.toml'a yazılır)
+        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
+        let side = MODE.get() == AiMode::Side;
+        for (id, t, on) in [
+            (
+                ID_VIEW_SIDE,
+                tr("Görünüm: yan yana", "View: side by side"),
+                side,
+            ),
+            (
+                ID_VIEW_ROT,
+                tr("Görünüm: dönüşümlü", "View: rotating"),
+                !side,
+            ),
+        ] {
+            let f = MF_STRING | if on { MF_CHECKED } else { 0 };
+            AppendMenuW(sub, f, id, crate::wide(t).as_ptr());
+        }
+        let provs = PROVIDERS.with_borrow(Vec::clone);
+        for (i, p) in Provider::ALL.into_iter().enumerate() {
+            let on = provs.contains(&p);
+            // son açık sağlayıcı kapatılamaz
+            let f = MF_STRING
+                | if on { MF_CHECKED } else { 0 }
+                | if on && provs.len() == 1 { MF_GRAYED } else { 0 };
+            AppendMenuW(sub, f, ID_PROV + i, crate::wide(p.name()).as_ptr());
         }
         // sessionKey: OAuth olmazsa claude.ai çerezi (DPAPI, `session.bin`)
         AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());

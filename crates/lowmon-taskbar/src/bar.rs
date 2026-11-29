@@ -375,12 +375,34 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                 x += cols[c] + col_gap;
             }
         }
+        // Maskesi olmayan sağlayıcı: simge yerine baş harf
+        if let Some(ic) = grid.icon.filter(|i| i.provider.mask().is_none()) {
+            let letter: Vec<u16> = ic.provider.name()[..1].encode_utf16().collect();
+            let mut brush: *mut GpSolidFill = null_mut();
+            GdipCreateSolidFill(0xFF00_0000 | ic.rgb, &mut brush);
+            let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
+            GdipSetStringFormatAlign(fmt.0, StringAlignmentCenter);
+            let rect = RectF {
+                X: pad as f32,
+                Y: y0 + lh * 0.5,
+                Width: isz as f32,
+                Height: lh,
+            };
+            GdipDrawString(
+                g.0,
+                letter.as_ptr(),
+                letter.len() as i32,
+                font.0,
+                &rect,
+                fmt.0,
+                brush.0,
+            );
+        }
         drop(g); // flush → bits
         drop(bitmap);
-        if let Some(rgb) = grid.icon {
-            // Claude kıvılcımı: 64×64 alfa maskesi, alan ortalamasıyla isz×isz'e indirilir ve
+        if let Some((mask, rgb)) = grid.icon.and_then(|i| Some((i.provider.mask()?, i.rgb))) {
+            // Sağlayıcı simgesi: 64×64 alfa maskesi, alan ortalamasıyla isz×isz'e indirilir ve
             // PARGB (önceden çarpılmış) olarak doğrudan DIB'e yazılır.
-            const MASK: &[u8; 64 * 64] = include_bytes!("claude.a8");
             let px = bits.cast::<u32>();
             let (y0, ch) = ((h - isz) / 2, |sh: u32| (rgb >> sh & 0xFF) as f32);
             for dy in 0..isz {
@@ -393,7 +415,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                     let (mut sum, mut n) = (0u32, 0u32);
                     for sy in sy0..sy1.min(64) {
                         for sx in sx0..sx1.min(64) {
-                            sum += MASK[(sy * 64 + sx) as usize] as u32;
+                            sum += mask[(sy * 64 + sx) as usize] as u32;
                             n += 1;
                         }
                     }
