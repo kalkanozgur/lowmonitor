@@ -3,6 +3,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Değişti
+- `lowmon-ui` Canlı/geçmiş metinleri taskbar biçimine geçti: hız `22.6 KB/s` (K/M/G kalktı), ağ `↑: … ↓: …`, yüzdeler `15 %`, RAM `88 %  (7.1 / 16 GB)`; hız biçimi ortak `lowmon-core::fmt::rate`
 - AI taskbar göstergesi hep görünür: veri yoksa gri `S —` / `W —` (`[ai] enabled = false` hâlâ gizler); etiketler `S` / `W` (TR + EN); satırların solunda Claude kıvılcım simgesi (renksiz: canlıyken metin rengi, eski/veri yokken gri) (ADR-0045)
 
 ## [1.4.0] - 2026-11-27
