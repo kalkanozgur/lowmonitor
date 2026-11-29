@@ -75,6 +75,12 @@ pub fn is_newer(current: &str, tag: &str) -> bool {
     matches!((parse_ver(current), parse_ver(tag)), (Some(c), Some(t)) if t > c)
 }
 
+/// Otomatik (günlük) denetim yalnız v1.5 / v1.6 gibi MAJOR.MINOR sürümlerini duyurur; yama sürümleri
+/// (v1.4.1) yalnız elle "Güncellemeyi denetle" ile görünür.
+pub fn is_feature_update(current: &str, tag: &str) -> bool {
+    matches!((parse_ver(current), parse_ver(tag)), (Some(c), Some(t)) if (t.0, t.1) > (c.0, c.1))
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -112,7 +118,7 @@ fn http() -> Http {
 }
 
 /// Son sürüm bu sürümden yeniyse döner. Bloklar: yalnız worker thread'inden çağrılır.
-fn check() -> Result<Option<Release>, String> {
+fn check(manual: bool) -> Result<Option<Release>, String> {
     let headers: Vec<u16> = "Accept: application/vnd.github+json\r\n"
         .encode_utf16()
         .collect();
@@ -122,7 +128,12 @@ fn check() -> Result<Option<Release>, String> {
     }
     let rel =
         parse_release(&r.body).ok_or("sürüm bilgisi okunamadı (kurulum dosyası / özet yok)")?;
-    Ok(is_newer(VERSION, &rel.tag).then_some(rel))
+    let new = if manual {
+        is_newer(VERSION, &rel.tag)
+    } else {
+        is_feature_update(VERSION, &rel.tag)
+    };
+    Ok(new.then_some(rel))
 }
 
 /// Kurulum dosyasını `%TEMP%`'e indirir ve özeti doğrular. Bloklar: worker thread'i.
@@ -165,7 +176,7 @@ pub fn start_check(hwnd: HWND, msg: u32, manual: bool) {
         .name("update-check".into())
         .stack_size(256 * 1024)
         .spawn(move || {
-            *lock(&STATE) = match check() {
+            *lock(&STATE) = match check(manual) {
                 Ok(Some(r)) => Status::Available(r),
                 Ok(None) => Status::UpToDate,
                 Err(e) => Status::Failed(e),
@@ -260,6 +271,15 @@ mod tests {
     }
 
     #[test]
+    fn auto_check_skips_patch_releases() {
+        assert!(!is_feature_update("1.4.0", "v1.4.1"));
+        assert!(is_feature_update("1.4.1", "v1.5.0"));
+        assert!(is_feature_update("1.9.3", "v2.0.0"));
+        assert!(!is_feature_update("1.5.0", "v1.4.9"));
+        assert!(!is_feature_update("1.4.0", "v1.5.0-rc1"));
+    }
+
+    #[test]
     fn parses_setup_asset_only() {
         let url = format!("{ASSET_PREFIX}v9.9.9/LowMonitor-Setup-9.9.9.exe");
         let r = parse_release(
@@ -322,7 +342,7 @@ mod tests {
     #[test]
     #[ignore = "ağ"]
     fn live_check() {
-        let r = check().expect("GitHub'a ulaşılamadı");
+        let r = check(true).expect("GitHub'a ulaşılamadı");
         println!("{r:?}");
     }
 }

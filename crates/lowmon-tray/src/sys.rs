@@ -4,6 +4,7 @@
 //! disk sorgusu 5–35 ms bekletir); sonuç `READING`'e yazılır, çizim UI thread'inde.
 use crate::{Live, ai};
 use lowmon_ai::usage::Level;
+use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
 use lowmon_taskbar::{Grid, Line, Sys};
 use std::cell::Cell;
@@ -217,27 +218,6 @@ fn level(v: i32, warn: i32, crit: i32) -> Level {
     }
 }
 
-/// "0.67 KB/s", "22.6 KB/s", "118 KB/s", "1.24 MB/s": 3 anlamlı basamak, en küçük birim KB.
-pub fn rate(bytes_per_s: u64) -> String {
-    let mut v = bytes_per_s as f64 / 1024.0;
-    let mut unit = "KB/s";
-    for u in ["MB/s", "GB/s"] {
-        if v < 999.5 {
-            break;
-        }
-        v /= 1024.0;
-        unit = u;
-    }
-    let prec = if v < 9.995 {
-        2
-    } else if v < 99.95 {
-        1
-    } else {
-        0
-    };
-    format!("{v:.prec$} {unit}")
-}
-
 /// Izgara içeriği. `live` yok (servis kapalı) ya da sensör yok → o hücre `—`, gri.
 pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light: bool) -> Grid {
     let cell = |label: &str, v: Option<i32>, unit: &str, warn: i32, crit: i32| match v {
@@ -289,18 +269,6 @@ pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light:
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rates() {
-        assert_eq!(rate(0), "0.00 KB/s");
-        assert_eq!(rate(686), "0.67 KB/s");
-        assert_eq!(rate(23_142), "22.6 KB/s");
-        assert_eq!(rate(120_832), "118 KB/s");
-        assert_eq!(rate(1_023_000), "999 KB/s");
-        assert_eq!(rate(1_024_000), "0.98 MB/s");
-        assert_eq!(rate(1_300_234), "1.24 MB/s");
-        assert_eq!(rate(3 * 1024 * 1024 * 1024), "3.00 GB/s");
-    }
 
     #[test]
     fn temp_alarm_hysteresis() {

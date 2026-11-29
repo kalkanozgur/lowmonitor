@@ -467,7 +467,7 @@ export component MainWindow inherits Window {
                 }
                 Stat { label: Lang.t("RAM  5 dk", "RAM  5 min"); value: root.lm-ram; live: root.live; path-a: root.lm-ram-path; kind: 1; }
                 Stat {
-                    label: Lang.t("DİSK  B/s", "DISK  B/s") + (root.lm-disk-c != "" ? "  · " + root.lm-disk-c : "");
+                    label: Lang.t("DİSK", "DISK") + (root.lm-disk-c != "" ? "  · " + root.lm-disk-c : "");
                     value: root.lm-disk;
                     live: root.live;
                     path-a: root.lm-disk-r-path;
@@ -476,7 +476,7 @@ export component MainWindow inherits Window {
                     kind: 2;
                 }
                 Stat {
-                    label: Lang.t("AĞ  B/s", "NET  B/s");
+                    label: Lang.t("AĞ", "NET");
                     value: root.lm-net;
                     live: root.live;
                     path-a: root.lm-net-rx-path;

@@ -34,6 +34,61 @@ pub struct Line {
     pub rgb: u32,
 }
 
+/// AI sağlayıcısı (ADR-0046). Simge maskesi yoksa yerine baş harf çizilir.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Claude,
+    Codex,
+    Gemini,
+}
+
+impl Provider {
+    pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemini];
+
+    /// `taskbar.toml` değeri
+    pub fn key(self) -> &'static str {
+        match self {
+            Provider::Claude => "claude",
+            Provider::Codex => "codex",
+            Provider::Gemini => "gemini",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::Claude => "Claude",
+            Provider::Codex => "Codex",
+            Provider::Gemini => "Gemini",
+        }
+    }
+
+    /// 64×64 alfa maskesi (renksiz simge); henüz yalnız Claude'un var.
+    // shortcut: Codex / Gemini logoları gelene kadar baş harf çizilir
+    pub fn mask(self) -> Option<&'static [u8; 64 * 64]> {
+        match self {
+            Provider::Claude => Some(include_bytes!("claude.a8")),
+            _ => None,
+        }
+    }
+}
+
+/// Gösterim modu (ADR-0046): sağlayıcılar yan yana bloklar ya da tek blokta dönüşümlü.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiMode {
+    #[default]
+    Side,
+    Rotate,
+}
+
+/// Satırların solundaki simge: sağlayıcı + renk (0xRRGGBB).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Icon {
+    pub provider: Provider,
+    pub rgb: u32,
+}
+
 /// Bir bloğun içeriği: iki satır, satır başına aynı sayıda hücre; sütunlar hizalanır.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grid {
@@ -41,7 +96,7 @@ pub struct Grid {
     /// Hücre metni sütunun sağına yaslanır (AI); değilse sola (sistem ızgarası)
     pub right: bool,
     /// Satırların solunda sağlayıcı simgesi (Claude kıvılcımı, `claude.a8` maskesi), 0xRRGGBB (ADR-0045)
-    pub icon: Option<u32>,
+    pub icon: Option<Icon>,
 }
 
 impl Grid {
@@ -54,9 +109,9 @@ impl Grid {
         }
     }
 
-    pub fn with_icon(self, rgb: u32) -> Self {
+    pub fn with_icon(self, provider: Provider, rgb: u32) -> Self {
         Self {
-            icon: Some(rgb),
+            icon: Some(Icon { provider, rgb }),
             ..self
         }
     }
@@ -86,7 +141,7 @@ pub enum Monitor {
 }
 
 /// `[ai]`: AI kullanım bloğu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ai {
     pub enabled: bool,
@@ -94,6 +149,11 @@ pub struct Ai {
     pub monitor: Option<Monitor>,
     /// Claude Code etkinlik balonu (ADR-0034)
     pub bubble: bool,
+    /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
+    pub providers: Vec<Provider>,
+    /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
+    pub mode: AiMode,
+    pub rotate_sec: u32,
 }
 
 impl Default for Ai {
@@ -102,8 +162,52 @@ impl Default for Ai {
             enabled: true,
             monitor: None,
             bubble: true,
+            providers: vec![Provider::Claude],
+            mode: AiMode::Side,
+            rotate_sec: 8,
         }
     }
+}
+
+/// `[ai]` bölümündeki `key = value` satırını değiştirir (yoksa ekler); yorumlara dokunmaz.
+/// Tray menüsü (görünüm / sağlayıcı) `taskbar.toml`'u bununla günceller.
+pub fn set_ai_key(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key} = {value}");
+    let mut out: Vec<String> = text.lines().map(str::to_owned).collect();
+    let is_header = |l: &str| l.trim_start().starts_with('[');
+    let Some(start) = out.iter().position(|l| {
+        let t = l.trim();
+        t == "[ai]" || t.starts_with("[ai] ") || t.starts_with("[ai]\t") || t.starts_with("[ai]#")
+    }) else {
+        if !out.last().is_none_or(|l| l.is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[ai]".into());
+        out.push(line);
+        return out.join(
+            "
+",
+        ) + "
+";
+    };
+    let end = (start + 1..out.len())
+        .find(|&i| is_header(&out[i]))
+        .unwrap_or(out.len());
+    let hit = (start + 1..end).find(|&i| {
+        out[i]
+            .split('=')
+            .next()
+            .is_some_and(|k| k.trim() == key && !out[i].trim_start().starts_with('#'))
+    });
+    match hit {
+        Some(i) => out[i] = line,
+        None => out.insert(start + 1, line),
+    }
+    out.join(
+        "
+",
+    ) + "
+"
 }
 
 /// `[sys]`: sistem ızgarası (ADR-0033). Eşik: değer ≥ uyarı → turuncu, ≥ kritik → kırmızı.
@@ -245,6 +349,78 @@ pub fn anchor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ai_providers_config() {
+        let c = Config::parse(
+            "[ai]
+providers = [\"claude\", \"gemini\"]
+mode = \"rotate\"
+rotate_sec = 5",
+        )
+        .unwrap();
+        assert_eq!(c.ai.providers, [Provider::Claude, Provider::Gemini]);
+        assert_eq!(c.ai.mode, AiMode::Rotate);
+        let d = Config::default();
+        assert_eq!(
+            (d.ai.providers.as_slice(), d.ai.mode, d.ai.rotate_sec),
+            (&[Provider::Claude][..], AiMode::Side, 8)
+        );
+        assert!(
+            Config::parse(
+                "[ai]
+providers = [\"bard\"]"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn set_ai_key_edits_in_place() {
+        let t = "# not
+[sys]
+mode = 1
+[ai]
+# mode = \"side\"
+mode = \"side\"
+bubble = true
+";
+        let o = set_ai_key(t, "mode", "\"rotate\"");
+        assert_eq!(
+            o,
+            "# not
+[sys]
+mode = 1
+[ai]
+# mode = \"side\"
+mode = \"rotate\"
+bubble = true
+"
+        );
+        assert!(set_ai_key("", "mode", "1").contains(
+            "[ai]
+mode = 1"
+        ));
+        assert_eq!(
+            set_ai_key(
+                "[ai]
+bubble = true
+",
+                "mode",
+                "1"
+            ),
+            "[ai]
+mode = 1
+bubble = true
+"
+        );
+        assert_eq!(
+            set_ai_key("[ai] # not\nx = 1\n", "mode", "1")
+                .matches("[ai]")
+                .count(),
+            1
+        );
+    }
+
     use super::*;
 
     #[test]

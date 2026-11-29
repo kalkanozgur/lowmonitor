@@ -1,7 +1,7 @@
 //! Win32 katmanı: WinHTTP (TLS sistemden), DPAPI (sessionKey), Claude/VS Code süreç tespiti,
 //! atomik dosya yazma. Token ve başlıklar log'a yazılmaz; tamponlar düşmeden sıfırlanır.
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::ptr;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
@@ -9,10 +9,6 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -277,40 +273,7 @@ pub fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     }
 }
 
-/// Geçici dosya + `ReplaceFileW` (hedefin ACL'i korunur), olmazsa `MoveFileExW`.
-pub fn write_atomic(target: &Path, data: &[u8]) -> std::io::Result<()> {
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(".lowmon-tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, data)?;
-    let (t, n) = (
-        wide(&target.to_string_lossy()),
-        wide(&tmp.to_string_lossy()),
-    );
-    // SAFETY: yollar NUL sonlu.
-    let ok = unsafe {
-        ReplaceFileW(
-            t.as_ptr(),
-            n.as_ptr(),
-            ptr::null(),
-            REPLACEFILE_IGNORE_MERGE_ERRORS,
-            ptr::null(),
-            ptr::null(),
-        ) != 0
-            || MoveFileExW(
-                n.as_ptr(),
-                t.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            ) != 0
-    };
-    if ok {
-        Ok(())
-    } else {
-        let e = std::io::Error::last_os_error();
-        let _ = std::fs::remove_file(&tmp);
-        Err(e)
-    }
-}
+pub use lowmon_core::fs::write_atomic;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -458,14 +421,5 @@ mod tests {
         let enc = dpapi(b"sk-ant-sid01-test", true).unwrap();
         assert_ne!(enc, b"sk-ant-sid01-test");
         assert_eq!(dpapi(&enc, false).unwrap(), b"sk-ant-sid01-test");
-    }
-
-    #[test]
-    fn atomic_write() {
-        let p = std::env::temp_dir().join(format!("lowmon-test-ai-atomic-{}", std::process::id()));
-        write_atomic(&p, b"a").unwrap();
-        write_atomic(&p, b"bb").unwrap();
-        assert_eq!(std::fs::read(&p).unwrap(), b"bb");
-        std::fs::remove_file(&p).unwrap();
     }
 }

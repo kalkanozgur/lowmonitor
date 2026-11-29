@@ -912,7 +912,7 @@ fn show_sensors(ui: &MainWindow, v: Option<&Sensors>) {
     ui.set_lm_disk_c(c(v.disk_c).into());
     ui.set_lm_gpu(
         v.gpu_pct
-            .map(|p| format!("{p}%"))
+            .map(|p| format!("{p} %"))
             .unwrap_or_default()
             .into(),
     );
@@ -921,17 +921,18 @@ fn show_sensors(ui: &MainWindow, v: Option<&Sensors>) {
 fn show_metrics(ui: &MainWindow, m: &Metrics) {
     ui.set_lm_state(1);
     HQ.with(|h| h.borrow_mut().ram_total_mb = m.ram_total_mb);
-    ui.set_lm_cpu(format!("{:.0}%", m.cpu as f32 / 100.0).into());
+    ui.set_lm_cpu(format!("{:.0} %", m.cpu as f32 / 100.0).into());
     ui.set_lm_ram(
         format!(
-            "{:.1} / {:.0} GB",
+            "{:.0} %  ({:.1} / {:.0} GB)",
+            100.0 * m.ram_used_mb as f32 / m.ram_total_mb.max(1) as f32,
             m.ram_used_mb as f32 / 1024.0,
             m.ram_total_mb as f32 / 1024.0
         )
         .into(),
     );
     ui.set_lm_disk(format!("R {}  W {}", rate(m.disk_r_kbps), rate(m.disk_w_kbps)).into());
-    ui.set_lm_net(format!("↓ {}  ↑ {}", rate(m.net_rx_kbps), rate(m.net_tx_kbps)).into());
+    ui.set_lm_net(format!("↑: {}  ↓: {}", rate(m.net_tx_kbps), rate(m.net_rx_kbps)).into());
     let cores = m.cores.iter().map(|&c| c as f32 / 200.0).collect();
     set_vec(ui.get_lm_cores(), cores, |v| ui.set_lm_cores(v));
     graphs(ui, m, now_ms() / 1000);
@@ -1169,7 +1170,7 @@ fn hover_text(kind: i32, frac: f32, offset: i64) -> String {
                 ),
                 1 => pct(s.ram),
                 2 => format!("R {}  W {}", rate(s.dr), rate(s.dw)),
-                _ => format!("↓ {}  ↑ {}", rate(s.rx), rate(s.tx)),
+                _ => format!("↑: {}  ↓: {}", rate(s.tx), rate(s.rx)),
             };
             format!("{}\n{v}", &fmt_time(s.ts_s * 1000, offset)[11..])
         });
@@ -1217,7 +1218,7 @@ fn hover_text(kind: i32, frac: f32, offset: i64) -> String {
                     .map_or("—".into(), |v| format!("{v:.0} %")),
                 c(|r| r.gpu_c)
             ),
-            _ => format!("↓ {}  ↑ {}", rate(p.net_rx_kbps), rate(p.net_tx_kbps)),
+            _ => format!("↑: {}  ↓: {}", rate(p.net_tx_kbps), rate(p.net_rx_kbps)),
         };
         // "11-17 14:32–14:33": tarih 7 g aralığında gerekli; dakikadan kısa kovada saniye de
         let end = if h.step_ms < 60_000 { 19 } else { 16 };
@@ -1279,12 +1280,9 @@ fn top_row(t: &TopItem) -> TopRow {
     }
 }
 
+/// Taskbar ile aynı biçim ("22.6 KB/s").
 fn rate(kbps: u32) -> String {
-    match kbps {
-        0..1024 => format!("{kbps}K"),
-        1024..1_048_576 => format!("{:.1}M", kbps as f32 / 1024.0),
-        _ => format!("{:.1}G", kbps as f32 / 1_048_576.0),
-    }
+    lowmon_core::fmt::rate(kbps as u64 * 1024)
 }
 
 fn set_vec<T: Clone + 'static>(cur: ModelRc<T>, v: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
