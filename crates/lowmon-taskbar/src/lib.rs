@@ -255,6 +255,8 @@ pub struct Config {
     pub gap_px: i32,
     /// Bildirim alanı olmayan (ikincil) taskbar'da sağdan ayrılan yer (96 DPI px)
     pub reserved_px: i32,
+    /// Bir bloktaki sütunlar arası boşluk (96 DPI px)
+    pub col_gap_px: i32,
     pub font: String,
     pub font_pt: f32,
     pub ai: Ai,
@@ -267,6 +269,7 @@ impl Default for Config {
             monitor: Monitor::Right,
             gap_px: 8,
             reserved_px: 110,
+            col_gap_px: 4,
             font: "Segoe UI".into(),
             font_pt: 9.0,
             ai: Ai::default(),

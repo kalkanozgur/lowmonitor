@@ -29,6 +29,7 @@ English: [README.md](README.md)
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar), Top-N süreçler, süreç sonlandırma
 - Alarm kuralları → olaylar, tray balonları, telefonda alarm bandı; opsiyonel UAC / güvenlik duvarı istemi alarmları (`[events] uac = true`, ETW, yalnız bildirim); `taskbar.toml` eşiklerinden tray sıcaklık alarmları (`Temp.CPU/GPU/Disk`)
 - Taskbar: sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓) ve Claude kullanım göstergesi; ikisi de tray menüsünden açılıp kapanır
+- Taskbar'da AI kullanımı: Claude ve Codex (yerel oturum dosyasından, belirteçsiz ve ağsız); pencere süresi `S` (≤ 12 sa) ya da `W` (≥ 1 gün) belirler; yan yana ya da dönüşümlü görünüm ve sağlayıcılar tray menüsünden (`taskbar.toml` `[ai]`); Gemini henüz yok
 - GitHub'dan güncelleme: tray açılışta ve 24 saatte bir yeni sürümü denetler (yalnız v1.5 / v1.6 gibi MINOR/MAJOR sürümleri duyurur, yama sürümleri elle "Güncellemeyi denetle" ile görünür; kapatılabilir), Güncelleme > GitHub'dan güncelle onayınızla indirir, SHA-256'yı doğrular ve kurulumu başlatır
 - Tray menüsünde gizlilik/ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); kurulum temiz kurulumda sorar, hepsi varsayılan kapalı
 - AI göstergesinin üstünde Claude Code etkinlik balonu (hook'lar tray menüsünden kurulur)

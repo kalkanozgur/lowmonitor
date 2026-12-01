@@ -1,17 +1,15 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-11-29 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main = v1.4.1 (kurulu)
+**Güncelleme:** 2026-12-01 · **Güncelleyen:** Claude Code · **Kaynak durumu:** v1.4.2 sürüm PR'ı
 
 ## Durum
-v1.4.0 yayında. v1.4.1: AI sağlayıcı altyapısı (ADR-0046: `side` / `rotate`, Claude + Codex/Gemini yer tutucu), hep görünür S/W göstergesi + Claude simgesi (ADR-0045), UI metinleri taskbar biçiminde, tanılama maskelemesi + atomik `tokens.bin`/`state.bin`, günlük güncelleme denetimi yalnız MINOR/MAJOR. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
+v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
-**Sıradaki sürüm v1.5.0** = Codex + Gemini (Antigravity) okuyucuları.
-
-## Son yapılanlar (2026-11-29)
-- ADR-0045 (hep görünür, S/W, simge `claude.a8`), ADR-0046 (sağlayıcılar, menü), UI ortak `lowmon-core::fmt::rate`, `lowmon-core::fs::write_atomic`, `diag.rs` maskeleme, `update::is_feature_update`
-- Code review: simge boyut sınırı, `rotate_sec` taşması, `[ai] # yorum` başlığı düzeltildi
+## Son yapılanlar (2026-12-01)
+- ADR-0047 kabul + Codex okuyucusu (`lowmon-ai/src/codex.rs`, pencere süresine göre S/W; gerçek ücretsiz plan dosyasında `W %1`), Antigravity canlı denemesi (CSRF engeli), `col_gap_px`, code review düzeltmeleri (#99)
 
 ## Açık sorun / blokaj
-- **ADR-0047:** Codex / Gemini kullanım verisi kaynağı bilinmiyor; araştırma `docs/referans/ai-saglayicilari-arastirma.md`. Codex kurulu değil (`~\.codex` yok); Antigravity kotayı ağdan yeniliyor (`quota_manager`), yerel dosyada yüzde yok. Logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) yok → baş harf çizilir
+- **Gemini (ADR-0047 açık soru):** Antigravity yerel RPC'si çalışıyor ama CSRF belirteci gerekiyor; kaynak bulunamadı (araştırma `docs/referans/ai-saglayicilari-arastirma.md`). Aday: Antigravity'nin kota ekranının yaptığı isteği (DevTools) incelemek, Gemini CLI `/stats`. Codex / Gemini logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) yok → baş harf çizilir
+- Codex ücretli plan (5 sa / 7 g) çıktısı görülmedi; ücretsiz planda 30 günlük pencere `W`'de
 - svc Private Bytes (#92 ETW tamponları) kurulu build'le ölçülmedi; bütçe 3 MB (önceki koşu aştı)
 - Servis `state.bin` atomik yazımı kurulu servis ACL'iyle denenmedi (açılamazsa düz yazıma düşer)
 - Açık tema canlı kontrolü (simge, balon, S/W) yok
@@ -21,7 +19,7 @@ v1.4.0 yayında. v1.4.1: AI sağlayıcı altyapısı (ADR-0046: `side` / `rotate
 - Ana checkout'ta yerel `main` eski olabilir; `git pull`
 
 ## Sıradaki adımlar
-1. Codex/Gemini veri kaynağı araştırması → ADR-0047 kararı → okuyucular + logo maskeleri → v1.5.0
+1. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
 2. Soak / bellek ölçümü (kurulu v1.4.1, `docs/olcumler/`)
 3. Açık tema kontrolü
 

@@ -2,6 +2,14 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.4.2] - 2026-12-01
+Codex kullanımı taskbar'da, dar sütun boşluğu, code review güvenlik / kararlılık düzeltmeleri. Gemini (Antigravity) bu sürümde yok: yerel RPC CSRF belirteci istiyor ve belirteç komut satırında değil (ADR-0047).
+### Değişti
+- Taskbar bloklarında sütunlar arası boşluk 10 px → 4 px; `taskbar.toml` `col_gap_px` ile ayarlanır
+### Eklendi
+- Codex kullanımı (ADR-0047): `[ai] providers`'a `codex` eklenince yüzdeler Codex'in yerel `~\.codex\sessions\…
+ollout-*.jsonl` dosyasından okunur (belirteçsiz, ağsız); pencere ≤ 12 sa → `S`, ≥ 1 gün → `W` (ücretsiz planda 30 günlük pencere `W`'de görünür). Belgesiz biçim: alan adı değişirse gri `—`
 ### Düzeltildi
 - Güncelleme: indirilen kurulum dosyası UAC'den önce yalnız-okuma paylaşımıyla açık tutulup SHA-256'sı yeniden doğrulanır (doğrulama ile onay arasında dosya değiştirilemez)
 - Servis: UAC/güvenlik duvarı izleme aynı PID'yi yinelemez ve ölü PID kayıtlarını temizler (kaçan ETW kapanış olayı alarmı takılı bırakmasın); `has_image` heap ayırmaz
