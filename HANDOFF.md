@@ -1,8 +1,8 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-01 · **Güncelleyen:** Claude Code · **Kaynak durumu:** v1.5.0 sürüm PR'ı
+**Güncelleme:** 2026-12-01 · **Güncelleyen:** Claude Code · **Kaynak durumu:** v1.4.2 sürüm PR'ı
 
 ## Durum
-v1.4.1 kurulu. **v1.5.0** (bu PR): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
+v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
 ## Son yapılanlar (2026-12-01)
 - ADR-0047 kabul + Codex okuyucusu (`lowmon-ai/src/codex.rs`, pencere süresine göre S/W; gerçek ücretsiz plan dosyasında `W %1`), Antigravity canlı denemesi (CSRF engeli), `col_gap_px`, code review düzeltmeleri (#99)
