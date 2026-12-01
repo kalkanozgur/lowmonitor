@@ -975,7 +975,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_UPDATE => on_update(hwnd, wp != 0),
         WM_UPDATE_DL => match update::take_ready() {
-            Some(path) => update::launch(hwnd, &path),
+            Some((path, sha)) => update::launch(hwnd, &path, &sha),
             None => {
                 if let update::Status::Failed(e) = update::status() {
                     msgbox(

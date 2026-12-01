@@ -45,8 +45,8 @@ pub enum Status {
 }
 
 static STATE: Mutex<Status> = Mutex::new(Status::Idle);
-/// İndirilip doğrulanmış kurulum dosyası (WM_UPDATE_READY'de çalıştırılır).
-static READY: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// İndirilip doğrulanmış kurulum dosyası + beklenen SHA-256 (WM_UPDATE_READY'de `launch` yeniden doğrular).
+static READY: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -56,7 +56,7 @@ pub fn status() -> Status {
     lock(&STATE).clone()
 }
 
-pub fn take_ready() -> Option<PathBuf> {
+pub fn take_ready() -> Option<(PathBuf, String)> {
     lock(&READY).take()
 }
 
@@ -198,7 +198,7 @@ pub fn start_download(hwnd: HWND, msg: u32, rel: Release) {
         .spawn(move || {
             match download(&rel) {
                 Ok(p) => {
-                    *lock(&READY) = Some(p);
+                    *lock(&READY) = Some((p, rel.sha256.clone()));
                     *lock(&STATE) = Status::Available(rel);
                 }
                 Err(e) => *lock(&STATE) = Status::Failed(e),
@@ -228,9 +228,35 @@ pub fn describe(s: &Status, tr: fn(&'static str, &'static str) -> &'static str) 
 }
 
 /// Setup'ı çalıştırır: manifest yönetici ister, UAC `ShellExecute` ile gelir. Tray'i setup kapatır.
-pub fn launch(hwnd: HWND, path: &std::path::Path) {
+/// Dosya yalnız-okuma paylaşımıyla açık tutulur, özet yeniden doğrulanır: doğrulama ile UAC onayı arasında
+/// başka süreç `%TEMP%`'teki exe'yi yazamaz / silemez / yeniden adlandıramaz (TOCTOU).
+pub fn launch(hwnd: HWND, path: &std::path::Path, sha256: &str) {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar.
+    const FILE_SHARE_READ: u32 = 1;
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+    else {
+        return;
+    };
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(_) => return,
+        }
+    }
+    if hex(&h.finalize()) != sha256 {
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar; `f` UAC onayı bitene dek (ShellExecuteW dönene dek) açık kalır.
     unsafe {
         ShellExecuteW(
             hwnd,
@@ -241,6 +267,7 @@ pub fn launch(hwnd: HWND, path: &std::path::Path) {
             SW_SHOWNORMAL,
         );
     }
+    drop(f);
 }
 
 #[cfg(test)]

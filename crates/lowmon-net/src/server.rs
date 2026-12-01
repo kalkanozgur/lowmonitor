@@ -157,7 +157,11 @@ fn step(p: &mut Pending, ctx: &Ctx, guard: &mut Guard, shared: &Shared, now: Ins
         return send(&mut p.s, &http::reply("403 Forbidden", ""));
     }
     let needs_token = matches!(r.path.as_str(), "/v1/live" | "/v1/info");
-    let token = r.token.as_deref().and_then(|t| ctx.store.check(t));
+    let token = r
+        .token
+        .as_deref()
+        .filter(|_| needs_token)
+        .and_then(|t| ctx.store.check(t));
     if needs_token && r.method == "GET" {
         if token.is_none() {
             guard.fail(p.ip, now);
