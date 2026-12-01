@@ -67,6 +67,8 @@ thread_local! {
     static MODE: std::cell::Cell<AiMode> = const { std::cell::Cell::new(AiMode::Side) };
     /// `rotate` modunda sıradaki sağlayıcı
     static ROT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Codex durumu önbelleği: (okuma zamanı, durum); dosya taramasını sıklaştırmamak için
+    static CODEX: RefCell<(i64, State)> = RefCell::new((0, State::default()));
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
@@ -348,7 +350,8 @@ pub fn render() {
             }
             let light = lowmon_taskbar::light_theme();
             let grid = |p: Provider| match p {
-                Provider::Claude => claude_grid(&st, cfg, now, light),
+                Provider::Claude => provider_grid(p, &st, cfg, now, light),
+                Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light),
                 _ => placeholder_grid(p, cfg, now, light),
             };
             if side {
@@ -362,8 +365,21 @@ pub fn render() {
     });
 }
 
-/// Claude bloğu: canlı veri; veri hiç yoksa boş anlık görüntüyle gri `S —` / `W —` (ADR-0045).
-fn claude_grid(st: &State, cfg: &Config, now: i64, light: bool) -> Grid {
+/// Codex: yerel oturum dosyasından (ADR-0047); en çok 10 sn'de bir okunur.
+fn codex_state(now: i64) -> State {
+    CODEX.with_borrow_mut(|c| {
+        if c.0 == 0 || now - c.0 >= 10 {
+            *c = (
+                now,
+                lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), now),
+            );
+        }
+        c.1.clone()
+    })
+}
+
+/// Sağlayıcı bloğu: canlı veri; veri hiç yoksa boş anlık görüntüyle gri `S —` / `W —` (ADR-0045).
+fn provider_grid(p: Provider, st: &State, cfg: &Config, now: i64, light: bool) -> Grid {
     let empty = Default::default();
     let s = st.snapshot.as_ref().unwrap_or(&empty);
     let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
@@ -381,7 +397,7 @@ fn claude_grid(st: &State, cfg: &Config, now: i64, light: bool) -> Grid {
             rgb: color(v2, light),
         },
     ])
-    .with_icon(Provider::Claude, icon)
+    .with_icon(p, icon)
 }
 
 /// Veri okuyucusu olmayan sağlayıcı (Codex / Gemini, ADR-0047): gri `S —` / `W —`.

@@ -5,6 +5,7 @@
 pub mod activity;
 pub mod api;
 pub mod breakdown;
+pub mod codex;
 pub mod creds;
 #[cfg(windows)]
 pub mod fetch;

@@ -14,6 +14,16 @@ Claude için kullanım yüzdesi ve sıfırlanma süresi resmi uç noktadan okunu
 5. **Hata davranışı** (belgesiz arayüzler): ayrıştırma / bağlantı hatası sessizce "veri yok" olur, `State.error` kısa metin tutar (sır içermez); `shortcut:` notu düşülür; CHANGELOG'a "kırılgan, belgesiz kaynak" yazılır.
 6. **Bütçe:** Codex okuyucusu 30 sn'de bir yalnız değişen dosyaların son birkaç KB'ını okur (aranan satır sonda); Antigravity sorgusu yalnız süreç çalışırken ve en çok `refresh_sec`'te bir. Spek §1 bütçesini aşarsa ölçümle (`docs/olcumler/`) gelir.
 
+## Doğrulama notu — gerçek Codex dosyası (2026-12-01)
+- `token_count` satırında `payload.rate_limits.{primary,secondary}` alan adları doğrulandı (`used_percent`, `window_minutes`, `resets_at` Unix s; ayrıca `plan_type`, `credits`).
+- **Ücretsiz planda** `primary.window_minutes = 43200` (30 gün), `secondary = null`; 5 sa / 7 g varsayımı yalnız ücretli planlar için görülmedi → **eşleme pencere süresine göre**: ≤ 12 sa → `S`, ≥ 1 gün → `W`, yoksa `—` (kod: `lowmon-ai/src/codex.rs`). Ücretli plan çıktısı görülmedi.
+- `resets_at` geçmişse pencere atlanır (yüzde artık geçerli değil). Son kayıt 10 dk'dan eskiyse Codex "etkin değil" sayılır → gri.
+
+## Doğrulama notu — Antigravity canlı denemesi (2026-12-01)
+- `language_server` açıkken yerel portlar bulundu (biri HTTPS, biri HTTP; `--https_server_port` bayrağı `0`, port dinamik), ama RPC **CSRF belirteci olmadan reddediyor** (`401 unauthenticated: missing CSRF token`).
+- Bu sürümde belirteç **komut satırında yok**: bayraklar arasında `--csrf_token` değil `--read_host_bridge_token_from_stdin` var; belirteç IDE'den stdin ile veriliyor. Karar 2'nin "CSRF komut satırından okunur" varsayımı bu sürümde **geçersiz**.
+- Belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedilir (kırılgan, koruma aşmak). `%APPDATA%\Antigravity` içinde kota önbelleği (`state.vscdb`) yok; `QuotaManager` Chromium depolama kotasıdır. **Gemini kaynağı açık soru.**
+
 ## Doğrulama (kodlamadan önce)
 - Codex: gerçek bir `rollout-*.jsonl` örneğiyle (belirteçsiz) `token_count` satırı alan adları; kullanıcıda kurulu değil.
 - Antigravity: uygulama açıkken `GetUserStatus` yanıtı (yalnız okuma), port/komut satırı bayrak adları, TLS davranışı.
