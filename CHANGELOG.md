@@ -2,6 +2,12 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Düzeltildi
+- Güncelleme: indirilen kurulum dosyası UAC'den önce yalnız-okuma paylaşımıyla açık tutulup SHA-256'sı yeniden doğrulanır (doğrulama ile onay arasında dosya değiştirilemez)
+- Servis: UAC/güvenlik duvarı izleme aynı PID'yi yinelemez ve ölü PID kayıtlarını temizler (kaçan ETW kapanış olayı alarmı takılı bırakmasın); `has_image` heap ayırmaz
+- Servis: pipe yazıcısı hata verince bağlantı kesilir (okuyucu ölü boruda sonsuz beklemez, istemci yuvası boşalır)
+- Tanılama: kullanıcı adı büyük/küçük harf duyarsız maskelenir
+- Ağ sunucusu: `tokens.bin` yalnız token isteyen yollarda okunur
 
 ## [1.4.1] - 2026-11-29
 AI göstergesi sağlayıcı altyapısı, UI metinleri taskbar biçiminde, tanılama ve atomik yazım düzeltmeleri.

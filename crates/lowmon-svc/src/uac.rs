@@ -201,6 +201,8 @@ unsafe extern "system" fn on_event(e: *mut EVENT_RECORD) {
     let (name, opened) = match id {
         ID_START => match watched(data) {
             Some(n) => {
+                // Kaçan ID_STOP / yeniden kullanılan PID: eski kayıt takılı alarm bırakmasın
+                st.open.retain(|o| o.0 != pid && alive(o.0));
                 st.open.push((pid, n));
                 (n, true)
             }
@@ -223,23 +225,38 @@ fn watched(data: &[u8]) -> Option<&'static str> {
     WATCH.iter().find(|w| has_image(data, w.0)).map(|w| w.1)
 }
 
+/// Süreç hâlâ çalışıyor mu (erişilemeyen / yetkisiz → canlı say).
+fn alive(pid: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, STILL_ACTIVE},
+        System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    // SAFETY: handle bu fonksiyonda açılıp kapanır; çıkış kodu yerel değişkene yazılır.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            // Yalnız "böyle bir PID yok" ölü sayılır; erişim reddi (SYSTEM süreci) canlı kabul edilir
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        !ok || code == STILL_ACTIVE as u32
+    }
+}
+
 /// Veride `...\<ad>.exe\0` var mı (UTF-16 LE, büyük/küçük harf duyarsız).
 /// shortcut: TDH ile alan ayrıştırmak yerine veri içinde arar; olay sürümleri arası alan sırası değişse de çalışır.
 fn has_image(data: &[u8], pat: &[u8]) -> bool {
-    // Alan sırası bilinmediğinden iki hizalama da denenir (pratikte çift ofset).
+    // Alan sırası bilinmediğinden iki hizalama da denenir (pratikte çift ofset); heap ayırmadan taranır.
     [data, data.get(1..).unwrap_or_default()]
         .into_iter()
         .any(|d| {
-            let u: Vec<u16> = d
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes(*c))
-                .collect();
-            u.windows(pat.len()).any(|w| {
-                w.iter()
-                    .zip(pat)
-                    .all(|(&c, &p)| c < 128 && (c as u8).to_ascii_lowercase() == p)
+            d.as_chunks::<2>().0.windows(pat.len()).any(|w| {
+                w.iter().zip(pat).all(|(c, &p)| {
+                    let c = u16::from_le_bytes(*c);
+                    c < 128 && (c as u8).to_ascii_lowercase() == p
+                })
             })
         })
 }

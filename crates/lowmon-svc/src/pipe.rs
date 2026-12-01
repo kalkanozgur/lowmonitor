@@ -40,8 +40,8 @@ use windows_sys::Win32::{
     System::{
         IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
         Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, ImpersonateNamedPipeClient, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
+            PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
         },
         Threading::{CreateEventW, GetCurrentThread, INFINITE, OpenThreadToken},
     },
@@ -513,9 +513,13 @@ fn client(pipe: Arc<Handle>, srv: &Server, id: u64) {
         .spawn(move || {
             for f in rx {
                 if wr.write_all(&f).is_err() {
-                    // Okuyucunun bekleyen ReadFile'ı da düşsün → istemci kapanır
+                    // Okuyucunun bekleyen ReadFile'ı da düşsün → istemci kapanır; okuyucu o sırada
+                    // ReadFile'da değilse (sorgu yürütüyor) bağlantı kesilir ki sonraki okuma hemen hata alsın.
                     // SAFETY: handle wr.pipe ile canlı.
-                    unsafe { CancelIoEx(wr.pipe.0, ptr::null()) };
+                    unsafe {
+                        CancelIoEx(wr.pipe.0, ptr::null());
+                        DisconnectNamedPipe(wr.pipe.0);
+                    }
                     break;
                 }
             }

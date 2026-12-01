@@ -86,11 +86,24 @@ fn redact(text: &str, user: &str) -> String {
         .collect();
     out.push(String::new());
     let joined = out.join("\n");
-    if user.is_empty() {
-        joined
-    } else {
-        joined.replace(user, "<kullanıcı>")
+    mask_ci(&joined, user, "<kullanıcı>")
+}
+
+/// `needle`ı büyük/küçük harf duyarsız (ASCII) değiştirir; `to_ascii_lowercase` bayt konumlarını korur.
+fn mask_ci(text: &str, needle: &str, with: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
     }
+    let (low, n) = (text.to_ascii_lowercase(), needle.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(i) = low[at..].find(&n) {
+        out.push_str(&text[at..at + i]);
+        out.push_str(with);
+        at += i + n.len();
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 fn secret_line(l: &str) -> bool {
@@ -273,6 +286,13 @@ api_key=\"q\"";
         let r = redact(t, "");
         assert!(r.contains("OAuth token yenilendi") && r.contains("token süresi dolmuş"));
         assert!(!r.contains("abc") && !r.contains("zzz") && !r.contains("\"q\""));
+    }
+
+    #[test]
+    fn masks_user_case_insensitively() {
+        let r = redact("C:\\Users\\Ahmet\\a\nahmet AHMET", "ahmet");
+        assert!(!r.to_ascii_lowercase().contains("ahmet"));
+        assert_eq!(r.matches("<kullanıcı>").count(), 3);
     }
 
     #[test]
