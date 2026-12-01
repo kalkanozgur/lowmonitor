@@ -2,6 +2,9 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.5.0] - 2026-12-01
+Codex kullanımı taskbar'da, dar sütun boşluğu, code review güvenlik / kararlılık düzeltmeleri. Gemini (Antigravity) bu sürümde yok: yerel RPC CSRF belirteci istiyor ve belirteç komut satırında değil (ADR-0047).
 ### Değişti
 - Taskbar bloklarında sütunlar arası boşluk 10 px → 4 px; `taskbar.toml` `col_gap_px` ile ayarlanır
 ### Eklendi
