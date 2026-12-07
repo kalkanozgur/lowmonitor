@@ -1,5 +1,7 @@
 # Proje kuralları — LowMonitor
 
+Genel kurallar: @CLAUDE-RULES.md (ortak kopya, elle düzenleme; bu dosya yalnız sapmaları ve projeye özel kuralları yazar).
+
 ## Genel
 - Dil: Türkçe doküman, kodda İngilizce tanımlayıcı + Türkçe yorum serbest. README İngilizce (`README.md`) + Türkçe (`README.tr.md`); biri değişince diğeri de güncellenir.
 - Tarih formatı ISO: YYYY-MM-DD. Dosya adları küçük harf, kebab-case.
