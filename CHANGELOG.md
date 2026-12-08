@@ -2,6 +2,16 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+Issue #101 (ADR-0048).
+### Eklendi
+- CPU °C: ACPI termal bölgesi olmayan kartlarda (çoğu AMD masaüstü) HWiNFO açıksa ve "Shared Memory Support" etkinse paylaşılan bellekten okunur (`CPU (Tctl/Tdie)`, yoksa `CPU Package`). HWiNFO ücretsiz sürümde bellek 12 saatle sınırlı. Katkı: @poyrazwq579
+- "Bekliyor" balonuna tıklayınca o Claude Code oturumunun penceresi (Windows Terminal / VS Code / Claude) öne gelir (hook'ları yeniden kurmak gerekmez; güncellemeden sonra açık Claude Code oturumları yeni `lowmon-hook.exe`'yi bir sonraki olayda kullanır)
+- Hook kurulumundan sonra AI bloğunun üstünde 10 s'lik deneme balonu
+- `taskbar.toml` `[ai] bubble_pt`: balon yazı boyu (yoksa `font_pt`)
+### Değişti
+- AI sorgu hatası tray tooltip'inde `⚠ <hata>` olarak görünür, AI bloğunun simgesi turuncu olur; OAuth giriş hatasında menüde "terminalde `claude` çalıştırın" ipucu
+### Düzeltildi
+- `build.rs`: manifest yolu derleme anında sabitlenmiyor (repo taşınınca link hatası)
 
 ## [1.4.2] - 2026-12-01
 Codex kullanımı taskbar'da, dar sütun boşluğu, code review güvenlik / kararlılık düzeltmeleri. Gemini (Antigravity) bu sürümde yok: yerel RPC CSRF belirteci istiyor ve belirteç komut satırında değil (ADR-0047).
