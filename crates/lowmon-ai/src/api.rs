@@ -70,6 +70,13 @@ pub fn pick_chat_org(doc: &[u8]) -> Option<String> {
     first
 }
 
+/// `GET api.anthropic.com/api/oauth/profile`: token'ın org'u (`organization.uuid`, ADR-0052).
+pub fn profile_org(doc: &[u8]) -> Option<String> {
+    let root = json::root(doc).filter(|r| json::is_object(doc, *r))?;
+    let org = json::member(doc, root, "organization").filter(|o| json::is_object(doc, *o))?;
+    json::str_member(doc, org, "uuid").filter(|u| !u.is_empty())
+}
+
 fn digits(s: &[u8], pos: usize, n: usize) -> Option<i64> {
     let d = s.get(pos..pos + n)?;
     d.iter().try_fold(0i64, |acc, &c| {
@@ -168,6 +175,13 @@ mod tests {
         );
         assert!(parse_usage(b"<html>Just a moment...</html>").is_none());
         assert!(parse_usage(b"").is_none());
+    }
+
+    #[test]
+    fn profile_org_reads_organization_uuid() {
+        let doc = br#"{"account":{"uuid":"acc"},"organization":{"uuid":"org-1","organization_type":"claude_pro"}}"#;
+        assert_eq!(profile_org(doc).as_deref(), Some("org-1"));
+        assert!(profile_org(br#"{"account":{"uuid":"acc"}}"#).is_none());
     }
 
     #[test]

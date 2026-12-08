@@ -113,13 +113,19 @@ pub fn csv_file_name(ts: i64) -> String {
     format!("usage-{y}-{m:02}.csv")
 }
 
-/// Bir satır ekler; dosya yeni ya da boşsa önce başlık.
-pub fn append_csv(dir: &Path, ts: i64, s: &Snapshot) -> std::io::Result<()> {
+/// Bir satır ekler; dosya yeni ya da boşsa önce başlık. `org` dolu: OAuth dışı hesap,
+/// ayrı dosya `usage-YYYY-MM-<org ilk 8>.csv` (ADR-0052).
+// shortcut: rapor yalnız `csv_file_name`'i okur → OAuth hesabı; diğer hesaplar raporda yok.
+pub fn append_csv(dir: &Path, ts: i64, s: &Snapshot, org: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
+    let mut name = csv_file_name(ts);
+    if !org.is_empty() {
+        name = name.replace(".csv", &format!("-{}.csv", &org[..org.len().min(8)]));
+    }
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(csv_file_name(ts)))?;
+        .open(dir.join(name))?;
     if f.metadata()?.len() == 0 {
         write!(f, "{CSV_HEADER}\r\n")?;
     }
@@ -194,11 +200,20 @@ mod tests {
         assert_eq!(csv_file_name(1_793_383_200), "usage-2026-10.csv");
         let dir = std::env::temp_dir().join(format!("lowmon-test-ai-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        append_csv(&dir, 1_793_383_200, &s).unwrap();
-        append_csv(&dir, 1_793_383_380, &s).unwrap();
+        append_csv(&dir, 1_793_383_200, &s, "").unwrap();
+        append_csv(&dir, 1_793_383_380, &s, "").unwrap();
+        append_csv(
+            &dir,
+            1_793_383_380,
+            &s,
+            "5f5115f2-e842-4666-ae95-95eff7fdc135",
+        )
+        .unwrap();
         let text = std::fs::read_to_string(dir.join("usage-2026-10.csv")).unwrap();
         assert_eq!(text.lines().count(), 3);
         assert!(text.starts_with(CSV_HEADER));
+        let other = std::fs::read_to_string(dir.join("usage-2026-10-5f5115f2.csv")).unwrap();
+        assert_eq!(other.lines().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

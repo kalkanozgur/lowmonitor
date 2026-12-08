@@ -99,6 +99,29 @@ pub fn data_dir() -> PathBuf {
     env_dir("LOCALAPPDATA").join("ai")
 }
 
+/// Claude Code kimlik dosyaları (ADR-0052): önce varsayılan (`claude_dir`), sonra ek girişler
+/// `%USERPROFILE%\.claude-<ad>\.credentials.json` (ör. `CLAUDE_CONFIG_DIR=...\.claude-work claude` ile).
+pub fn credential_files() -> Vec<PathBuf> {
+    let first = claude_dir().join(".credentials.json");
+    let mut extra: Vec<PathBuf> =
+        std::fs::read_dir(std::env::var_os("USERPROFILE").unwrap_or_default())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
+            .map(|e| e.path().join(".credentials.json"))
+            .filter(|p| p.is_file() && *p != first)
+            .collect();
+    extra.sort();
+    extra.insert(0, first);
+    extra
+}
+
+/// Son aktif hesap (`account.txt`, ADR-0052): tray yeniden açılınca ilk olaya dek yanlış hesap görünmesin.
+fn account_file() -> PathBuf {
+    data_dir().join("account.txt")
+}
+
 /// Rapor girdilerinin yerleri (`ai.toml` `summary_dir` boşsa Belgeler\Claude-Logs).
 pub fn report_paths(cfg: &Config) -> report::Paths {
     #[cfg(windows)]
@@ -159,6 +182,8 @@ mod worker {
     #[derive(Default)]
     struct Shared {
         state: State,
+        /// Aktif org (ADR-0052); boş = OAuth hesabı
+        account: String,
         wake: bool,
         stop: bool,
     }
@@ -184,6 +209,33 @@ mod worker {
             m.lock().unwrap_or_else(|e| e.into_inner()).wake = true;
             cv.notify_one();
         }
+
+        /// Aktif hesabı değiştirir (boş = OAuth hesabı); değiştiyse hemen sorgular.
+        /// Biçimi bozuk org yok sayılır (dosya adına ve URL'ye girer).
+        pub fn set_account(&self, org: &str) {
+            if !org.is_empty() && !activity::valid_org(org) {
+                return;
+            }
+            let (m, cv) = &*self.inner;
+            let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+            if g.account != org {
+                g.account = org.to_string();
+                let _ = std::fs::create_dir_all(data_dir());
+                let _ = std::fs::write(account_file(), org);
+                g.wake = true;
+                cv.notify_one();
+            }
+        }
+
+        /// Aktif org; boş = OAuth hesabı.
+        pub fn account(&self) -> String {
+            self.inner
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .account
+                .clone()
+        }
     }
 
     impl Drop for Running {
@@ -198,7 +250,18 @@ mod worker {
 
     /// İşçi thread'i başlatır. `on_change` durum değişince (işçi thread'inden) çağrılır.
     pub fn start(cfg: Config, on_change: Box<dyn Fn(&State) + Send>, log: fn(&str)) -> Running {
-        let inner = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let account = std::fs::read_to_string(account_file())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let shared = Shared {
+            account: if activity::valid_org(&account) {
+                account
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        };
+        let inner = Arc::new((Mutex::new(shared), Condvar::new()));
         let i2 = inner.clone();
         let thread = std::thread::Builder::new()
             .name("lowmon-ai".into())
@@ -217,30 +280,57 @@ mod worker {
         let dir = data_dir();
         let mut f = fetch::Fetcher::new(cfg.clone(), dir.join("session.bin"), log);
         let mut forced = false;
+        // ADR-0052: hesap başına son durum; geçişte o hesabın son değeri görünür (gri boşluk yok)
+        let mut account = String::new();
+        let mut cache: std::collections::HashMap<String, State> = Default::default();
         loop {
             let r = win::running(&cfg.desktop_path_hint);
             let active = r.desktop || r.cli || r.vscode;
-            let mut next = inner
-                .0
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .state
-                .clone();
+            let (mut next, acc) = {
+                let g = inner.0.lock().unwrap_or_else(|e| e.into_inner());
+                (g.state.clone(), g.account.clone())
+            };
+            if acc != account {
+                // ilk turda kalıcı hesaba geçiş de buradan
+                let prev = std::mem::replace(&mut account, acc);
+                // OAuth hesabının kendisine geçiş (tek hesaplı kurulum): son değer korunur
+                let same = (prev.is_empty() && account == f.known_oauth_org())
+                    || (account.is_empty() && prev == f.known_oauth_org());
+                if same {
+                    cache.insert(prev, next.clone());
+                } else {
+                    cache.insert(prev, next);
+                    next = cache.remove(&account).unwrap_or_default();
+                }
+                log(&format!(
+                    "ai: aktif hesap {}",
+                    if account.is_empty() {
+                        "OAuth"
+                    } else {
+                        &account[..8]
+                    }
+                ));
+            }
             next.active = active;
             if active || forced {
                 let now = fetch::now_ms() / 1000;
-                match f.fetch() {
+                match f.fetch(&account) {
                     Ok((snap, src)) => {
                         next.snapshot = Some(snap);
                         next.fetched_at = now;
-                        next.source = if src == fetch::Source::OAuth {
-                            "OAuth"
-                        } else {
+                        next.source = if src == fetch::Source::Web {
                             "Web"
+                        } else {
+                            "OAuth"
                         };
                         next.error.clear();
+                        let csv_org = if src == fetch::Source::Org {
+                            account.as_str()
+                        } else {
+                            ""
+                        };
                         if cfg.csv_log
-                            && let Err(e) = usage::append_csv(&dir, now, &snap)
+                            && let Err(e) = usage::append_csv(&dir, now, &snap, csv_org)
                         {
                             log(&format!("ai: CSV yazılamadı: {e}"));
                         }

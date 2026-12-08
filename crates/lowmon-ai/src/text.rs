@@ -41,6 +41,7 @@ pub enum Msg {
     Session,
     Week,
     OAuthNoLogin,
+    OAuthNoLoginAccount,
     OAuthCredRead,
     OAuthExpired,
     OAuthDenied,
@@ -61,6 +62,10 @@ pub fn t(lang: Lang, m: Msg) -> &'static str {
         OAuthNoLogin => (
             "OAuth: not signed in to Claude Code",
             "OAuth: Claude Code girişi yok",
+        ),
+        OAuthNoLoginAccount => (
+            "OAuth: no Claude Code login for this account (CLAUDE_CONFIG_DIR=%USERPROFILE%\\.claude-<name>)",
+            "OAuth: bu hesap için Claude Code girişi yok (CLAUDE_CONFIG_DIR=%USERPROFILE%\\.claude-<ad>)",
         ),
         OAuthCredRead => (
             "OAuth: cannot read credentials file",

@@ -217,6 +217,14 @@ pub fn on_hook(lp: isize) -> bool {
         lowmon_ai::activity::parse_hook(data)
     };
     if let Some(ev) = ev {
+        // ADR-0052: kullanıcının yazdığı oturumun hesabı aktif (org'suz = terminal CLI, OAuth hesabı)
+        if ev.hook == lowmon_ai::activity::Hook::UserPromptSubmit {
+            AI.with_borrow(|a| {
+                if let Some((_, r)) = a {
+                    r.set_account(&ev.org);
+                }
+            });
+        }
         activity_changed(|a| a.apply(&ev, now()));
     }
     true
@@ -318,7 +326,7 @@ fn show_activity() {
         .with_borrow(|a| a.lines(text::lang()))
         .filter(|_| BUBBLE.get());
     let fade = matches!(shown, Some((Kind::Working, _)));
-    // "bitti": yazı soluk kalır, kenar yeşil (kullanıcı, 2026-12-08)
+    // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
     let line = shown.map(|(kind, text)| Line {
@@ -328,7 +336,7 @@ fn show_activity() {
                 Kind::Working => Level::Normal,
                 Kind::Waiting => Level::Warn,
                 Kind::Error => Level::Critical,
-                Kind::Done => Level::Dim,
+                Kind::Done => Level::Normal,
             },
             lowmon_taskbar::light_theme(),
         ),
@@ -710,6 +718,12 @@ fn short_of(s: &lowmon_ai::api::Snapshot, lang: text::Lang) -> Option<String> {
         .then(|| format!("{}/{}", p(&s.five_hour), p(&s.seven_day)))
 }
 
+/// Aktif hesabın org'u (ADR-0052); boş = OAuth hesabı.
+fn account() -> String {
+    AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.account()).unwrap_or_default())
+}
+
+/// sessionKey (yalnız varsayılan hesap; org'lu hesaplar OAuth girişiyle, ADR-0052).
 fn session_file() -> std::path::PathBuf {
     lowmon_ai::data_dir().join("session.bin")
 }
@@ -956,6 +970,13 @@ pub fn status(st: &State, now: i64, cfg_err: Option<&str>) -> String {
 pub fn menu() -> HMENU {
     let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
     let line = CFG_ERR.with_borrow(|e| status(&st, now(), e.as_deref()));
+    // ADR-0052: hangi hesabın gösterildiği
+    let acc = account();
+    let line = if acc.is_empty() {
+        line
+    } else {
+        format!("org {}… · {line}", &acc[..8])
+    };
     // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
     unsafe {
         let sub = CreatePopupMenu();

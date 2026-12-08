@@ -4,7 +4,7 @@ use crate::creds;
 use crate::text::{Msg, t};
 use crate::win::{self, Http};
 use crate::{Auth, Config, claude_dir};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Claude Code'un genel OAuth istemcisi; yenilediğimiz token ona verildi.
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -16,6 +16,8 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 pub enum Source {
     OAuth,
     Web,
+    /// OAuth dışı hesabın kendi sessionKey'i (`session-<org>.bin`, ADR-0052)
+    Org,
 }
 
 pub fn now_ms() -> i64 {
@@ -28,6 +30,8 @@ pub struct Fetcher {
     http: Http,
     web: Option<Http>,
     org_id: String,
+    /// Kimlik dosyası başına token'ın org'u, token'ın bitiş zamanıyla (token değişince yeniden sorulur)
+    oauth_org: std::collections::HashMap<PathBuf, (i64, String)>,
     log: fn(&str),
 }
 
@@ -44,6 +48,7 @@ impl Fetcher {
             http: Http::new(&ua),
             web: None,
             org_id: String::new(),
+            oauth_org: Default::default(),
             log,
         }
     }
@@ -52,10 +57,14 @@ impl Fetcher {
         t(self.cfg.language, m)
     }
 
-    pub fn fetch(&mut self) -> Result<(Snapshot, Source), String> {
+    /// `account`: aktif org (ADR-0052); boş = varsayılan Claude Code girişi (eski davranış).
+    pub fn fetch(&mut self, account: &str) -> Result<(Snapshot, Source), String> {
+        if !account.is_empty() {
+            return self.fetch_account(account);
+        }
         let (mut oauth_err, mut web_err) = (String::new(), String::new());
         if self.cfg.auth != Auth::Session {
-            match self.fetch_oauth() {
+            match self.fetch_oauth(&claude_dir().join(".credentials.json"), true, "") {
                 Ok(s) => return Ok((s, Source::OAuth)),
                 Err(e) => oauth_err = e,
             }
@@ -75,9 +84,30 @@ impl Fetcher {
         Err(err)
     }
 
-    fn fetch_oauth(&mut self) -> Result<Snapshot, String> {
-        let path = claude_dir().join(".credentials.json");
-        let Ok(mut text) = std::fs::read(&path) else {
+    /// Aktif org'un Claude Code girişi: varsayılan + `%USERPROFILE%\.claude-*` (ADR-0052). Token'ın
+    /// org'u `account` değilse kullanılmaz: yanlış hesabın verisi yerine hata.
+    fn fetch_account(&mut self, account: &str) -> Result<(Snapshot, Source), String> {
+        let mut errs = Vec::new();
+        for (i, path) in crate::credential_files().iter().enumerate() {
+            match self.fetch_oauth(path, i == 0, account) {
+                Ok(s) => return Ok((s, if i == 0 { Source::OAuth } else { Source::Org })),
+                Err(e) if !e.is_empty() => errs.push(e),
+                Err(_) => {} // başka hesabın girişi
+            }
+        }
+        errs.insert(0, self.l(Msg::OAuthNoLoginAccount).to_string());
+        Err(errs.join(" | "))
+    }
+
+    /// `primary`: varsayılan `~/.claude` girişi; CLI açıkken yenilenmez (CLI kendisi yeniler). Ek girişleri
+    /// çalışan CLI kullanmaz, yenilenebilir. `account` dolu ve token'ın org'u farklıysa boş hata.
+    fn fetch_oauth(
+        &mut self,
+        path: &Path,
+        primary: bool,
+        account: &str,
+    ) -> Result<Snapshot, String> {
+        let Ok(mut text) = std::fs::read(path) else {
             return Err(self.l(Msg::OAuthNoLogin).into());
         };
         let parsed = creds::parse(&text);
@@ -85,16 +115,20 @@ impl Fetcher {
         let mut c = parsed.ok_or_else(|| self.l(Msg::OAuthCredRead).to_string())?;
         let mut refreshed = false;
         // Çalışan CLI'nin altında refresh token döndürmek onu oturumdan düşürür; CLI zaten kendisi yeniler.
+        // shortcut: ek girişi aynı anda bir CLI de kullanıyorsa yenileme onu oturumdan düşürebilir; nadir.
         let may_refresh = |c: &creds::OAuth, refreshed: bool, hint: &str, on: bool| {
-            on && !c.refresh_token.is_empty() && !refreshed && !win::running(hint).cli
+            on && !c.refresh_token.is_empty() && !refreshed && !(primary && win::running(hint).cli)
         };
         let (hint, on) = (self.cfg.desktop_path_hint.clone(), self.cfg.oauth_refresh);
         if creds::needs_refresh(&c, now_ms(), REFRESH_SKEW_MS) {
             if !may_refresh(&c, refreshed, &hint, on) {
                 return Err(self.l(Msg::OAuthExpired).into());
             }
-            c = self.refresh(&c)?;
+            c = self.refresh(path, &c)?;
             refreshed = true;
+        }
+        if !account.is_empty() && self.oauth_org(path, &c)? != account {
+            return Err(String::new());
         }
         for _ in 0..2 {
             let mut h = wide_header(&format!(
@@ -112,7 +146,7 @@ impl Fetcher {
                         .ok_or_else(|| format!("OAuth: {}", self.l(Msg::Unexpected)));
                 }
                 401 if may_refresh(&c, refreshed, &hint, on) => {
-                    c = self.refresh(&c)?;
+                    c = self.refresh(path, &c)?;
                     refreshed = true;
                 }
                 s => return Err(format!("OAuth: HTTP {s}")),
@@ -121,7 +155,48 @@ impl Fetcher {
         Err(self.l(Msg::OAuthDenied).into())
     }
 
-    fn refresh(&self, current: &creds::OAuth) -> Result<creds::OAuth, String> {
+    /// Varsayılan girişin son öğrenilen org'u; bilinmiyorsa boş.
+    pub fn known_oauth_org(&self) -> &str {
+        self.oauth_org
+            .get(&claude_dir().join(".credentials.json"))
+            .map_or("", |(_, o)| o.as_str())
+    }
+
+    /// Token'ın org'u (`/api/oauth/profile`); aynı token için önbellekten.
+    // shortcut: belgelenmemiş uç; kalkarsa org'lu (masaüstü) oturumlarda veri yok, tek hesaplı yol etkilenmez.
+    fn oauth_org(&mut self, path: &Path, c: &creds::OAuth) -> Result<String, String> {
+        if let Some((exp, org)) = self.oauth_org.get(path)
+            && *exp == c.expires_at_ms
+        {
+            return Ok(org.clone());
+        }
+        let mut h = wide_header(&format!(
+            "Authorization: Bearer {}\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json",
+            c.access_token
+        ));
+        let resp = self
+            .http
+            .request("GET", "api.anthropic.com", "/api/oauth/profile", &h, &[]);
+        win::wipe(&mut h);
+        let resp = resp.map_err(|e| format!("OAuth: {e}"))?;
+        if resp.status != 200 {
+            return Err(format!("OAuth profile: HTTP {}", resp.status));
+        }
+        let org = api::profile_org(&resp.body)
+            .ok_or_else(|| format!("OAuth profile: {}", self.l(Msg::Unexpected)))?;
+        (self.log)(&format!(
+            "ai: {} → org {}",
+            path.parent()
+                .and_then(|p| p.file_name())
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            &org[..org.len().min(8)]
+        ));
+        self.oauth_org
+            .insert(path.to_path_buf(), (c.expires_at_ms, org.clone()));
+        Ok(org)
+    }
+
+    fn refresh(&self, path: &Path, current: &creds::OAuth) -> Result<creds::OAuth, String> {
         let mut body = creds::refresh_request(&current.refresh_token, CLIENT_ID).into_bytes();
         let headers = wide_header("Content-Type: application/json\r\nAccept: application/json");
         let mut last = self.l(Msg::Unreachable).to_string();
@@ -149,7 +224,7 @@ impl Fetcher {
             let r = creds::parse_refresh(&resp.body)
                 .ok_or_else(|| format!("{prefix}{}", self.l(Msg::Unexpected)))?;
             let fresh = creds::apply_refresh(current, &r, now_ms());
-            self.persist(current, &fresh);
+            self.persist(path, current, &fresh);
             return Ok(fresh);
         }
         win::wipe(&mut body);
@@ -157,9 +232,8 @@ impl Fetcher {
     }
 
     /// Claude Code yeni refresh token'la çalışmaya devam etsin diye dosyaya yazılır (üç alan, gerisi aynen).
-    fn persist(&self, used: &creds::OAuth, fresh: &creds::OAuth) {
-        let path = claude_dir().join(".credentials.json");
-        let Ok(mut latest) = std::fs::read(&path) else {
+    fn persist(&self, path: &Path, used: &creds::OAuth, fresh: &creds::OAuth) {
+        let Ok(mut latest) = std::fs::read(path) else {
             return;
         };
         if creds::parse(&latest).is_some_and(|d| d.refresh_token != used.refresh_token) {
@@ -171,11 +245,11 @@ impl Fetcher {
         backup.push(".lowmon-backup");
         let backup = PathBuf::from(backup);
         if !backup.exists() {
-            let _ = std::fs::copy(&path, &backup);
+            let _ = std::fs::copy(path, &backup);
         }
         match creds::patch(&latest, fresh) {
             Some(mut p) => {
-                let r = win::write_atomic(&path, &p);
+                let r = win::write_atomic(path, &p);
                 win::wipe(&mut p);
                 (self.log)(if r.is_ok() {
                     "ai: OAuth token yenilendi"
