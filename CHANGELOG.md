@@ -3,6 +3,9 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- Claude durum renkleri (ADR-0051): AI bloğundaki Claude simgesi çalışırken sarı↔beyaz yavaşça (2 s) yanıp söner, girdi beklerken turuncu, hatada (API: `StopFailure`, araç: `PostToolUseFailure`) kırmızı, bitince yeşil (balon kenarı da yeşil).
+- "Bitti" / "hata" balonu kendiliğinden kapanmaz; balona tık her durumda ilgili oturumun penceresini öne getirir ve bitti/hata kaydını kapatır. Claude masaüstü oturumlarında tık o oturumu açar (`claude://code/continue`).
+- Kurulu Claude Code hook'ları tray açılışında yeni olay listesine güncellenir.
 - Uygulama simgesi (ADR-0050): `assets/lowmonitor.ico` `LowMonitor.exe`, `lowmon-tray.exe`, `lowmon-ui.exe` ve kurucuya gömülü; üretici `scripts/make-icon.ps1`.
 
 ## [1.4.3] - 2026-12-08

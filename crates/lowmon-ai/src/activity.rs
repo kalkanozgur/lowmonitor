@@ -1,12 +1,10 @@
-//! Claude Code etkinlik durumu (ADR-0034): hook olayları → "çalışıyor / bekliyor / bitti".
+//! Claude Code etkinlik durumu (ADR-0034, ADR-0051): hook olayları → "çalışıyor / bekliyor / hata / bitti".
 //! Saf kod: hook JSON'undan yalnız `hook_event_name`, `session_id`, `tool_name`, `project`, `detail` okunur
 //! (`lowmon-hook` güvenli özeti, ADR-0034 eki); komut, tam yol, ileti metni hook'tan hiç gelmez. Zamanlayıcı / G/Ç yok; çağıran (`lowmon-tray`) olay
 //! geldikçe `apply`, mevcut 30 s'lik turunda `prune` çağırır. Claude kapalıyken olay gelmez → iş yok.
 use crate::json;
 use crate::text::{Lang, pick};
 
-/// "Bitti" bu kadar gösterilir, sonra oturum listeden düşer.
-pub const DONE_SEC: i64 = 5;
 /// Bu kadar olay gelmeyen "çalışıyor" oturum bayattır (çökme / kill).
 const WORKING_STALE_SEC: i64 = 10 * 60;
 /// "Bekliyor" daha uzun yaşar (kullanıcı uzaklaşmış olabilir) ama sonsuza dek değil.
@@ -16,10 +14,11 @@ const LABEL_MAX: usize = 24;
 /// Balonun ayrıntı satırı en fazla bu kadar karakter.
 const DETAIL_MAX: usize = 32;
 
-/// Öncelik sırası: küçük olan önce gösterilir.
+/// Öncelik sırası: küçük olan önce gösterilir (ADR-0051: bekliyor > hata > çalışıyor > bitti).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Waiting,
+    Error,
     Working,
     Done,
 }
@@ -32,6 +31,10 @@ pub enum Label {
     Question,
     Input,
     Done,
+    /// API hatası (`StopFailure`); ayrıntı satırı hata türü
+    ApiError,
+    /// Araç hatası (`PostToolUseFailure`): kısaltılmış araç adı
+    ToolFailed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,8 +42,12 @@ pub enum Hook {
     UserPromptSubmit,
     PreToolUse,
     PostToolUse,
+    /// Araç hatası; kullanıcının kestiği çağrı (`is_interrupt`) `Stop` sayılır
+    PostToolUseFailure,
     Notification,
     Stop,
+    /// Tur API hatasıyla bitti (`Stop` yerine gelir)
+    StopFailure,
     SessionEnd,
 }
 
@@ -54,8 +61,17 @@ pub struct Event {
     pub project: String,
     /// Güvenli özet (Bash açıklaması, dosya adı, desen); yoksa boş
     pub detail: String,
-    /// Oturumun üst düzey penceresi (HWND; `lowmon-hook` yalnız bekleme olaylarında yollar); yoksa 0
+    /// Oturumun üst düzey penceresi (HWND; `lowmon-hook` tur başı / sonu ve bekleme olaylarında yollar); yoksa 0
     pub window: usize,
+    /// Claude masaüstü oturum kimliği (`local_…`, ADR-0051 eki); yoksa boş
+    pub host: String,
+}
+
+/// Masaüstü oturum kimliği biçimi: `local_` + en çok 64 `[A-Za-z0-9-]` (`lowmon-hook` ile aynı).
+fn valid_host(v: &str) -> bool {
+    v.strip_prefix("local_").is_some_and(|r| {
+        (1..=64).contains(&r.len()) && r.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    })
 }
 
 /// Hook'un stdin JSON'u. Bilinmeyen olay ya da `session_id` yoksa `None` (yok sayılır).
@@ -66,8 +82,11 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         "UserPromptSubmit" => Hook::UserPromptSubmit,
         "PreToolUse" => Hook::PreToolUse,
         "PostToolUse" => Hook::PostToolUse,
+        "PostToolUseFailure" if field("interrupt").is_some() => Hook::Stop,
+        "PostToolUseFailure" => Hook::PostToolUseFailure,
         "Notification" => Hook::Notification,
         "Stop" => Hook::Stop,
+        "StopFailure" => Hook::StopFailure,
         "SessionEnd" => Hook::SessionEnd,
         _ => return None,
     };
@@ -80,6 +99,8 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
             .map(|d| cut(&d, DETAIL_MAX))
             .unwrap_or_default(),
         window: field("hwnd").and_then(|w| w.parse().ok()).unwrap_or(0),
+        // WM_COPYDATA'yı her süreç yollayabilir: URL'ye girmeden önce biçim yeniden denetlenir
+        host: field("host").filter(|h| valid_host(h)).unwrap_or_default(),
     })
 }
 
@@ -114,6 +135,8 @@ pub fn text(label: &Label, lang: Lang) -> String {
         Label::Question => pick(lang, "Soru bekliyor", "Waiting for answer").into(),
         Label::Input => pick(lang, "Girdi bekliyor", "Waiting for input").into(),
         Label::Done => pick(lang, "Bitti", "Done").into(),
+        Label::ApiError => pick(lang, "API hatası", "API error").into(),
+        Label::ToolFailed(t) => format!("{t}: {}", pick(lang, "hata", "failed")),
     }
 }
 
@@ -127,6 +150,8 @@ struct Session {
     label: Label,
     /// Son bilinen penceresi; 0 = bilinmiyor
     window: usize,
+    /// Claude masaüstü oturum kimliği; boş = bilinmiyor
+    host: String,
     /// Son olayın zamanı (Unix s)
     at: i64,
 }
@@ -164,8 +189,13 @@ impl Activity {
                 (Kind::Waiting, Label::Input)
             }
             Hook::Stop => (Kind::Done, Label::Done),
+            Hook::StopFailure => (Kind::Error, Label::ApiError),
+            Hook::PostToolUseFailure => (Kind::Error, Label::ToolFailed(tool_label(&ev.tool))),
         };
-        let detail = if matches!(label, Label::Tool(_)) {
+        let detail = if matches!(
+            label,
+            Label::Tool(_) | Label::ToolFailed(_) | Label::ApiError
+        ) {
             ev.detail.clone()
         } else {
             String::new()
@@ -179,6 +209,9 @@ impl Activity {
                 }
                 if ev.window != 0 {
                     s.window = ev.window;
+                }
+                if !ev.host.is_empty() {
+                    s.host = ev.host.clone();
                 }
             }
             None => {
@@ -195,23 +228,21 @@ impl Activity {
                     kind,
                     label,
                     window: ev.window,
+                    host: ev.host.clone(),
                     at: now,
                 });
             }
         }
     }
 
-    /// Süresi dolanları düşürür ("bitti" 5 s, bayat "çalışıyor" 10 dk, "bekliyor" 60 dk).
-    /// Bir şey düştüyse `true`.
+    /// Bayatları düşürür ("çalışıyor" 10 dk, "bekliyor" 60 dk). "Bitti" / "hata" süreyle düşmez
+    /// (ADR-0051): sonraki olay, `SessionEnd` ya da balona tık (`dismiss_shown`). Bir şey düştüyse `true`.
     pub fn prune(&mut self, now: i64) -> bool {
         let before = self.sessions.len();
-        self.sessions.retain(|s| {
-            let ttl = match s.kind {
-                Kind::Done => DONE_SEC,
-                Kind::Working => WORKING_STALE_SEC,
-                Kind::Waiting => WAITING_STALE_SEC,
-            };
-            now - s.at < ttl
+        self.sessions.retain(|s| match s.kind {
+            Kind::Done | Kind::Error => true,
+            Kind::Working => now - s.at < WORKING_STALE_SEC,
+            Kind::Waiting => now - s.at < WAITING_STALE_SEC,
         });
         self.sessions.len() != before
     }
@@ -222,7 +253,7 @@ impl Activity {
             .min_by_key(|s| (s.kind, std::cmp::Reverse(s.at)))
     }
 
-    /// Gösterilecek durum: `bekliyor > çalışıyor > bitti`, eşitlikte en yeni olay.
+    /// Gösterilecek durum: `bekliyor > hata > çalışıyor > bitti`, eşitlikte en yeni olay.
     pub fn current(&self) -> Option<(Kind, &Label)> {
         self.top().map(|s| (s.kind, &s.label))
     }
@@ -251,11 +282,26 @@ impl Activity {
         Some((s.kind, t))
     }
 
-    /// Balonda gösterilen oturum bekliyorsa ve penceresi biliniyorsa o pencere (balona tık, issue #101).
-    pub fn waiting_window(&self) -> Option<usize> {
+    /// Balonda gösterilen oturumun penceresi, biliniyorsa (balona tık, issue #101, ADR-0051).
+    pub fn shown_window(&self) -> Option<usize> {
+        self.top().filter(|s| s.window != 0).map(|s| s.window)
+    }
+
+    /// Balonda gösterilen oturumun Claude masaüstü kimliği, biliniyorsa (`claude://code/continue`).
+    pub fn shown_host(&self) -> Option<&str> {
         self.top()
-            .filter(|s| s.kind == Kind::Waiting && s.window != 0)
-            .map(|s| s.window)
+            .map(|s| s.host.as_str())
+            .filter(|h| !h.is_empty())
+    }
+
+    /// Balona tık: gösterilen oturum "bitti" / "hata" ise kaydı silinir, sıradaki görünür. Silindiyse `true`.
+    pub fn dismiss_shown(&mut self) -> bool {
+        let id = match self.top() {
+            Some(s) if matches!(s.kind, Kind::Done | Kind::Error) => s.id.clone(),
+            _ => return false,
+        };
+        self.sessions.retain(|s| s.id != id);
+        true
     }
 
     /// En az bir oturum kullanıcıdan girdi bekliyor mu (telefon / LM alarmı).
@@ -276,6 +322,7 @@ mod tests {
             project: String::new(),
             detail: String::new(),
             window: 0,
+            host: String::new(),
         }
     }
 
@@ -334,23 +381,65 @@ mod tests {
     }
 
     #[test]
-    fn waiting_window_follows_shown_session() {
+    fn shown_window_follows_shown_session() {
         let doc = br#"{"hook_event_name":"PreToolUse","session_id":"b","tool_name":"AskUserQuestion","hwnd":"1234"}"#;
         let asked = parse_hook(doc).unwrap();
         assert_eq!(asked.window, 1234);
         let mut a = Activity::default();
         a.apply(&ev("b", Hook::UserPromptSubmit, ""), 1);
-        assert_eq!(a.waiting_window(), None); // çalışıyor
+        assert_eq!(a.shown_window(), None); // pencere henüz bilinmiyor
         a.apply(&asked, 2);
-        assert_eq!(a.waiting_window(), Some(1234));
-        // penceresiz sonraki olay bilinen pencereyi silmez; bekleme bitince tık yok
+        assert_eq!(a.shown_window(), Some(1234));
+        // penceresiz sonraki olay bilinen pencereyi silmez; her durumda tıklanabilir (ADR-0051)
         a.apply(&ev("b", Hook::PostToolUse, "AskUserQuestion"), 3);
-        assert_eq!(a.waiting_window(), None);
-        a.apply(&ev("b", Hook::PreToolUse, "AskUserQuestion"), 4);
-        assert_eq!(a.waiting_window(), Some(1234));
-        // pencere bilinmeyen bekleyen oturum → tık yok
+        assert_eq!(a.shown_window(), Some(1234));
+        // pencere bilinmeyen bekleyen oturum öne geçer → tık yok
         a.apply(&ev("c", Hook::PreToolUse, "AskUserQuestion"), 5);
-        assert_eq!(a.waiting_window(), None);
+        assert_eq!(a.shown_window(), None);
+        assert_eq!(a.shown_host(), None);
+        // masaüstü oturum kimliği: geçerliyse saklanır, sonraki kimliksiz olay silmez
+        let doc = br#"{"hook_event_name":"PreToolUse","session_id":"c","tool_name":"AskUserQuestion","host":"local_ab-12"}"#;
+        a.apply(&parse_hook(doc).unwrap(), 6);
+        a.apply(&ev("c", Hook::PostToolUse, "AskUserQuestion"), 7);
+        assert_eq!(a.shown_host(), Some("local_ab-12"));
+        let bad = br#"{"hook_event_name":"Stop","session_id":"c","host":"local_a&x=1"}"#;
+        assert_eq!(parse_hook(bad).unwrap().host, "");
+    }
+
+    #[test]
+    fn errors_and_dismiss() {
+        let api = parse_hook(
+            br#"{"hook_event_name":"StopFailure","session_id":"a","detail":"rate_limit"}"#,
+        )
+        .unwrap();
+        assert_eq!(api.hook, Hook::StopFailure);
+        let cut =
+            br#"{"hook_event_name":"PostToolUseFailure","session_id":"a","tool_name":"Bash","interrupt":"1"}"#;
+        assert_eq!(parse_hook(cut).unwrap().hook, Hook::Stop); // kullanıcı kesti → bitti
+        let mut a = Activity::default();
+        a.apply(&ev("a", Hook::PreToolUse, "Bash"), 1);
+        a.apply(&ev("a", Hook::PostToolUseFailure, "Bash"), 2);
+        assert_eq!(a.lines(Lang::Tr), Some((Kind::Error, "Bash: hata".into())));
+        // sonraki olay hatayı kaldırır
+        a.apply(&ev("a", Hook::PostToolUse, "Bash"), 3);
+        assert_eq!(a.current(), Some((Kind::Working, &Label::Thinking)));
+        a.apply(&api, 4);
+        assert_eq!(
+            a.lines(Lang::En),
+            Some((Kind::Error, "API error\nrate_limit".into()))
+        );
+        // hata süreyle düşmez; çalışan oturumun önünde, bekleyenin arkasında
+        assert!(!a.prune(4 + WAITING_STALE_SEC * 10));
+        a.apply(&ev("b", Hook::UserPromptSubmit, ""), 5);
+        assert_eq!(a.current().map(|c| c.0), Some(Kind::Error));
+        a.apply(&ev("c", Hook::UserPromptSubmit, ""), 6);
+        a.apply(&ev("c", Hook::Notification, ""), 7);
+        assert_eq!(a.current().map(|c| c.0), Some(Kind::Waiting));
+        // tık: bekleyen silinmez; hata silinir, sıradaki görünür
+        assert!(!a.dismiss_shown());
+        a.apply(&ev("c", Hook::SessionEnd, ""), 8);
+        assert!(a.dismiss_shown());
+        assert_eq!(a.current().map(|c| c.0), Some(Kind::Working));
     }
 
     #[test]
@@ -364,6 +453,11 @@ mod tests {
         assert_eq!(text(&Label::Thinking, Lang::Tr), "Düşünüyor…");
         assert_eq!(text(&Label::Input, Lang::En), "Waiting for input");
         assert_eq!(text(&Label::Done, Lang::Tr), "Bitti");
+        assert_eq!(text(&Label::ApiError, Lang::Tr), "API hatası");
+        assert_eq!(
+            text(&Label::ToolFailed("Edit".into()), Lang::En),
+            "Edit: failed"
+        );
     }
 
     #[test]
@@ -387,9 +481,9 @@ mod tests {
         a.apply(&ev("s", Hook::PostToolUse, "AskUserQuestion"), 120);
         a.apply(&ev("s", Hook::Stop, ""), 121);
         assert_eq!(a.current(), Some((Kind::Done, &Label::Done)));
-        // "bitti" 5 s görünür, sonra düşer
-        assert!(!a.prune(121 + DONE_SEC - 1));
-        assert!(a.prune(121 + DONE_SEC));
+        // "bitti" süreyle düşmez (ADR-0051); tık ya da sonraki olay kaldırır
+        assert!(!a.prune(121 + WAITING_STALE_SEC * 10));
+        assert!(a.dismiss_shown());
         assert!(a.is_empty());
     }
 
