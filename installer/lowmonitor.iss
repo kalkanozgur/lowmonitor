@@ -86,6 +86,12 @@ Source: "..\target\release-ui\lowmon-ui.exe"; DestDir: "{app}"; Components: ui; 
 Source: "..\target\release\lowmon-net.exe"; DestDir: "{app}"; Components: net; Flags: ignoreversion
 Source: "..\target\release\lowmon-hook.exe"; DestDir: "{app}"; Components: hook; Flags: ignoreversion
 Source: "..\target\release\lwm-dump.exe"; DestDir: "{app}"; Components: dump; Flags: ignoreversion
+Source: "..\target\release\LowMonitor.exe"; DestDir: "{app}"; Components: tray; Flags: ignoreversion
+
+[Icons]
+; Başlat menüsü kökü (ADR-0049): kurulu bileşenleri açan başlatıcı. Windows 11 kategori görünümü
+; uygulamayı kendisi sınıflar; kurucu kategori seçemez.
+Name: "{autoprograms}\LowMonitor"; Filename: "{app}\LowMonitor.exe"; WorkingDir: "{app}"
 
 [Run]
 ; Servis: kurar (DACL, LocalService, "LowMonitor net" firewall kuralı) + başlatır.
@@ -155,7 +161,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Code, I: Integer;
 begin
   Result := '';
-  Run('taskkill.exe', '/F /IM lowmon-tray.exe /IM lowmon-ui.exe /IM lowmon-net.exe /IM lowmon-hook.exe /IM lowdeck-agent.exe /IM lowdeck-desktop.exe /IM claude-usage-bar.exe');
+  Run('taskkill.exe', '/F /IM LowMonitor.exe /IM lowmon-tray.exe /IM lowmon-ui.exe /IM lowmon-net.exe /IM lowmon-hook.exe /IM lowdeck-agent.exe /IM lowdeck-desktop.exe /IM claude-usage-bar.exe');
   if FileExists(ExpandConstant('{app}\lowmon-svc.exe')) then
   begin
     Run(ExpandConstant('{app}\lowmon-svc.exe'), 'uninstall');

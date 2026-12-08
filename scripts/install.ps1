@@ -11,7 +11,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) { throw "Yönetici PowerShell gerekli." }
 
 $dst = Join-Path $env:ProgramFiles 'LowMonitor'
-$exes = 'lowmon-svc.exe', 'lowmon-net.exe', 'lowmon-tray.exe', 'lowmon-hook.exe', 'lwm-dump.exe'
+$exes = 'lowmon-svc.exe', 'lowmon-net.exe', 'lowmon-tray.exe', 'lowmon-hook.exe', 'lwm-dump.exe', 'LowMonitor.exe'
 foreach ($e in $exes) { if (-not (Test-Path (Join-Path $Src $e))) { throw "$Src\$e yok; önce release build." } }
 $ui = Join-Path $UiSrc 'lowmon-ui.exe'
 if (-not (Test-Path $ui)) { throw "$ui yok; önce cargo build --profile release-ui -p lowmon-ui." }
