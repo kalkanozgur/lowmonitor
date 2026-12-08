@@ -385,8 +385,17 @@ fn provider_grid(p: Provider, st: &State, cfg: &Config, now: i64, light: bool) -
     let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
     let [t1, t2] = text::lines(s, now, cfg.language);
     let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
-    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri
-    let icon = color(if stale { Level::Dim } else { Level::Normal }, light);
+    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri; sorgu hatasında turuncu (issue #101)
+    let icon = color(
+        if !st.error.is_empty() {
+            Level::Warn
+        } else if stale {
+            Level::Dim
+        } else {
+            Level::Normal
+        },
+        light,
+    );
     Grid::lines([
         Line {
             text: t1,
@@ -499,12 +508,34 @@ pub fn refresh_now() {
     });
 }
 
-/// Tooltip için "%33/%68" (oturum/hafta); veri yoksa None.
+/// Tooltip için "%33/%68" (oturum/hafta), sorgu hatası varsa sonuna "⚠ hata"; ikisi de yoksa None.
 pub fn short() -> Option<String> {
     AI.with_borrow(|a| {
         let (cfg, run) = a.as_ref()?;
-        short_of(run.state().snapshot.as_ref()?, cfg.language)
+        let st = run.state();
+        let pct = st.snapshot.as_ref().and_then(|s| short_of(s, cfg.language));
+        let err = (!st.error.is_empty()).then(|| format!("⚠ {}", clip(&st.error, 40)));
+        match (pct, err) {
+            (Some(p), Some(e)) => Some(format!("{p} {e}")),
+            (p, e) => p.or(e),
+        }
     })
+}
+
+/// Sorgu hatası Claude Code girişinden kaynaklanıyorsa çözüm ipucu (issue #101): tray, CLI açıkken
+/// token'ı bilerek yenilemez (`fetch.rs` `may_refresh`); kullanıcı `claude` ile yeniletmeli.
+pub fn hint(err: &str) -> Option<&'static str> {
+    use text::Msg::*;
+    let l = text::lang();
+    [OAuthNoLogin, OAuthExpired, OAuthDenied, RefreshPrefix]
+        .into_iter()
+        .any(|m| err.contains(text::t(l, m)))
+        .then(|| {
+            tr(
+                "Çözüm: terminalde `claude` çalıştırın, sonra Şimdi yenile",
+                "Fix: run `claude` in a terminal, then Refresh now",
+            )
+        })
 }
 
 fn short_of(s: &lowmon_ai::api::Snapshot, lang: text::Lang) -> Option<String> {
@@ -736,6 +767,9 @@ pub fn menu() -> HMENU {
     unsafe {
         let sub = CreatePopupMenu();
         AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(&line).as_ptr());
+        if let Some(h) = hint(&st.error) {
+            AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(h).as_ptr());
+        }
         AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
         for (id, t) in [
             (
@@ -927,5 +961,13 @@ mod tests {
         st.error = "x".repeat(100);
         assert_eq!(status(&st, 1000, None).chars().count(), 80);
         assert!(status(&st, 0, Some("ai.toml: bozuk")).starts_with("Ayar hatası"));
+    }
+
+    #[test]
+    fn login_hint() {
+        assert!(hint("OAuth: token süresi dolmuş").is_some());
+        assert!(hint("OAuth yenileme: HTTP 400 | Web: sessionKey kayıtlı değil").is_some());
+        assert!(hint("OAuth: HTTP 503").is_none());
+        assert!(hint("").is_none());
     }
 }
