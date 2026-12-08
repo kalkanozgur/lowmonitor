@@ -295,6 +295,9 @@ fn test_bubble() -> bool {
     if !BUBBLE.get() || !SHOW.get() {
         return false;
     }
+    if ACTIVITY.with_borrow(|a| !a.is_empty()) {
+        return true; // balonda gerçek etkinlik var (bekleyen oturum olabilir); üstüne yazılmaz
+    }
     let line = Line {
         text: tr(
             "LowMonitor\nHook'lar kuruldu\nClaude Code'u yeniden başlatın",
@@ -412,9 +415,10 @@ fn provider_grid(p: Provider, st: &State, cfg: &Config, now: i64, light: bool) -
     let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
     let [t1, t2] = text::lines(s, now, cfg.language);
     let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
-    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri; sorgu hatasında turuncu (issue #101)
+    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri; kullanıcının düzeltebileceği giriş
+    // hatasında turuncu (issue #101). Diğer hatalar gri kalır (ADR-0047 §5, Codex).
     let icon = color(
-        if !st.error.is_empty() {
+        if hint(&st.error).is_some() {
             Level::Warn
         } else if stale {
             Level::Dim
@@ -563,18 +567,20 @@ pub fn refresh_now() {
     });
 }
 
-/// Tooltip için "%33/%68" (oturum/hafta), sorgu hatası varsa sonuna "⚠ hata"; ikisi de yoksa None.
+/// Tooltip için "%33/%68" (oturum/hafta); veri yoksa None.
 pub fn short() -> Option<String> {
     AI.with_borrow(|a| {
         let (cfg, run) = a.as_ref()?;
-        let st = run.state();
-        let pct = st.snapshot.as_ref().and_then(|s| short_of(s, cfg.language));
-        let err = (!st.error.is_empty()).then(|| format!("⚠ {}", clip(&st.error, 40)));
-        match (pct, err) {
-            (Some(p), Some(e)) => Some(format!("{p} {e}")),
-            (p, e) => p.or(e),
-        }
+        short_text(&run.state(), cfg.language)
     })
+}
+
+/// Sorgu hatası varsa yalnız "⚠ hata" (issue #101; yüzdeler zaten eski, tooltip 127 karakterde kesilir).
+fn short_text(st: &State, lang: text::Lang) -> Option<String> {
+    if !st.error.is_empty() {
+        return Some(format!("⚠ {}", clip(&st.error, 40)));
+    }
+    short_of(st.snapshot.as_ref()?, lang)
 }
 
 /// Sorgu hatası Claude Code girişinden kaynaklanıyorsa çözüm ipucu (issue #101): tray, CLI açıkken

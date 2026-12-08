@@ -9,7 +9,7 @@ Issue #101 (ADR-0048).
 - Hook kurulumundan sonra AI bloğunun üstünde 10 s'lik deneme balonu
 - `taskbar.toml` `[ai] bubble_pt`: balon yazı boyu (yoksa `font_pt`)
 ### Değişti
-- AI sorgu hatası tray tooltip'inde `⚠ <hata>` olarak görünür, AI bloğunun simgesi turuncu olur; OAuth giriş hatasında menüde "terminalde `claude` çalıştırın" ipucu
+- AI sorgu hatası tray tooltip'inde `⚠ <hata>` olarak görünür; OAuth giriş hatasında AI bloğunun simgesi turuncu olur ve menüde "terminalde `claude` çalıştırın" ipucu çıkar
 ### Düzeltildi
 - `build.rs`: manifest yolu derleme anında sabitlenmiyor (repo taşınınca link hatası)
 
