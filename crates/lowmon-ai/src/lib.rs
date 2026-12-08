@@ -264,8 +264,16 @@ mod worker {
                 (g.state.clone(), g.account.clone())
             };
             if acc != account {
-                cache.insert(std::mem::replace(&mut account, acc), next);
-                next = cache.remove(&account).unwrap_or_default();
+                let prev = std::mem::replace(&mut account, acc);
+                // OAuth hesabının kendisine geçiş (tek hesaplı kurulum): son değer korunur
+                let same = (prev.is_empty() && account == f.known_oauth_org())
+                    || (account.is_empty() && prev == f.known_oauth_org());
+                if same {
+                    cache.insert(prev, next.clone());
+                } else {
+                    cache.insert(prev, next);
+                    next = cache.remove(&account).unwrap_or_default();
+                }
                 log(&format!(
                     "ai: aktif hesap {}",
                     if account.is_empty() {

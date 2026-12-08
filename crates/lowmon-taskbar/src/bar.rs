@@ -320,6 +320,17 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
             Some(_) => (((1.1 * lh).round() as i32).min(h.max(1)), scale(5, dpi)),
             None => (0, 0),
         };
+        // Sağa yaslı blokta sütunlar yalnız büyür (blok zıplamasın); simge metnin hemen soluna kayar
+        // ("S —" gibi kısa metinde boşluk kalmasın). Blok genişliği değişmez.
+        let slack = if grid.right {
+            cols.first().map_or(0, |&c0| {
+                let widest = measured.iter().filter_map(|m| m.first()).max();
+                (c0 - widest.copied().unwrap_or(c0)).max(0)
+            })
+        } else {
+            0
+        };
+        let ix = pad + slack;
         let w = cols.iter().sum::<i32>()
             + col_gap * (cols.len() as i32 - 1).max(0)
             + 2 * pad
@@ -393,7 +404,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
             let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
             GdipSetStringFormatAlign(fmt.0, StringAlignmentCenter);
             let rect = RectF {
-                X: pad as f32,
+                X: ix as f32,
                 Y: y0 + lh * 0.5,
                 Width: isz as f32,
                 Height: lh,
@@ -432,8 +443,8 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                     let a = sum as f32 / (255.0 * n.max(1) as f32);
                     let q = |c: f32| (c * a).round() as u32;
                     let v = q(255.0) << 24 | q(ch(16)) << 16 | q(ch(8)) << 8 | q(ch(0));
-                    // (pad+dx, y0+dy) bitmap sınırları içinde (w ≥ pad + isz, h ≥ isz); üstteki SAFETY geçerli
-                    *px.add(((y0 + dy) * w + pad + dx) as usize) = v;
+                    // (ix+dx, y0+dy) bitmap sınırları içinde (slack ≤ cols[0] → w ≥ ix + isz, h ≥ isz); üstteki SAFETY geçerli
+                    *px.add(((y0 + dy) * w + ix + dx) as usize) = v;
                 }
             }
         }

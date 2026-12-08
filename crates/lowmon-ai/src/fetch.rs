@@ -68,13 +68,18 @@ impl Fetcher {
             }
         }
         if !account.is_empty() {
-            // org'a doğrudan sorulur: anahtar başka hesabınsa claude.ai reddeder
-            match self.fetch_session(account) {
-                Ok(s) => return Ok((s, Source::Org)),
+            // Hesabın kendi anahtarı yoksa eski `session.bin` (tek hesaplı kurulum bozulmasın). İkisinde de
+            // org'a doğrudan sorulur: anahtar başka hesabınsa claude.ai reddeder, yanlış veri gelmez.
+            let own = self
+                .session_file
+                .with_file_name(crate::session_file_name(account))
+                .exists();
+            match self.fetch_session(if own { account } else { "" }, account) {
+                Ok(s) => return Ok((s, if own { Source::Org } else { Source::Web })),
                 Err(e) => web_err = e,
             }
         } else if self.cfg.auth != Auth::OAuth {
-            match self.fetch_session("") {
+            match self.fetch_session("", "") {
                 Ok(s) => return Ok((s, Source::Web)),
                 Err(e) => web_err = e,
             }
@@ -136,6 +141,11 @@ impl Fetcher {
             }
         }
         Err(self.l(Msg::OAuthDenied).into())
+    }
+
+    /// Son öğrenilen OAuth hesabı org'u; bilinmiyorsa boş.
+    pub fn known_oauth_org(&self) -> &str {
+        &self.oauth_org.1
     }
 
     /// Token'ın org'u (`/api/oauth/profile`); aynı token için önbellekten.
@@ -233,11 +243,11 @@ impl Fetcher {
         win::wipe(&mut latest);
     }
 
-    /// `org` boş: `session.bin` + seçilen sohbet org'u; dolu: `session-<org>.bin` ile o org.
-    fn fetch_session(&mut self, org: &str) -> Result<Snapshot, String> {
+    /// Anahtar `session_file_name(file_org)`'dan. `org` boş: seçilen sohbet org'u; dolu: doğrudan o org.
+    fn fetch_session(&mut self, file_org: &str, org: &str) -> Result<Snapshot, String> {
         let file = self
             .session_file
-            .with_file_name(crate::session_file_name(org));
+            .with_file_name(crate::session_file_name(file_org));
         let key = std::fs::read(&file)
             .ok()
             .and_then(|b| win::dpapi(&b, false));
@@ -277,6 +287,22 @@ impl Fetcher {
                 .request("GET", "claude.ai", &path, h, &[])
                 .map_err(|e| format!("Web: {e}"))?;
             if r.status != 200 {
+                // Teşhis: anahtar geçerli ama bu org'un üyesi değilse "başka hesabın anahtarı"
+                let list = web.request("GET", "claude.ai", "/api/organizations", h, &[]);
+                if let Ok(l) = list
+                    && l.status == 200
+                {
+                    let orgs = api::org_uuids(&l.body);
+                    let short: Vec<&str> = orgs.iter().map(|o| &o[..o.len().min(8)]).collect();
+                    (self.log)(&format!(
+                        "ai: {org:.8} HTTP {}; anahtarın org'ları: {}",
+                        r.status,
+                        short.join(",")
+                    ));
+                    if !orgs.iter().any(|o| o == org) {
+                        return Err(t(lang, Msg::WebKeyOtherAccount).into());
+                    }
+                }
                 return Err(fail(r.status));
             }
             return api::parse_usage(&r.body)

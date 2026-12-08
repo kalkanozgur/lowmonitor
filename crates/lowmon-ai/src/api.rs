@@ -70,6 +70,18 @@ pub fn pick_chat_org(doc: &[u8]) -> Option<String> {
     first
 }
 
+/// `GET claude.ai/api/organizations`: tüm org uuid'leri.
+pub fn org_uuids(doc: &[u8]) -> Vec<String> {
+    json::root(doc)
+        .filter(|r| json::is_array(doc, *r))
+        .map(|root| {
+            json::elements(doc, root)
+                .filter_map(|o| json::str_member(doc, o, "uuid"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// `GET api.anthropic.com/api/oauth/profile`: token'ın org'u (`organization.uuid`, ADR-0052).
 pub fn profile_org(doc: &[u8]) -> Option<String> {
     let root = json::root(doc).filter(|r| json::is_object(doc, *r))?;
@@ -182,6 +194,11 @@ mod tests {
         let doc = br#"{"account":{"uuid":"acc"},"organization":{"uuid":"org-1","organization_type":"claude_pro"}}"#;
         assert_eq!(profile_org(doc).as_deref(), Some("org-1"));
         assert!(profile_org(br#"{"account":{"uuid":"acc"}}"#).is_none());
+        assert_eq!(
+            org_uuids(br#"[{"uuid":"a"},{"name":"x"},{"uuid":"b"}]"#),
+            ["a", "b"]
+        );
+        assert!(org_uuids(b"{}").is_empty());
     }
 
     #[test]

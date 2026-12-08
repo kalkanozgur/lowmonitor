@@ -49,6 +49,7 @@ pub enum Msg {
     RefreshPrefix,
     WebNoKey,
     WebNoKeyAccount,
+    WebKeyOtherAccount,
     WebNoOrg,
     CookieOrCloudflare,
     NoCredentials,
@@ -76,6 +77,10 @@ pub fn t(lang: Lang, m: Msg) -> &'static str {
         WebNoKeyAccount => (
             "Web: save a sessionKey for this account",
             "Web: bu hesap için sessionKey kaydedin",
+        ),
+        WebKeyOtherAccount => (
+            "Web: this sessionKey belongs to another account",
+            "Web: bu sessionKey başka hesaba ait",
         ),
         WebNoOrg => (
             "Web: organization not found",
