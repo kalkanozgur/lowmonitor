@@ -25,6 +25,8 @@ pub const EV_LEFT: usize = 1;
 pub const EV_RIGHT: usize = 2;
 /// Taskbar / bildirim alanı yer değiştirdi → `Bar::layout`
 pub const EV_MOVED: usize = 3;
+/// Tıklanabilir balona sol tık (`Bar::bubble_clickable`)
+pub const EV_BUBBLE: usize = 4;
 
 /// Bir hücre: metin + renk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +143,7 @@ pub enum Monitor {
 }
 
 /// `[ai]`: AI kullanım bloğu.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ai {
     pub enabled: bool,
@@ -149,6 +151,8 @@ pub struct Ai {
     pub monitor: Option<Monitor>,
     /// Claude Code etkinlik balonu (ADR-0034)
     pub bubble: bool,
+    /// Balon yazı boyu (pt); yoksa ortak `font_pt` (issue #101: 32 px taskbar'da küçük kalıyordu)
+    pub bubble_pt: Option<f32>,
     /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
     pub providers: Vec<Provider>,
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
@@ -162,6 +166,7 @@ impl Default for Ai {
             enabled: true,
             monitor: None,
             bubble: true,
+            bubble_pt: None,
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,
@@ -358,9 +363,12 @@ mod tests {
             "[ai]
 providers = [\"claude\", \"gemini\"]
 mode = \"rotate\"
-rotate_sec = 5",
+rotate_sec = 5
+bubble_pt = 11.5",
         )
         .unwrap();
+        assert_eq!(c.ai.bubble_pt, Some(11.5));
+        assert_eq!(Config::default().ai.bubble_pt, None);
         assert_eq!(c.ai.providers, [Provider::Claude, Provider::Gemini]);
         assert_eq!(c.ai.mode, AiMode::Rotate);
         let d = Config::default();

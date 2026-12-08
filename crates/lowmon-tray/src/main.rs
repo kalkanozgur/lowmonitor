@@ -154,7 +154,14 @@ fn rate(bps: u64) -> String {
     }
 }
 
-fn tooltip(live: Option<Live>, total_kb: u64, alarms: &[String], phone: Option<&str>) -> String {
+/// `ai`: AI kısmı ana satırın hemen arkasına (issue #101: uzun alarm listesi 127 karakter sınırında onu kesmesin).
+fn tooltip(
+    live: Option<Live>,
+    total_kb: u64,
+    alarms: &[String],
+    phone: Option<&str>,
+    ai: Option<&str>,
+) -> String {
     let mut s: String = match live {
         None => tr(
             "LowMonitor: servise bağlı değil",
@@ -168,6 +175,9 @@ fn tooltip(live: Option<Live>, total_kb: u64, alarms: &[String], phone: Option<&
             rate(l.rx_bps)
         ),
     };
+    if let Some(a) = ai {
+        s += &format!(" · AI {a}");
+    }
     if let Some(p) = phone {
         s += &format!(" · 📱 {p}");
     }
@@ -304,10 +314,8 @@ fn notify(hwnd: HWND, msg: u32) {
         nid.uCallbackMessage = WM_TRAY;
         nid.hIcon = icon;
         let phone = DECK.with_borrow(|d| d.as_ref().and_then(|d| d.hub.phone_name()));
-        let mut tip = tooltip(live, total, &lock(&ALARMS), phone.as_deref());
-        if let Some(a) = ai::short() {
-            tip += &format!(" · AI {a}");
-        }
+        let ai = ai::short();
+        let tip = tooltip(live, total, &lock(&ALARMS), phone.as_deref(), ai.as_deref());
         let tip: Vec<u16> = tip.encode_utf16().collect();
         let n = tip.len().min(nid.szTip.len() - 1);
         nid.szTip[..n].copy_from_slice(&tip[..n]);
@@ -1298,7 +1306,7 @@ mod tests {
             tx_bps: 0,
         };
         assert_eq!(
-            tooltip(Some(l), 16 << 20, &[], None),
+            tooltip(Some(l), 16 << 20, &[], None, None),
             "CPU 12% · RAM 50% · ↓1.5 MB/s"
         );
         assert_eq!(
@@ -1306,16 +1314,25 @@ mod tests {
                 Some(l),
                 16 << 20,
                 &["cpu_high".into(), "wan_rx".into()],
-                Some("toco")
+                Some("toco"),
+                None
             ),
             "CPU 12% · RAM 50% · ↓1.5 MB/s · 📱 toco · ⚠ cpu_high, wan_rx"
         );
+        // issue #101: uzun alarm listesinde AI hatası 127 UTF-16 sınırının içinde kalır
+        let err = format!("⚠ {}", "OAuth: token süresi dolmuş");
+        let many: Vec<String> = (0..12).map(|i| format!("alarm_{i}")).collect();
+        let tip = tooltip(Some(l), 16 << 20, &many, Some("Pixel 9 Pro XL"), Some(&err));
+        let head: String = char::decode_utf16(tip.encode_utf16().take(127))
+            .map(|c| c.unwrap_or('?'))
+            .collect();
+        assert!(head.contains("AI ⚠ OAuth: token süresi dolmuş"), "{head}");
         assert_eq!(
-            tooltip(Some(Live { rx_bps: 2048, ..l }), 0, &[], None),
+            tooltip(Some(Live { rx_bps: 2048, ..l }), 0, &[], None, None),
             "CPU 12% · RAM 0% · ↓2 KB/s"
         );
         assert_eq!(
-            tooltip(None, 1, &["x".into()], Some("toco")),
+            tooltip(None, 1, &["x".into()], Some("toco"), None),
             "LowMonitor: servise bağlı değil · 📱 toco"
         );
     }

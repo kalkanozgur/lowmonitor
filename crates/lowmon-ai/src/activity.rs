@@ -54,6 +54,8 @@ pub struct Event {
     pub project: String,
     /// Güvenli özet (Bash açıklaması, dosya adı, desen); yoksa boş
     pub detail: String,
+    /// Oturumun üst düzey penceresi (HWND; `lowmon-hook` yalnız bekleme olaylarında yollar); yoksa 0
+    pub window: usize,
 }
 
 /// Hook'un stdin JSON'u. Bilinmeyen olay ya da `session_id` yoksa `None` (yok sayılır).
@@ -77,6 +79,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         detail: field("detail")
             .map(|d| cut(&d, DETAIL_MAX))
             .unwrap_or_default(),
+        window: field("hwnd").and_then(|w| w.parse().ok()).unwrap_or(0),
     })
 }
 
@@ -122,6 +125,8 @@ struct Session {
     detail: String,
     kind: Kind,
     label: Label,
+    /// Son bilinen penceresi; 0 = bilinmiyor
+    window: usize,
     /// Son olayın zamanı (Unix s)
     at: i64,
 }
@@ -172,6 +177,9 @@ impl Activity {
                 if !ev.project.is_empty() {
                     s.project = ev.project.clone();
                 }
+                if ev.window != 0 {
+                    s.window = ev.window;
+                }
             }
             None => {
                 if self.sessions.len() >= MAX_SESSIONS {
@@ -186,6 +194,7 @@ impl Activity {
                     detail,
                     kind,
                     label,
+                    window: ev.window,
                     at: now,
                 });
             }
@@ -242,6 +251,13 @@ impl Activity {
         Some((s.kind, t))
     }
 
+    /// Balonda gösterilen oturum bekliyorsa ve penceresi biliniyorsa o pencere (balona tık, issue #101).
+    pub fn waiting_window(&self) -> Option<usize> {
+        self.top()
+            .filter(|s| s.kind == Kind::Waiting && s.window != 0)
+            .map(|s| s.window)
+    }
+
     /// En az bir oturum kullanıcıdan girdi bekliyor mu (telefon / LM alarmı).
     pub fn any_waiting(&self) -> bool {
         self.sessions.iter().any(|s| s.kind == Kind::Waiting)
@@ -259,6 +275,7 @@ mod tests {
             tool: tool.into(),
             project: String::new(),
             detail: String::new(),
+            window: 0,
         }
     }
 
@@ -314,6 +331,26 @@ mod tests {
         );
         assert_eq!(parse_hook(b"{\"hook_event_name\":"), None);
         assert_eq!(parse_hook(b""), None);
+    }
+
+    #[test]
+    fn waiting_window_follows_shown_session() {
+        let doc = br#"{"hook_event_name":"PreToolUse","session_id":"b","tool_name":"AskUserQuestion","hwnd":"1234"}"#;
+        let asked = parse_hook(doc).unwrap();
+        assert_eq!(asked.window, 1234);
+        let mut a = Activity::default();
+        a.apply(&ev("b", Hook::UserPromptSubmit, ""), 1);
+        assert_eq!(a.waiting_window(), None); // çalışıyor
+        a.apply(&asked, 2);
+        assert_eq!(a.waiting_window(), Some(1234));
+        // penceresiz sonraki olay bilinen pencereyi silmez; bekleme bitince tık yok
+        a.apply(&ev("b", Hook::PostToolUse, "AskUserQuestion"), 3);
+        assert_eq!(a.waiting_window(), None);
+        a.apply(&ev("b", Hook::PreToolUse, "AskUserQuestion"), 4);
+        assert_eq!(a.waiting_window(), Some(1234));
+        // pencere bilinmeyen bekleyen oturum → tık yok
+        a.apply(&ev("c", Hook::PreToolUse, "AskUserQuestion"), 5);
+        assert_eq!(a.waiting_window(), None);
     }
 
     #[test]

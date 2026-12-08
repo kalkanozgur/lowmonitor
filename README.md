@@ -21,7 +21,7 @@ Türkçe: [README.tr.md](README.tr.md)
 | `lowmon-deck` | Phone / UI server inside the tray: TCP 47810 + UDP 47811 discovery, audio / media / lock / power (sleep, shut down, restart), processes, history, AI report |
 | `lowmon-taskbar` | Two-block meter embedded in the taskbar (system grid + AI), per monitor |
 | `lowmon-ai` | Claude subscription usage (5 h session + week), OAuth / sessionKey, CSV history, Claude Code activity |
-| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone) |
+| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; HWiNFO shared memory when the board has none) |
 | `lowmon-core`, `lowmon-proto` | Record format, crypto, config; pipe protocol and metric types |
 | `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code hook command |
 
@@ -35,7 +35,7 @@ Türkçe: [README.tr.md](README.tr.md)
 - Claude Code activity bubble over the AI meter (hooks installed from the tray menu)
 - Update from GitHub: the tray checks at startup and every 24 hours (announces only new MAJOR.MINOR releases such as v1.5 or v1.6; patch releases appear via the manual "Check for updates"; can be turned off), Update > Update from GitHub downloads, verifies the SHA-256 and starts setup after you confirm
 - Privacy/network switches in the tray menu (alarm balloons, phone server on the local network, update check); the installer asks on a fresh install, all off by default
-- Claude Code activity bubble: project, safe summary (Bash description, file name), `Claude.Input` alarm when Claude waits for you
+- Claude Code activity bubble: project, safe summary (Bash description, file name), `Claude.Input` alarm when Claude waits for you; click the waiting bubble to bring that session's window forward; `[ai] bubble_pt` sets its font size
 - Phone (LowDeck): discovery, auto-reconnect when the PC IP changes, screen blackout that wakes on alarms; sleep / shut down / restart the PC (10 s cancellable countdown, no UAC; `deck.toml` `power = false` turns it off)
 - Tray follows IP changes (DHCP) and re-binds the phone listener automatically
 - English / Turkish UI (`ai.toml` `language`)

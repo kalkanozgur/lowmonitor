@@ -1,17 +1,19 @@
 # Proje kuralları — LowMonitor
 
+Genel kurallar: @CLAUDE-RULES.md (ortak kopya, elle düzenleme; bu dosya yalnız sapmaları ve projeye özel kuralları yazar).
+
+> Ortak kurallar: `~/.claude/CLAUDE.md` §2–2a (Claude dışı araçlar da okusun). Bu dosya yalnız sapmaları ve projeye özel kuralları içerir.
+
 ## Genel
 - Dil: Türkçe doküman, kodda İngilizce tanımlayıcı + Türkçe yorum serbest. README İngilizce (`README.md`) + Türkçe (`README.tr.md`); biri değişince diğeri de güncellenir.
 - Tarih formatı ISO: YYYY-MM-DD. Dosya adları küçük harf, kebab-case.
 - Tek doğruluk kaynağı: `docs/spesifikasyon.md`. Spekten sapan karar → önce ADR, sonra spek güncellemesi.
-- Her anlamlı değişiklikten sonra: devlog girdisi + gerekiyorsa CHANGELOG.
 - Geri dönüşü pahalı kararlar → `docs/kararlar/ADR-XXXX-<konu>.md`.
 
 ## Rust
 - Workspace: `crates/*`, `tools/*`; bağımlılık sürümleri `[workspace.dependencies]`'te.
 - Yasak: tokio/async runtime, PDH, WMI, .NET, WebView (spek §1 Prensipler). Tek istisna: `lowmon-sensors`'ta ACPI termal bölge için PDH (ADR-0033).
 - `cargo fmt` + `cargo clippy -D warnings` temiz olmadan push yok (pre-push hook).
-- `unsafe` blokları minimum; her birinin üstünde `// SAFETY:` yorumu.
 - Performans bütçesi (spek §1) aşan değişiklik ölçümle birlikte gelir.
 
 ## Build / test / CI
@@ -30,7 +32,6 @@
 Conventional Commits, kapsam = crate: `feat(svc): …`, `fix(core): …`, `docs: …`, `ci: …`, `chore: …`
 
 ## Handoff
-- Oturum sonunda veya "token azalıyor" denince `HANDOFF.md`'yi güncelle (durum, açık sorun, sıradaki 3 adım, dokunma listesi).
 - Başka bir araçtan (Gemini/OpenCode) gelen çıktıyı uygulamadan önce mevcut kodla ve `docs/spesifikasyon.md` ile çelişkileri kontrol et.
 - Değişiklik akışı aynı: dal → PR → squash merge (ADR-0021); HANDOFF.md güncellemesi de bu akışla gider.
 

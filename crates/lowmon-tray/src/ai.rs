@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
+use lowmon_taskbar::{AiMode, Bar, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -271,9 +271,11 @@ fn show_activity() {
             lowmon_taskbar::light_theme(),
         ),
     });
+    let click = line.is_some() && ACTIVITY.with_borrow(|a| a.waiting_window().is_some());
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble(BLOCK, line);
+            b.bubble_clickable(click);
         }
     });
     let owner = OWNER.get() as HWND;
@@ -285,6 +287,34 @@ fn show_activity() {
             KillTimer(owner, TIMER_FADE);
         }
     }
+}
+
+/// Hook kurulumundan sonra deneme balonu (issue #101); `FADE_AFTER_MS` sonra solar.
+/// Balon kapalıysa ya da AI bloğu gizliyse `false`.
+fn test_bubble() -> bool {
+    if !BUBBLE.get() || !SHOW.get() {
+        return false;
+    }
+    if ACTIVITY.with_borrow(|a| !a.is_empty()) {
+        return true; // balonda gerçek etkinlik var (bekleyen oturum olabilir); üstüne yazılmaz
+    }
+    let line = Line {
+        text: tr(
+            "LowMonitor\nHook'lar kuruldu\nClaude Code'u yeniden başlatın",
+            "LowMonitor\nHooks installed\nRestart Claude Code",
+        )
+        .into(),
+        rgb: color(Level::Normal, lowmon_taskbar::light_theme()),
+    };
+    BAR.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            b.bubble(BLOCK, Some(line));
+            b.bubble_clickable(false);
+        }
+    });
+    // SAFETY: kendi penceremiz.
+    unsafe { SetTimer(OWNER.get() as HWND, TIMER_FADE, FADE_AFTER_MS, None) };
+    true
 }
 
 /// `TIMER_FADE`: ilk tetiklemede adım aralığına geçer, her adımda balonu biraz daha soldurur.
@@ -385,8 +415,18 @@ fn provider_grid(p: Provider, st: &State, cfg: &Config, now: i64, light: bool) -
     let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
     let [t1, t2] = text::lines(s, now, cfg.language);
     let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
-    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri
-    let icon = color(if stale { Level::Dim } else { Level::Normal }, light);
+    // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri; kullanıcının düzeltebileceği giriş
+    // hatasında turuncu (issue #101). Diğer hatalar gri kalır (ADR-0047 §5, Codex).
+    let icon = color(
+        if hint(&st.error).is_some() {
+            Level::Warn
+        } else if stale {
+            Level::Dim
+        } else {
+            Level::Normal
+        },
+        light,
+    );
     Grid::lines([
         Line {
             text: t1,
@@ -478,10 +518,38 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             BAR.with_borrow_mut(|b| b.as_mut().map(Bar::layout));
             Click::None
         }
+        EV_BUBBLE => {
+            focus_waiting();
+            Click::None
+        }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
         EV_LEFT => Click::Report,
         EV_RIGHT => Click::Menu,
         _ => Click::None,
+    }
+}
+
+/// "Bekliyor" balonuna tık: o oturumun penceresini (terminal / VS Code / Claude) öne getirir.
+/// Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse iş yok. Tık bu sürece girdi olarak
+/// geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
+fn focus_waiting() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    let Some(w) = ACTIVITY.with_borrow(|a| a.waiting_window()) else {
+        return;
+    };
+    let w = w as HWND;
+    // SAFETY: tutamaç dışarıdan geldi; IsWindow ile doğrulanır, yalnız pencere durumu çağrıları.
+    unsafe {
+        if IsWindow(w) == 0 || IsWindowVisible(w) == 0 {
+            log("balon tıklaması: oturum penceresi yok");
+            return;
+        }
+        if IsIconic(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        }
+        SetForegroundWindow(w);
     }
 }
 
@@ -503,8 +571,32 @@ pub fn refresh_now() {
 pub fn short() -> Option<String> {
     AI.with_borrow(|a| {
         let (cfg, run) = a.as_ref()?;
-        short_of(run.state().snapshot.as_ref()?, cfg.language)
+        short_text(&run.state(), cfg.language)
     })
+}
+
+/// Sorgu hatası varsa yalnız "⚠ hata" (issue #101; yüzdeler zaten eski, tooltip 127 karakterde kesilir).
+fn short_text(st: &State, lang: text::Lang) -> Option<String> {
+    if !st.error.is_empty() {
+        return Some(format!("⚠ {}", clip(&st.error, 40)));
+    }
+    short_of(st.snapshot.as_ref()?, lang)
+}
+
+/// Sorgu hatası Claude Code girişinden kaynaklanıyorsa çözüm ipucu (issue #101): tray, CLI açıkken
+/// token'ı bilerek yenilemez (`fetch.rs` `may_refresh`); kullanıcı `claude` ile yeniletmeli.
+pub fn hint(err: &str) -> Option<&'static str> {
+    use text::Msg::*;
+    let l = text::lang();
+    [OAuthNoLogin, OAuthExpired, OAuthDenied, RefreshPrefix]
+        .into_iter()
+        .any(|m| err.contains(text::t(l, m)))
+        .then(|| {
+            tr(
+                "Çözüm: terminalde `claude` çalıştırın, sonra Şimdi yenile",
+                "Fix: run `claude` in a terminal, then Refresh now",
+            )
+        })
 }
 
 fn short_of(s: &lowmon_ai::api::Snapshot, lang: text::Lang) -> Option<String> {
@@ -658,10 +750,16 @@ pub fn hooks(hwnd: HWND, install: bool) {
                 if install { "kuruldu" } else { "kaldırıldı" },
                 path.display()
             ));
+            // issue #101: balonun yerini ve görünüşünü kurulumda göster (açık oturumlar yeni hook'u görmez)
+            let off = install && !test_bubble();
             let m = match (install, changed) {
+                (true, _) if off => tr(
+                    "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.\n\nEtkinlik balonu kapalı ya da AI bloğu gizli (taskbar.toml [ai] bubble / enabled).",
+                    "Claude Code hooks installed. Restart open Claude Code sessions to activate them.\n\nThe activity bubble is off or the AI block is hidden (taskbar.toml [ai] bubble / enabled).",
+                ),
                 (true, _) => tr(
-                    "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.",
-                    "Claude Code hooks installed. Restart open Claude Code sessions to activate them.",
+                    "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.\n\nAI bloğunun üstündeki deneme balonu olayların görüneceği yer.",
+                    "Claude Code hooks installed. Restart open Claude Code sessions to activate them.\n\nThe test bubble above the AI block is where events will appear.",
                 ),
                 (false, true) => tr(
                     "Claude Code hook'ları kaldırıldı.",
@@ -736,6 +834,9 @@ pub fn menu() -> HMENU {
     unsafe {
         let sub = CreatePopupMenu();
         AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(&line).as_ptr());
+        if let Some(h) = hint(&st.error) {
+            AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(h).as_ptr());
+        }
         AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
         for (id, t) in [
             (
@@ -927,5 +1028,13 @@ mod tests {
         st.error = "x".repeat(100);
         assert_eq!(status(&st, 1000, None).chars().count(), 80);
         assert!(status(&st, 0, Some("ai.toml: bozuk")).starts_with("Ayar hatası"));
+    }
+
+    #[test]
+    fn login_hint() {
+        assert!(hint("OAuth: token süresi dolmuş").is_some());
+        assert!(hint("OAuth yenileme: HTTP 400 | Web: sessionKey kayıtlı değil").is_some());
+        assert!(hint("OAuth: HTTP 503").is_none());
+        assert!(hint("").is_none());
     }
 }

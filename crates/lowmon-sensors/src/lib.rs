@@ -4,7 +4,8 @@
 //!   en yoğun motorun kullanımı. NVML denendi: aynı değer, ama sürece +19,8 MiB (ölçüm 2026-11-17)
 //! - disk °C: `IOCTL_STORAGE_QUERY_PROPERTY` + `StorageDeviceTemperatureProperty`, en sıcak disk
 //! - CPU °C: ACPI termal bölge, PDH sayacı. Spek §1 "PDH yok" kuralına ADR-0033 istisnası:
-//!   yalnız bu sayaç, yalnız tray. Çip sıcaklığı değil, kaba olabilir.
+//!   yalnız bu sayaç, yalnız tray. Çip sıcaklığı değil, kaba olabilir. Termal bölgesi olmayan kartlarda
+//!   (çoğu AMD masaüstü) HWiNFO açıksa ve "Shared Memory Support" etkinse onun belleğinden (ADR-0048)
 //!
 //! Yükseltme gerekmez. Yalnız okunurken maliyet var: çağıran gösterge kapalıyken `read` çağırmaz.
 pub mod log;
@@ -84,9 +85,130 @@ pub fn parse_disk_temp(buf: &[u8]) -> Option<i32> {
         .max()
 }
 
+// ---------------- HWiNFO paylaşılan belleği (ACPI termal bölge yoksa CPU °C; issue #101) ----------------
+// Düzen: HWiNFO SDK `HWiNFO_SENSORS_SHARED_MEM2` (paketli). Başlık: imza @0, okuma bölümü konumu @32,
+// öğe boyu @36, öğe sayısı @40 (44 bayt). Okuma öğesi: tür @0 (1 = sıcaklık), özgün etiket char[128] @12,
+// birim char[16] @268, güncel değer f64 @284.
+
+/// Başlık imzası "HWiS"
+const HW_SIG: u32 = 0x5369_5748;
+const HW_TYPE: usize = 0;
+const HW_LABEL: usize = 12;
+const HW_UNIT: usize = 268;
+const HW_VALUE: usize = 284;
+/// Aranan satırlar, öncelik sırasıyla: AMD Tctl/Tdie, Intel paket. Özgün etiket: arayüz dilinden bağımsız.
+const HW_LABELS: [&[u8]; 2] = [b"CPU (Tctl/Tdie)", b"CPU Package"];
+
+fn u32_at(b: &[u8], at: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
+}
+
+/// `i`. okuma öğesi `label` etiketli bir sıcaklıksa değeri (°C).
+fn hw_value(view: &[u8], off: usize, size: usize, i: usize, label: &[u8]) -> Option<f64> {
+    let e = view.get(off + i * size..off + (i + 1) * size)?;
+    if u32_at(e, HW_TYPE)? != 1 {
+        return None;
+    }
+    let name = &e[HW_LABEL..HW_LABEL + 128];
+    if &name[..name.iter().position(|&c| c == 0).unwrap_or(128)] != label {
+        return None;
+    }
+    let v = f64::from_le_bytes(e[HW_VALUE..HW_VALUE + 8].try_into().ok()?);
+    let v = if e[HW_UNIT..HW_UNIT + 16].contains(&b'F') {
+        (v - 32.0) * 5.0 / 9.0
+    } else {
+        v
+    };
+    v.is_finite().then_some(v)
+}
+
+/// HWiNFO belleğinden CPU °C. `view`: eşlenen bölgenin tamamı (başlık konumları bununla sınırlanır).
+/// `found`: son bulunan (öğe sırası, `HW_LABELS` indeksi); tutmazsa baştan aranır.
+/// İmza / boyut tutarsız, satır yok ya da değer -20..150 °C dışında → `None`.
+pub fn hwinfo_cpu_c(view: &[u8], found: &mut Option<(usize, usize)>) -> Option<i32> {
+    if u32_at(view, 0)? != HW_SIG as usize {
+        return None;
+    }
+    let (off, size, n) = (u32_at(view, 32)?, u32_at(view, 36)?, u32_at(view, 40)?);
+    if size < HW_VALUE + 8 || n > 4096 {
+        return None;
+    }
+    let hit = found
+        .and_then(|(i, l)| hw_value(view, off, size, i, HW_LABELS[l]))
+        .or_else(|| {
+            *found = None;
+            for (l, label) in HW_LABELS.iter().enumerate() {
+                for i in 0..n {
+                    if let Some(v) = hw_value(view, off, size, i, label) {
+                        *found = Some((i, l));
+                        return Some(v);
+                    }
+                }
+            }
+            None
+        })?;
+    (-20.0..150.0).contains(&hit).then(|| hit.round() as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sahte HWiNFO belleği: (tür, etiket, birim, değer) öğeleri, SDK düzeninde.
+    fn hw_mem(items: &[(u32, &str, &str, f64)]) -> Vec<u8> {
+        const SIZE: usize = 316;
+        let mut b = vec![0u8; 64 + SIZE * items.len()];
+        b[0..4].copy_from_slice(&HW_SIG.to_le_bytes());
+        b[32..36].copy_from_slice(&64u32.to_le_bytes());
+        b[36..40].copy_from_slice(&(SIZE as u32).to_le_bytes());
+        b[40..44].copy_from_slice(&(items.len() as u32).to_le_bytes());
+        for (i, (t, label, unit, v)) in items.iter().enumerate() {
+            let e = 64 + SIZE * i;
+            b[e..e + 4].copy_from_slice(&t.to_le_bytes());
+            b[e + HW_LABEL..e + HW_LABEL + label.len()].copy_from_slice(label.as_bytes());
+            b[e + HW_UNIT..e + HW_UNIT + unit.len()].copy_from_slice(unit.as_bytes());
+            b[e + HW_VALUE..e + HW_VALUE + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn hwinfo_cpu() {
+        let mut found = None;
+        // Ryzen: Tctl/Tdie, aynı adlı ama sıcaklık olmayan satır atlanır
+        let m = hw_mem(&[
+            (2, "CPU (Tctl/Tdie)", "V", 1.2),
+            (1, "Motherboard", "C", 30.0),
+            (1, "CPU (Tctl/Tdie)", "C", 61.6),
+        ]);
+        assert_eq!(hwinfo_cpu_c(&m, &mut found), Some(62));
+        assert_eq!(found, Some((2, 0)));
+        // önbellekteki sıra tutmazsa yeniden aranır; Intel paketi, °F
+        let m = hw_mem(&[(1, "CPU Package", "F", 140.0)]);
+        assert_eq!(hwinfo_cpu_c(&m, &mut found), Some(60));
+        assert_eq!(found, Some((0, 1)));
+        // Tctl/Tdie paketin önünde
+        let m = hw_mem(&[
+            (1, "CPU Package", "C", 50.0),
+            (1, "CPU (Tctl/Tdie)", "C", 70.0),
+        ]);
+        assert_eq!(hwinfo_cpu_c(&m, &mut None), Some(70));
+        // aralık dışı, satır yok, imza bozuk, bölge kesik
+        assert_eq!(
+            hwinfo_cpu_c(&hw_mem(&[(1, "CPU Package", "C", 200.0)]), &mut None),
+            None
+        );
+        assert_eq!(
+            hwinfo_cpu_c(&hw_mem(&[(1, "GPU", "C", 50.0)]), &mut None),
+            None
+        );
+        let mut bad = hw_mem(&[(1, "CPU Package", "C", 50.0)]);
+        bad[0] = b'D';
+        assert_eq!(hwinfo_cpu_c(&bad, &mut None), None);
+        let m = hw_mem(&[(1, "CPU Package", "C", 50.0)]);
+        assert_eq!(hwinfo_cpu_c(&m[..200], &mut None), None);
+        assert_eq!(hwinfo_cpu_c(&[], &mut None), None);
+    }
 
     #[test]
     fn adapter_choice() {

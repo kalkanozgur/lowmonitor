@@ -1,6 +1,7 @@
 //! Win32 katmanı: D3DKMT (GPU), disk sıcaklık sorgusu, PDH termal bölge.
 use crate::{
-    ADAPTER_SOFTWARE, Reading, Sources, kelvin_to_c, parse_disk_temp, pick_adapter, usage_pct,
+    ADAPTER_SOFTWARE, Reading, Sources, hwinfo_cpu_c, kelvin_to_c, parse_disk_temp, pick_adapter,
+    usage_pct,
 };
 use std::ptr;
 use std::time::Instant;
@@ -19,6 +20,10 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
     StorageDeviceTemperatureProperty,
+};
+use windows_sys::Win32::System::Memory::{
+    FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
+    VirtualQuery,
 };
 use windows_sys::Win32::System::Performance::{
     PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_MORE_DATA, PdhAddEnglishCounterW,
@@ -324,6 +329,54 @@ impl Drop for Thermal {
     }
 }
 
+// ---------------- CPU sıcaklığı: HWiNFO paylaşılan belleği (ACPI termal bölge yoksa; ADR-0048) ----------------
+
+/// HWiNFO "Shared Memory Support" açıkken oluşturduğu bellek.
+const HW_NAME: &str = r"Global\HWiNFO_SENS_SM2";
+
+/// Açık tutamaç tutmaz: bellek her okumada açılıp kapanır, HWiNFO kapanınca eski değer ekranda kalmaz.
+struct Hwinfo {
+    /// Bulunan satır (öğe sırası, etiket); tutmazsa yeniden aranır.
+    found: Option<(usize, usize)>,
+}
+
+impl Hwinfo {
+    /// CPU °C; HWiNFO kapalı / paylaşılan bellek kapalı / satır yoksa `None`. Yükseltme gerekmez.
+    fn read(&mut self) -> Option<i32> {
+        let name = wide(HW_NAME);
+        // SAFETY: ad NUL sonlu; görünüm salt okunur. Dilim boyu `VirtualQuery`'nin verdiği eşlenen
+        // bölgeyle sınırlı (başlıktaki boyutlara güvenilmez); dilim yalnız bu blokta yaşar, sonra görünüm
+        // ve tutamaç kapatılır.
+        // shortcut: HWiNFO'nun `Global\HWiNFO_SM2_MUTEX`'i alınmıyor; yarım yazılmış değer aralık süzgecine
+        // takılır ya da sonraki okumada düzelir. Titrek değer görülürse mutex'e geç.
+        unsafe {
+            let h = OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr());
+            if h.is_null() {
+                return None;
+            }
+            let view = MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0);
+            let out = if view.Value.is_null() {
+                None
+            } else {
+                let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+                let n = if VirtualQuery(view.Value, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>())
+                    != 0
+                {
+                    mbi.RegionSize
+                } else {
+                    0
+                };
+                let bytes = std::slice::from_raw_parts(view.Value.cast::<u8>(), n);
+                let c = hwinfo_cpu_c(bytes, &mut self.found);
+                UnmapViewOfFile(view);
+                c
+            };
+            CloseHandle(h);
+            out
+        }
+    }
+}
+
 // ---------------- Hepsi ----------------
 
 /// Disk sıcaklığı bu kadar okumada bir yenilenir: sorgu ~5 ms bekletir (aygıt G/Ç), değer yavaş değişir.
@@ -334,6 +387,8 @@ pub struct Sensors {
     gpu: Option<Gpu>,
     disks: Option<Disks>,
     thermal: Option<Thermal>,
+    /// ACPI termal bölge değer vermezse CPU °C kaynağı
+    hwinfo: Option<Hwinfo>,
     disk_c: Option<i32>,
     reads: u32,
 }
@@ -346,6 +401,7 @@ impl Sensors {
             gpu: s.gpu.then(Gpu::open).flatten(),
             disks: s.disk_temp.then(Disks::open),
             thermal: s.cpu_temp.then(Thermal::open).flatten(),
+            hwinfo: s.cpu_temp.then_some(Hwinfo { found: None }),
             disk_c: None,
             reads: 0,
         }
@@ -361,7 +417,11 @@ impl Sensors {
         Reading {
             gpu_pct,
             gpu_c,
-            cpu_c: self.thermal.as_mut().and_then(Thermal::read),
+            cpu_c: self
+                .thermal
+                .as_mut()
+                .and_then(Thermal::read)
+                .or_else(|| self.hwinfo.as_mut().and_then(Hwinfo::read)),
             disk_c: self.disk_c,
         }
     }
