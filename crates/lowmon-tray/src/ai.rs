@@ -25,8 +25,8 @@ pub const TIMER: usize = 0xA1;
 /// "Çalışıyor"da Claude simgesini yanıp söndürür (ADR-0051); yalnız o durumda kurulu
 pub const TIMER_BLINK: usize = 0xA3;
 const BLINK_STEP_MS: u32 = 66;
-const BLINK_PERIOD_MS: i64 = 1000;
-/// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur başına 8 çizim (her tikte değil).
+const BLINK_PERIOD_MS: i64 = 2000;
+/// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur (2 s) başına 8 çizim (her tikte değil).
 const BLINK_LEVELS: f32 = 4.0;
 /// Balonu `FADE_AFTER_MS` sonra soldurur (yalnız "çalışıyor", ADR-0051), sonra `FADE_STEP_MS` adımlarla
 pub const TIMER_FADE: usize = 0xA4;
@@ -246,10 +246,14 @@ fn activity_rgb(light: bool) -> Option<u32> {
     Some(match kind {
         Kind::Waiting => color(Level::Warn, light),
         Kind::Error => color(Level::Critical, light),
-        Kind::Done if light => 0x2E7D32,
-        Kind::Done => 0x66BB6A,
+        Kind::Done => done_rgb(light),
         Kind::Working => blink(color(Level::Normal, light), lowmon_ai::fetch::now_ms()),
     })
+}
+
+/// "Bitti" yeşili: simge ve balon kenarı (ADR-0051).
+fn done_rgb(light: bool) -> u32 {
+    if light { 0x2E7D32 } else { 0x66BB6A }
 }
 
 /// Metin rengi ↔ sarı `#FFB74D`, `sin²` ile `BLINK_LEVELS` kademede, `BLINK_PERIOD_MS` tur; zaman tabanlı
@@ -314,6 +318,9 @@ fn show_activity() {
         .with_borrow(|a| a.lines(text::lang()))
         .filter(|_| BUBBLE.get());
     let fade = matches!(shown, Some((Kind::Working, _)));
+    // "bitti": yazı soluk kalır, kenar yeşil (kullanıcı, 2026-12-08)
+    let edge =
+        matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
     let line = shown.map(|(kind, text)| Line {
         text,
         rgb: color(
@@ -330,6 +337,7 @@ fn show_activity() {
         && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
+            b.bubble_border(edge);
             b.bubble(BLOCK, line);
             b.bubble_clickable(click);
         }
@@ -365,6 +373,7 @@ fn test_bubble() -> bool {
     };
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
+            b.bubble_border(None);
             b.bubble(BLOCK, Some(line));
             b.bubble_clickable(false);
         }
@@ -1055,13 +1064,13 @@ mod tests {
     #[test]
     fn blink_is_smooth_and_time_based() {
         assert_eq!(blink(0xFFFFFF, 0), 0xFFFFFF);
-        assert_eq!(blink(0xFFFFFF, 500), 0xFFB74D);
-        assert_eq!(blink(0xFFFFFF, 1000), 0xFFFFFF);
-        assert_eq!(blink(0xFFFFFF, -500), 0xFFB74D);
-        let mid = blink(0xFFFFFF, 250); // yarı yolda
+        assert_eq!(blink(0xFFFFFF, 1000), 0xFFB74D);
+        assert_eq!(blink(0xFFFFFF, 2000), 0xFFFFFF);
+        assert_eq!(blink(0xFFFFFF, -1000), 0xFFB74D);
+        let mid = blink(0xFFFFFF, 500); // yarı yolda
         assert!((0xB7..0xFF).contains(&((mid >> 8) & 0xFF)), "{mid:06X}");
-        // kademeli: 66 ms tikle bir turda en çok 5 renk, 8 değişim (15 tik değil)
-        let tones: Vec<u32> = (0..1000).step_by(66).map(|t| blink(0xFFFFFF, t)).collect();
+        // kademeli: 66 ms tikle 2 s'lik turda en çok 5 renk, 8 değişim (30 tik değil)
+        let tones: Vec<u32> = (0..2000).step_by(66).map(|t| blink(0xFFFFFF, t)).collect();
         let changes = tones.windows(2).filter(|w| w[0] != w[1]).count();
         let mut distinct = tones.clone();
         distinct.sort_unstable();

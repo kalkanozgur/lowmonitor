@@ -442,7 +442,8 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
 }
 
 /// Konuşma balonu (ADR-0034): yarı saydam yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, tek satır metin.
-fn draw_bubble(line: &Line, dpi: u32, cfg: &Config) -> Option<Image> {
+/// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı.
+fn draw_bubble(line: &Line, edge: Option<u32>, dpi: u32, cfg: &Config) -> Option<Image> {
     let text: Vec<u16> = line.text.encode_utf16().collect();
     // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
     unsafe {
@@ -549,7 +550,7 @@ fn draw_bubble(line: &Line, dpi: u32, cfg: &Config) -> Option<Image> {
         GdipAddPathArc(path.0, 0.0, bt - d, d, d, 90.0, 90.0);
         GdipClosePathFigure(path.0);
         // ~%70 opak; koyu temada koyu, açık temada açık zemin
-        let (bg, edge) = if light_theme() {
+        let (bg, thin) = if light_theme() {
             (0xB4F3_F3F3, 0x4000_0000)
         } else {
             (0xB42B_2B2B, 0x50FF_FFFF)
@@ -558,9 +559,13 @@ fn draw_bubble(line: &Line, dpi: u32, cfg: &Config) -> Option<Image> {
         GdipCreateSolidFill(bg, &mut fill);
         let fill = Gp(fill.cast::<GpBrush>(), GdipDeleteBrush);
         GdipFillPath(g.0, fill.0, path.0);
-        // ince kenar: koyu masaüstünde / koyu pencere üstünde balon seçilsin
+        // ince kenar: koyu masaüstünde / koyu pencere üstünde balon seçilsin; durum vurgusu 2 px
+        let (edge, width) = match edge {
+            Some(rgb) => (0xFF00_0000 | rgb, scale(2, dpi) as f32),
+            None => (thin, 1.0),
+        };
         let mut pen = null_mut();
-        GdipCreatePen1(edge, 1.0, UnitPixel, &mut pen);
+        GdipCreatePen1(edge, width, UnitPixel, &mut pen);
         let pen = Gp(pen, GdipDeletePen);
         GdipDrawPath(g.0, pen.0, path.0);
 
@@ -629,6 +634,8 @@ pub struct Bar {
     bubble_dirty: bool,
     /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
     bubble_click: bool,
+    /// Balon kenarı rengi (0xRRGGBB); yoksa tema kenarı
+    bubble_edge: Option<u32>,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
@@ -683,6 +690,7 @@ impl Bar {
             bubble_anchor: (0, 0),
             bubble_dirty: false,
             bubble_click: false,
+            bubble_edge: None,
             widget: None,
             blocks: monitors
                 .iter()
@@ -741,6 +749,16 @@ impl Bar {
 
     /// Balon tıklanabilir mi (bekleyen oturum, issue #101). Açıkken fareyi geçirmez, sol tık sahibe
     /// `EV_BUBBLE` gider; kapalıyken tıklama alttaki pencereye geçer (eski davranış).
+    /// Balon kenarını renklendirir (`None` → tema kenarı); değiştiyse yeniden çizer.
+    pub fn bubble_border(&mut self, rgb: Option<u32>) {
+        if self.bubble_edge == rgb {
+            return;
+        }
+        self.bubble_edge = rgb;
+        self.bubble_dirty = true;
+        self.place_bubble();
+    }
+
     pub fn bubble_clickable(&mut self, on: bool) {
         self.bubble_click = on;
         self.apply_bubble_click();
@@ -827,7 +845,7 @@ impl Bar {
                 SetWindowLongPtrW(self.bubble_hwnd, GWLP_USERDATA, BUBBLE_DATA);
                 self.apply_bubble_click();
             }
-            let Some(img) = draw_bubble(&line, dpi, &self.cfg) else {
+            let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg) else {
                 return;
             };
             let size = SIZE {
