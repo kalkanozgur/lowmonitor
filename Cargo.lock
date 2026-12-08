@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-ai"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "lowmon-core",
  "serde",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-core"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -2536,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-deck"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "lowdeck-proto",
  "lowmon-ai",
@@ -2552,21 +2552,21 @@ dependencies = [
 
 [[package]]
 name = "lowmon-hook"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "lowmon-launch"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "lowmon-net"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "getrandom 0.4.3",
  "httparse",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-proto"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "postcard",
  "serde",
@@ -2590,14 +2590,14 @@ dependencies = [
 
 [[package]]
 name = "lowmon-sensors"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "lowmon-svc"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "getrandom 0.4.3",
  "lowmon-core",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-taskbar"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "serde",
  "toml",
@@ -2617,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-tray"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "lowmon-ai",
  "lowmon-core",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "lowmon-ui"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "lowdeck-client",
  "lowdeck-proto",
@@ -2661,7 +2661,7 @@ dependencies = [
 
 [[package]]
 name = "lwm-dump"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "lowmon-core",
 ]
