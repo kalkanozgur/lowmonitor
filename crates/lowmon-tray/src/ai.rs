@@ -287,6 +287,30 @@ fn show_activity() {
     }
 }
 
+/// Hook kurulumundan sonra deneme balonu (issue #101); `FADE_AFTER_MS` sonra solar.
+/// Balon kapalıysa ya da AI bloğu gizliyse `false`.
+fn test_bubble() -> bool {
+    if !BUBBLE.get() || !SHOW.get() {
+        return false;
+    }
+    let line = Line {
+        text: tr(
+            "LowMonitor\nHook'lar kuruldu\nClaude Code'u yeniden başlatın",
+            "LowMonitor\nHooks installed\nRestart Claude Code",
+        )
+        .into(),
+        rgb: color(Level::Normal, lowmon_taskbar::light_theme()),
+    };
+    BAR.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            b.bubble(BLOCK, Some(line));
+        }
+    });
+    // SAFETY: kendi penceremiz.
+    unsafe { SetTimer(OWNER.get() as HWND, TIMER_FADE, FADE_AFTER_MS, None) };
+    true
+}
+
 /// `TIMER_FADE`: ilk tetiklemede adım aralığına geçer, her adımda balonu biraz daha soldurur.
 pub fn fade_tick(hwnd: HWND) {
     let more = BAR.with_borrow_mut(|b| b.as_mut().is_some_and(|b| b.fade_bubble(32)));
@@ -689,10 +713,16 @@ pub fn hooks(hwnd: HWND, install: bool) {
                 if install { "kuruldu" } else { "kaldırıldı" },
                 path.display()
             ));
+            // issue #101: balonun yerini ve görünüşünü kurulumda göster (açık oturumlar yeni hook'u görmez)
+            let off = install && !test_bubble();
             let m = match (install, changed) {
+                (true, _) if off => tr(
+                    "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.\n\nEtkinlik balonu kapalı ya da AI bloğu gizli (taskbar.toml [ai] bubble / enabled).",
+                    "Claude Code hooks installed. Restart open Claude Code sessions to activate them.\n\nThe activity bubble is off or the AI block is hidden (taskbar.toml [ai] bubble / enabled).",
+                ),
                 (true, _) => tr(
-                    "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.",
-                    "Claude Code hooks installed. Restart open Claude Code sessions to activate them.",
+                    "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.\n\nAI bloğunun üstündeki deneme balonu olayların görüneceği yer.",
+                    "Claude Code hooks installed. Restart open Claude Code sessions to activate them.\n\nThe test bubble above the AI block is where events will appear.",
                 ),
                 (false, true) => tr(
                     "Claude Code hook'ları kaldırıldı.",

@@ -444,7 +444,7 @@ fn draw_bubble(line: &Line, dpi: u32, cfg: &Config) -> Option<Image> {
         let mut font = null_mut();
         GdipCreateFont(
             fam.0,
-            cfg.font_pt * dpi as f32 / 72.0,
+            cfg.ai.bubble_pt.unwrap_or(cfg.font_pt) * dpi as f32 / 72.0,
             FontStyleRegular,
             UnitPixel,
             &mut font,
