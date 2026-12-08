@@ -1,0 +1,25 @@
+[package]
+name = "lowmon-launch"
+description = "Başlat menüsü başlatıcısı (LowMonitor.exe): kurulu tray, UI ve LAN açıksa lowmon-net'i açar (ADR-0049)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Başlat menüsünde görünen ad; exe adı kullanıcı isteğiyle "LowMonitor" (kebab-case istisnası, ADR-0049).
+[[bin]]
+name = "LowMonitor"
+path = "src/main.rs"
+
+# Bilerek başka crate'e bağlı değil: tıklanınca açılıp hemen çıkan küçük exe.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

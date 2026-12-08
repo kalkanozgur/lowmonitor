@@ -2,8 +2,11 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
-Issue #101 (ADR-0048).
+
+## [1.4.3] - 2026-12-08
+Issue #101 (ADR-0048) ve Başlat menüsü başlatıcısı (ADR-0049).
 ### Eklendi
+- Başlat menüsünde "LowMonitor" (`LowMonitor.exe`): tray'i, kurulumda LAN açıldıysa `lowmon-net`'i ve arayüzü açar; servis durmuşsa uyarır. Windows 11 kategori görünümündeki yerini Windows seçer
 - CPU °C: ACPI termal bölgesi olmayan kartlarda (çoğu AMD masaüstü) HWiNFO açıksa ve "Shared Memory Support" etkinse paylaşılan bellekten okunur (`CPU (Tctl/Tdie)`, yoksa `CPU Package`). HWiNFO ücretsiz sürümde bellek 12 saatle sınırlı. Katkı: @poyrazwq579
 - "Bekliyor" balonuna tıklayınca o Claude Code oturumunun penceresi (Windows Terminal / VS Code / Claude) öne gelir (hook'ları yeniden kurmak gerekmez; güncellemeden sonra açık Claude Code oturumları yeni `lowmon-hook.exe`'yi bir sonraki olayda kullanır)
 - Hook kurulumundan sonra AI bloğunun üstünde 10 s'lik deneme balonu

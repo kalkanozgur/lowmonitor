@@ -24,6 +24,7 @@ Türkçe: [README.tr.md](README.tr.md)
 | `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; HWiNFO shared memory when the board has none) |
 | `lowmon-core`, `lowmon-proto` | Record format, crypto, config; pipe protocol and metric types |
 | `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code hook command |
+| `tools/lowmon-launch` | `LowMonitor.exe` Start menu launcher: opens the tray, the UI and (if LAN is on) `lowmon-net` |
 
 ## Features
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures), Top-N processes, process kill
