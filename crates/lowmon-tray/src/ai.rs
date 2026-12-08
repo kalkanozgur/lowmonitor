@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
+use lowmon_taskbar::{AiMode, Bar, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -271,9 +271,11 @@ fn show_activity() {
             lowmon_taskbar::light_theme(),
         ),
     });
+    let click = line.is_some() && ACTIVITY.with_borrow(|a| a.waiting_window().is_some());
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble(BLOCK, line);
+            b.bubble_clickable(click);
         }
     });
     let owner = OWNER.get() as HWND;
@@ -304,6 +306,7 @@ fn test_bubble() -> bool {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble(BLOCK, Some(line));
+            b.bubble_clickable(false);
         }
     });
     // SAFETY: kendi penceremiz.
@@ -511,10 +514,38 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             BAR.with_borrow_mut(|b| b.as_mut().map(Bar::layout));
             Click::None
         }
+        EV_BUBBLE => {
+            focus_waiting();
+            Click::None
+        }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
         EV_LEFT => Click::Report,
         EV_RIGHT => Click::Menu,
         _ => Click::None,
+    }
+}
+
+/// "Bekliyor" balonuna tık: o oturumun penceresini (terminal / VS Code / Claude) öne getirir.
+/// Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse iş yok. Tık bu sürece girdi olarak
+/// geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
+fn focus_waiting() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    let Some(w) = ACTIVITY.with_borrow(|a| a.waiting_window()) else {
+        return;
+    };
+    let w = w as HWND;
+    // SAFETY: tutamaç dışarıdan geldi; IsWindow ile doğrulanır, yalnız pencere durumu çağrıları.
+    unsafe {
+        if IsWindow(w) == 0 || IsWindowVisible(w) == 0 {
+            log("balon tıklaması: oturum penceresi yok");
+            return;
+        }
+        if IsIconic(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        }
+        SetForegroundWindow(w);
     }
 }
 

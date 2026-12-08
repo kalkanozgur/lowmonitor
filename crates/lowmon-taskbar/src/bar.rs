@@ -1,6 +1,7 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Config, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick, scale, widget,
+    Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick,
+    scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -59,17 +60,26 @@ fn post(ev: usize, block: isize) {
     };
 }
 
+/// Balon penceresinin `GWLP_USERDATA`'sı (bloklarda blok numarası, ≥ 0).
+const BUBBLE_DATA: isize = -1;
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: GWLP_USERDATA'ya `attach` blok numarasını, balon `BUBBLE_DATA` yazar.
+    let data = || unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
     match msg {
         // Tık taskbar'ı (explorer) öne almasın
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-        // SAFETY: GWLP_USERDATA'ya `attach` blok numarasını yazar.
+        WM_LBUTTONUP if data() == BUBBLE_DATA => {
+            post(EV_BUBBLE, 0);
+            0
+        }
+        WM_RBUTTONUP if data() == BUBBLE_DATA => 0,
         WM_LBUTTONUP => {
-            post(EV_LEFT, unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) });
+            post(EV_LEFT, data());
             0
         }
         WM_RBUTTONUP => {
-            post(EV_RIGHT, unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) });
+            post(EV_RIGHT, data());
             0
         }
         // SAFETY: işlenmeyen mesajlar varsayılan işleyiciye.
@@ -617,6 +627,8 @@ pub struct Bar {
     bubble_hwnd: HWND,
     bubble_anchor: (i32, i32),
     bubble_dirty: bool,
+    /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
+    bubble_click: bool,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
@@ -670,6 +682,7 @@ impl Bar {
             bubble_hwnd: null_mut(),
             bubble_anchor: (0, 0),
             bubble_dirty: false,
+            bubble_click: false,
             widget: None,
             blocks: monitors
                 .iter()
@@ -724,6 +737,28 @@ impl Bar {
         self.bubble_alpha = 255;
         self.bubble_dirty = true;
         self.place_bubble();
+    }
+
+    /// Balon tıklanabilir mi (bekleyen oturum, issue #101). Açıkken fareyi geçirmez, sol tık sahibe
+    /// `EV_BUBBLE` gider; kapalıyken tıklama alttaki pencereye geçer (eski davranış).
+    pub fn bubble_clickable(&mut self, on: bool) {
+        self.bubble_click = on;
+        self.apply_bubble_click();
+    }
+
+    fn apply_bubble_click(&self) {
+        if self.bubble_hwnd.is_null() {
+            return;
+        }
+        // SAFETY: kendi penceremiz; yalnız WS_EX_TRANSPARENT biti değişir.
+        unsafe {
+            let ex = GetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE);
+            let t = WS_EX_TRANSPARENT as isize;
+            let new = if self.bubble_click { ex & !t } else { ex | t };
+            if new != ex {
+                SetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE, new);
+            }
+        }
     }
 
     /// Balonu bir adım soldurur; hâlâ görünür bir balon varsa `true`.
@@ -789,6 +824,8 @@ impl Bar {
                 if self.bubble_hwnd.is_null() {
                     return;
                 }
+                SetWindowLongPtrW(self.bubble_hwnd, GWLP_USERDATA, BUBBLE_DATA);
+                self.apply_bubble_click();
             }
             let Some(img) = draw_bubble(&line, dpi, &self.cfg) else {
                 return;

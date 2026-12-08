@@ -74,18 +74,26 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
+/// Kullanıcıyı bekletebilen olay mı (izin istemi / soru): yalnız bunlarda pencere aranır.
+fn may_wait(event: &[u8], tool: Option<&[u8]>) -> bool {
+    event == b"Notification" || (event == b"PreToolUse" && tool == Some(b"AskUserQuestion"))
+}
+
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
-fn message(doc: &[u8]) -> Option<Vec<u8>> {
+/// `window`: bekleme olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
+fn message(doc: &[u8], window: impl FnOnce() -> Option<usize>) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(256);
+    let event = field(doc, "hook_event_name")?;
     out.extend_from_slice(b"{\"hook_event_name\":\"");
-    out.extend_from_slice(field(doc, "hook_event_name")?);
+    out.extend_from_slice(event);
     out.extend_from_slice(b"\",\"session_id\":\"");
     out.extend_from_slice(field(doc, "session_id")?);
     if let Some(p) = field(doc, "cwd").map(last_part).filter(|p| !p.is_empty()) {
         out.extend_from_slice(b"\",\"project\":\"");
         out.extend_from_slice(p);
     }
-    if let Some(tool) = field(doc, "tool_name") {
+    let tool = field(doc, "tool_name");
+    if let Some(tool) = tool {
         out.extend_from_slice(b"\",\"tool_name\":\"");
         out.extend_from_slice(tool);
         if let Some(d) = detail(doc, tool) {
@@ -93,8 +101,97 @@ fn message(doc: &[u8]) -> Option<Vec<u8>> {
             out.extend_from_slice(d);
         }
     }
+    if may_wait(event, tool)
+        && let Some(w) = window()
+    {
+        out.extend_from_slice(format!("\",\"hwnd\":\"{w}").as_bytes());
+    }
     out.extend_from_slice(b"\"}");
     Some(out)
+}
+
+/// Bu sürecin atalarından ilk görünür, sahipsiz üst düzey penceresi olanınki (Windows Terminal,
+/// VS Code, Claude masaüstü, conhost'taki kabuk). `explorer.exe`'ye varınca durur: masaüstü / taskbar
+/// oturumun penceresi değildir.
+// shortcut: ata PID'i yeniden kullanılmış olabilir (ata kapanmış); oluşturma zamanı denetlenmiyor,
+// yanlış pencere öne gelirse ProcessEntry + GetProcessTimes karşılaştırmasına geç.
+#[cfg(windows)]
+fn window() -> Option<usize> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    // (pid, ata pid, explorer mi)
+    let mut procs: Vec<(u32, u32, bool)> = Vec::with_capacity(512);
+    // SAFETY: anlık görüntü yalnız bu blokta; giriş yapısı boyutuyla başlatılır.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok {
+            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+            let exe = String::from_utf16_lossy(&e.szExeFile[..n]);
+            procs.push((
+                e.th32ProcessID,
+                e.th32ParentProcessID,
+                exe.eq_ignore_ascii_case("explorer.exe"),
+            ));
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    // SAFETY: argümansız.
+    let mut pid = unsafe { GetCurrentProcessId() };
+    for _ in 0..12 {
+        let parent = procs.iter().find(|p| p.0 == pid)?.1;
+        let explorer = procs.iter().find(|p| p.0 == parent)?.2;
+        if parent == 0 || explorer {
+            return None;
+        }
+        if let Some(w) = top_window(parent) {
+            return Some(w);
+        }
+        pid = parent;
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn window() -> Option<usize> {
+    None
+}
+
+/// `pid`'in görünür, sahipsiz ilk üst düzey penceresi.
+#[cfg(windows)]
+fn top_window(pid: u32) -> Option<usize> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> i32 {
+        // SAFETY: lp, `top_window`'daki `(pid, bulunan)` çiftini gösterir; EnumWindows dönene dek yaşar.
+        let found = unsafe { &mut *(lp as *mut (u32, usize)) };
+        let mut owner = 0;
+        // SAFETY: h, EnumWindows'un verdiği geçerli tutamaç.
+        unsafe {
+            GetWindowThreadProcessId(h, &mut owner);
+            if owner == found.0 && IsWindowVisible(h) != 0 && GetWindow(h, GW_OWNER).is_null() {
+                found.1 = h as usize;
+                return 0; // dur
+            }
+        }
+        1
+    }
+    let mut found = (pid, 0usize);
+    // SAFETY: geri çağrı yalnız `found`'a yazar; EnumWindows eşzamanlı.
+    unsafe { EnumWindows(Some(each), (&raw mut found) as LPARAM) };
+    (found.1 != 0).then_some(found.1)
 }
 
 #[cfg(windows)]
@@ -140,7 +237,7 @@ fn main() {
             Ok(k) => n += k,
         }
     }
-    if let Some(msg) = message(&head[..n]) {
+    if let Some(msg) = message(&head[..n], window) {
         send(&msg);
     }
     // Kalanı boşalt: yazan taraf (Claude Code) kapalı boruya yazıp hata almasın.
@@ -153,7 +250,39 @@ mod tests {
     use super::*;
 
     fn msg(doc: &str) -> Option<String> {
-        message(doc.as_bytes()).map(|m| String::from_utf8(m).unwrap())
+        message(doc.as_bytes(), || panic!("bekleme olayı değil"))
+            .map(|m| String::from_utf8(m).unwrap())
+    }
+
+    #[test]
+    fn window_only_on_waiting_events() {
+        let m =
+            |doc: &str| String::from_utf8(message(doc.as_bytes(), || Some(42)).unwrap()).unwrap();
+        let ask =
+            r#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}"#;
+        assert_eq!(
+            m(ask),
+            r#"{"hook_event_name":"PreToolUse","session_id":"s","tool_name":"AskUserQuestion","hwnd":"42"}"#
+        );
+        let note = r#"{"session_id":"s","hook_event_name":"Notification","message":"x"}"#;
+        assert_eq!(
+            m(note),
+            r#"{"hook_event_name":"Notification","session_id":"s","hwnd":"42"}"#
+        );
+        // pencere bulunamadı → alan yok
+        let none = message(note.as_bytes(), || None).unwrap();
+        assert!(!String::from_utf8(none).unwrap().contains("hwnd"));
+    }
+
+    /// Gerçek ata zinciri: test süreci cargo / terminal altında; pencere bulunursa geçerli olmalı.
+    #[cfg(windows)]
+    #[test]
+    fn real_window_is_valid_or_none() {
+        if let Some(w) = window() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+            // SAFETY: yalnız doğrulama.
+            assert_ne!(unsafe { IsWindow(w as _) }, 0);
+        }
     }
 
     #[test]
