@@ -23,7 +23,8 @@ SolidCompression=yes
 WizardStyle=modern
 ; Süreçleri PrepareToInstall kendisi kapatır.
 CloseApplications=no
-UninstallDisplayIcon={app}\lowmon-tray.exe
+UninstallDisplayIcon={app}\LowMonitor.exe
+SetupIconFile=..\assets\lowmonitor.ico
 
 [Languages]
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"

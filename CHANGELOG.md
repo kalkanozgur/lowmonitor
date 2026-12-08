@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- Uygulama simgesi (ADR-0050): `assets/lowmonitor.ico` `LowMonitor.exe`, `lowmon-tray.exe`, `lowmon-ui.exe` ve kurucuya gömülü; üretici `scripts/make-icon.ps1`.
 
 ## [1.4.3] - 2026-12-08
 Issue #101 (ADR-0048) ve Başlat menüsü başlatıcısı (ADR-0049).
