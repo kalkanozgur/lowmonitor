@@ -20,7 +20,7 @@ fn main() {
     let colors = cfg.colors;
     let mut f = lowmon_ai::fetch::Fetcher::new(cfg, session, |m| eprintln!("log: {m}"));
     let t0 = std::time::Instant::now();
-    match f.fetch() {
+    match f.fetch(&std::env::args().nth(1).unwrap_or_default()) {
         Ok((s, src)) => {
             let now = lowmon_ai::fetch::now_ms() / 1000;
             println!("kaynak {src:?}, {} ms", t0.elapsed().as_millis());

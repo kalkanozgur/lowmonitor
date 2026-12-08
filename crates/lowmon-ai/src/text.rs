@@ -48,6 +48,7 @@ pub enum Msg {
     Unreachable,
     RefreshPrefix,
     WebNoKey,
+    WebNoKeyAccount,
     WebNoOrg,
     CookieOrCloudflare,
     NoCredentials,
@@ -72,6 +73,10 @@ pub fn t(lang: Lang, m: Msg) -> &'static str {
         Unreachable => ("unreachable", "erişilemedi"),
         RefreshPrefix => ("OAuth refresh: ", "OAuth yenileme: "),
         WebNoKey => ("Web: no sessionKey saved", "Web: sessionKey kayıtlı değil"),
+        WebNoKeyAccount => (
+            "Web: save a sessionKey for this account",
+            "Web: bu hesap için sessionKey kaydedin",
+        ),
         WebNoOrg => (
             "Web: organization not found",
             "Web: organizasyon bulunamadı",

@@ -107,6 +107,25 @@ fn host_session() -> Option<String> {
         .filter(|v| valid_host(v))
 }
 
+/// Oturumun Claude org'u (`CLAUDE_CODE_ORGANIZATION_UUID`): tray aktif hesabı buna göre seçer
+/// (ADR-0052). Yalnız UUID biçimi: tray'de dosya adına ve URL yoluna girer.
+fn valid_org(v: &str) -> bool {
+    v.len() == 36
+        && v.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn org() -> Option<String> {
+    std::env::var("CLAUDE_CODE_ORGANIZATION_UUID")
+        .ok()
+        .filter(|v| valid_org(v))
+}
+
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
@@ -122,11 +141,12 @@ fn wants_window(event: &[u8], tool: Option<&[u8]>) -> bool {
 
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
 /// `window`: `wants_window` olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
-/// `host`: Claude masaüstü oturum kimliği (`host_session`), aynı olaylarda gönderilir.
+/// `host`: Claude masaüstü oturum kimliği (`host_session`), `org`: oturumun org'u; aynı olaylarda.
 fn message(
     doc: &[u8],
     window: impl FnOnce() -> Option<usize>,
     host: Option<&str>,
+    org: Option<&str>,
 ) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(256);
     let event = field(doc, "hook_event_name")?;
@@ -163,6 +183,10 @@ fn message(
         if let Some(h) = host.filter(|h| valid_host(h)) {
             out.extend_from_slice(b"\",\"host\":\"");
             out.extend_from_slice(h.as_bytes());
+        }
+        if let Some(o) = org.filter(|o| valid_org(o)) {
+            out.extend_from_slice(b"\",\"org\":\"");
+            out.extend_from_slice(o.as_bytes());
         }
     }
     out.extend_from_slice(b"\"}");
@@ -296,7 +320,12 @@ fn main() {
             Ok(k) => n += k,
         }
     }
-    if let Some(msg) = message(&head[..n], window, host_session().as_deref()) {
+    if let Some(msg) = message(
+        &head[..n],
+        window,
+        host_session().as_deref(),
+        org().as_deref(),
+    ) {
         send(&msg);
     }
     // Kalanı boşalt: yazan taraf (Claude Code) kapalı boruya yazıp hata almasın.
@@ -309,13 +338,13 @@ mod tests {
     use super::*;
 
     fn msg(doc: &str) -> Option<String> {
-        message(doc.as_bytes(), || None, None).map(|m| String::from_utf8(m).unwrap())
+        message(doc.as_bytes(), || None, None, None).map(|m| String::from_utf8(m).unwrap())
     }
 
     #[test]
     fn window_only_on_waiting_events() {
         let m = |doc: &str| {
-            String::from_utf8(message(doc.as_bytes(), || Some(42), None).unwrap()).unwrap()
+            String::from_utf8(message(doc.as_bytes(), || Some(42), None, None).unwrap()).unwrap()
         };
         let ask =
             r#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}"#;
@@ -329,7 +358,7 @@ mod tests {
             r#"{"hook_event_name":"Notification","session_id":"s","hwnd":"42"}"#
         );
         // pencere bulunamadı → alan yok
-        let none = message(note.as_bytes(), || None, None).unwrap();
+        let none = message(note.as_bytes(), || None, None, None).unwrap();
         assert!(!String::from_utf8(none).unwrap().contains("hwnd"));
         // tur başı / sonu da pencereyi taşır; araç olayları taşımaz
         let stop = r#"{"session_id":"s","hook_event_name":"Stop"}"#;
@@ -341,8 +370,9 @@ mod tests {
     #[test]
     fn host_session_on_window_events_only() {
         let stop = r#"{"session_id":"s","hook_event_name":"Stop"}"#;
-        let m =
-            |doc: &str, h| String::from_utf8(message(doc.as_bytes(), || None, h).unwrap()).unwrap();
+        let m = |doc: &str, h| {
+            String::from_utf8(message(doc.as_bytes(), || None, h, None).unwrap()).unwrap()
+        };
         assert_eq!(
             m(stop, Some("local_b6b68151-0cfe-4ffd")),
             r#"{"hook_event_name":"Stop","session_id":"s","host":"local_b6b68151-0cfe-4ffd"}"#
@@ -356,9 +386,23 @@ mod tests {
     }
 
     #[test]
+    fn org_on_window_events_only() {
+        let org = "5f5115f2-e842-4666-ae95-95eff7fdc135";
+        let m = |doc: &str, o| {
+            String::from_utf8(message(doc.as_bytes(), || None, None, o).unwrap()).unwrap()
+        };
+        let prompt = r#"{"session_id":"s","hook_event_name":"UserPromptSubmit"}"#;
+        assert!(m(prompt, Some(org)).ends_with(&format!(",\"org\":\"{org}\"}}")));
+        let pre = r#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
+        assert!(!m(pre, Some(org)).contains("org"));
+        assert!(!m(prompt, Some("5f5115f2-e842-4666-ae95-95eff7fdc13\"")).contains("org"));
+        assert!(!valid_org("5f5115f2e8424666ae9595eff7fdc1350000") && valid_org(org));
+    }
+
+    #[test]
     fn failures_carry_only_safe_fields() {
         let api = r#"{"session_id":"s","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: sk-ant-x"}"#;
-        let m = String::from_utf8(message(api.as_bytes(), || None, None).unwrap()).unwrap();
+        let m = String::from_utf8(message(api.as_bytes(), || None, None, None).unwrap()).unwrap();
         assert_eq!(
             m,
             r#"{"hook_event_name":"StopFailure","session_id":"s","detail":"rate_limit"}"#
@@ -367,7 +411,7 @@ mod tests {
         let odd =
             r#"{"session_id":"s","hook_event_name":"StopFailure","error":"Rate limit: sk-ant"}"#;
         assert!(
-            !String::from_utf8(message(odd.as_bytes(), || None, None).unwrap())
+            !String::from_utf8(message(odd.as_bytes(), || None, None, None).unwrap())
                 .unwrap()
                 .contains("detail")
         );

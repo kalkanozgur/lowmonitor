@@ -99,6 +99,15 @@ pub fn data_dir() -> PathBuf {
     env_dir("LOCALAPPDATA").join("ai")
 }
 
+/// sessionKey dosyası: OAuth hesabı `session.bin`, diğer hesaplar `session-<org>.bin` (ADR-0052).
+pub fn session_file_name(org: &str) -> String {
+    if org.is_empty() {
+        "session.bin".into()
+    } else {
+        format!("session-{org}.bin")
+    }
+}
+
 /// Rapor girdilerinin yerleri (`ai.toml` `summary_dir` boşsa Belgeler\Claude-Logs).
 pub fn report_paths(cfg: &Config) -> report::Paths {
     #[cfg(windows)]
@@ -159,6 +168,8 @@ mod worker {
     #[derive(Default)]
     struct Shared {
         state: State,
+        /// Aktif org (ADR-0052); boş = OAuth hesabı
+        account: String,
         wake: bool,
         stop: bool,
     }
@@ -183,6 +194,31 @@ mod worker {
             let (m, cv) = &*self.inner;
             m.lock().unwrap_or_else(|e| e.into_inner()).wake = true;
             cv.notify_one();
+        }
+
+        /// Aktif hesabı değiştirir (boş = OAuth hesabı); değiştiyse hemen sorgular.
+        /// Biçimi bozuk org yok sayılır (dosya adına ve URL'ye girer).
+        pub fn set_account(&self, org: &str) {
+            if !org.is_empty() && !activity::valid_org(org) {
+                return;
+            }
+            let (m, cv) = &*self.inner;
+            let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+            if g.account != org {
+                g.account = org.to_string();
+                g.wake = true;
+                cv.notify_one();
+            }
+        }
+
+        /// Aktif org; boş = OAuth hesabı.
+        pub fn account(&self) -> String {
+            self.inner
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .account
+                .clone()
         }
     }
 
@@ -217,19 +253,32 @@ mod worker {
         let dir = data_dir();
         let mut f = fetch::Fetcher::new(cfg.clone(), dir.join("session.bin"), log);
         let mut forced = false;
+        // ADR-0052: hesap başına son durum; geçişte o hesabın son değeri görünür (gri boşluk yok)
+        let mut account = String::new();
+        let mut cache: std::collections::HashMap<String, State> = Default::default();
         loop {
             let r = win::running(&cfg.desktop_path_hint);
             let active = r.desktop || r.cli || r.vscode;
-            let mut next = inner
-                .0
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .state
-                .clone();
+            let (mut next, acc) = {
+                let g = inner.0.lock().unwrap_or_else(|e| e.into_inner());
+                (g.state.clone(), g.account.clone())
+            };
+            if acc != account {
+                cache.insert(std::mem::replace(&mut account, acc), next);
+                next = cache.remove(&account).unwrap_or_default();
+                log(&format!(
+                    "ai: aktif hesap {}",
+                    if account.is_empty() {
+                        "OAuth"
+                    } else {
+                        &account[..8]
+                    }
+                ));
+            }
             next.active = active;
             if active || forced {
                 let now = fetch::now_ms() / 1000;
-                match f.fetch() {
+                match f.fetch(&account) {
                     Ok((snap, src)) => {
                         next.snapshot = Some(snap);
                         next.fetched_at = now;
@@ -239,8 +288,13 @@ mod worker {
                             "Web"
                         };
                         next.error.clear();
+                        let csv_org = if src == fetch::Source::Org {
+                            account.as_str()
+                        } else {
+                            ""
+                        };
                         if cfg.csv_log
-                            && let Err(e) = usage::append_csv(&dir, now, &snap)
+                            && let Err(e) = usage::append_csv(&dir, now, &snap, csv_org)
                         {
                             log(&format!("ai: CSV yazılamadı: {e}"));
                         }

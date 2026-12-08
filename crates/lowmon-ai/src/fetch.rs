@@ -16,6 +16,8 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 pub enum Source {
     OAuth,
     Web,
+    /// OAuth dışı hesabın kendi sessionKey'i (`session-<org>.bin`, ADR-0052)
+    Org,
 }
 
 pub fn now_ms() -> i64 {
@@ -28,6 +30,8 @@ pub struct Fetcher {
     http: Http,
     web: Option<Http>,
     org_id: String,
+    /// OAuth token'ının org'u, token'ın bitiş zamanıyla (token değişince yeniden sorulur)
+    oauth_org: (i64, String),
     log: fn(&str),
 }
 
@@ -44,6 +48,7 @@ impl Fetcher {
             http: Http::new(&ua),
             web: None,
             org_id: String::new(),
+            oauth_org: (0, String::new()),
             log,
         }
     }
@@ -52,16 +57,24 @@ impl Fetcher {
         t(self.cfg.language, m)
     }
 
-    pub fn fetch(&mut self) -> Result<(Snapshot, Source), String> {
+    /// `account`: aktif org (ADR-0052); boş = OAuth hesabı. OAuth yalnız token'ın org'u `account`
+    /// ise kullanılır; değilse o org'un kendi sessionKey'i, o da yoksa hata (başka hesabın verisi değil).
+    pub fn fetch(&mut self, account: &str) -> Result<(Snapshot, Source), String> {
         let (mut oauth_err, mut web_err) = (String::new(), String::new());
         if self.cfg.auth != Auth::Session {
-            match self.fetch_oauth() {
+            match self.fetch_oauth(account) {
                 Ok(s) => return Ok((s, Source::OAuth)),
                 Err(e) => oauth_err = e,
             }
         }
-        if self.cfg.auth != Auth::OAuth {
-            match self.fetch_session() {
+        if !account.is_empty() {
+            // org'a doğrudan sorulur: anahtar başka hesabınsa claude.ai reddeder
+            match self.fetch_session(account) {
+                Ok(s) => return Ok((s, Source::Org)),
+                Err(e) => web_err = e,
+            }
+        } else if self.cfg.auth != Auth::OAuth {
+            match self.fetch_session("") {
                 Ok(s) => return Ok((s, Source::Web)),
                 Err(e) => web_err = e,
             }
@@ -75,7 +88,7 @@ impl Fetcher {
         Err(err)
     }
 
-    fn fetch_oauth(&mut self) -> Result<Snapshot, String> {
+    fn fetch_oauth(&mut self, account: &str) -> Result<Snapshot, String> {
         let path = claude_dir().join(".credentials.json");
         let Ok(mut text) = std::fs::read(&path) else {
             return Err(self.l(Msg::OAuthNoLogin).into());
@@ -95,6 +108,10 @@ impl Fetcher {
             }
             c = self.refresh(&c)?;
             refreshed = true;
+        }
+        // başka hesabın token'ı: hata metni boş (aktif hesabın sessionKey hatası görünsün)
+        if !account.is_empty() && self.oauth_org(&c)? != account {
+            return Err(String::new());
         }
         for _ in 0..2 {
             let mut h = wide_header(&format!(
@@ -119,6 +136,34 @@ impl Fetcher {
             }
         }
         Err(self.l(Msg::OAuthDenied).into())
+    }
+
+    /// Token'ın org'u (`/api/oauth/profile`); aynı token için önbellekten.
+    // shortcut: belgelenmemiş uç; kalkarsa OAuth hesabı bilinmez, org'lu oturumlar sessionKey'e düşer.
+    fn oauth_org(&mut self, c: &creds::OAuth) -> Result<String, String> {
+        if self.oauth_org.0 == c.expires_at_ms && !self.oauth_org.1.is_empty() {
+            return Ok(self.oauth_org.1.clone());
+        }
+        let mut h = wide_header(&format!(
+            "Authorization: Bearer {}\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json",
+            c.access_token
+        ));
+        let resp = self
+            .http
+            .request("GET", "api.anthropic.com", "/api/oauth/profile", &h, &[]);
+        win::wipe(&mut h);
+        let resp = resp.map_err(|e| format!("OAuth: {e}"))?;
+        if resp.status != 200 {
+            return Err(format!("OAuth profile: HTTP {}", resp.status));
+        }
+        let org = api::profile_org(&resp.body)
+            .ok_or_else(|| format!("OAuth profile: {}", self.l(Msg::Unexpected)))?;
+        (self.log)(&format!(
+            "ai: OAuth hesabı org {}",
+            &org[..org.len().min(8)]
+        ));
+        self.oauth_org = (c.expires_at_ms, org.clone());
+        Ok(org)
     }
 
     fn refresh(&self, current: &creds::OAuth) -> Result<creds::OAuth, String> {
@@ -188,24 +233,34 @@ impl Fetcher {
         win::wipe(&mut latest);
     }
 
-    fn fetch_session(&mut self) -> Result<Snapshot, String> {
-        let key = std::fs::read(&self.session_file)
+    /// `org` boş: `session.bin` + seçilen sohbet org'u; dolu: `session-<org>.bin` ile o org.
+    fn fetch_session(&mut self, org: &str) -> Result<Snapshot, String> {
+        let file = self
+            .session_file
+            .with_file_name(crate::session_file_name(org));
+        let key = std::fs::read(&file)
             .ok()
             .and_then(|b| win::dpapi(&b, false));
         let Some(mut key) = key.filter(|k| !k.is_empty()) else {
-            return Err(self.l(Msg::WebNoKey).into());
+            return Err(self
+                .l(if org.is_empty() {
+                    Msg::WebNoKey
+                } else {
+                    Msg::WebNoKeyAccount
+                })
+                .into());
         };
         let mut h = wide_header(&format!(
             "Cookie: sessionKey={}\r\nAccept: application/json\r\nReferer: https://claude.ai/settings/usage",
             String::from_utf8_lossy(&key)
         ));
         win::wipe(&mut key);
-        let r = self.fetch_session_with(&h);
+        let r = self.fetch_session_with(&h, org);
         win::wipe(&mut h);
         r
     }
 
-    fn fetch_session_with(&mut self, h: &[u16]) -> Result<Snapshot, String> {
+    fn fetch_session_with(&mut self, h: &[u16], org: &str) -> Result<Snapshot, String> {
         let lang = self.cfg.language;
         let web = self.web.get_or_insert_with(|| Http::new(BROWSER_UA));
         let fail = |s: u32| {
@@ -216,6 +271,17 @@ impl Fetcher {
             };
             format!("Web: HTTP {s}{cf}")
         };
+        if !org.is_empty() {
+            let path = format!("/api/organizations/{org}/usage");
+            let r = web
+                .request("GET", "claude.ai", &path, h, &[])
+                .map_err(|e| format!("Web: {e}"))?;
+            if r.status != 200 {
+                return Err(fail(r.status));
+            }
+            return api::parse_usage(&r.body)
+                .ok_or_else(|| format!("Web: {}", t(lang, Msg::Unexpected)));
+        }
         if self.org_id.is_empty() {
             let r = web
                 .request("GET", "claude.ai", "/api/organizations", h, &[])

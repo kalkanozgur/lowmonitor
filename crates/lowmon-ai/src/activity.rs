@@ -65,6 +65,20 @@ pub struct Event {
     pub window: usize,
     /// Claude masaüstü oturum kimliği (`local_…`, ADR-0051 eki); yoksa boş
     pub host: String,
+    /// Oturumun Claude org UUID'si (ADR-0052; `CLAUDE_CODE_ORGANIZATION_UUID`); yoksa boş
+    pub org: String,
+}
+
+/// Org UUID biçimi (`lowmon-hook` ile aynı): dosya adına ve URL yoluna girer.
+pub fn valid_org(v: &str) -> bool {
+    v.len() == 36
+        && v.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }
 
 /// Masaüstü oturum kimliği biçimi: `local_` + en çok 64 `[A-Za-z0-9-]` (`lowmon-hook` ile aynı).
@@ -101,6 +115,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         window: field("hwnd").and_then(|w| w.parse().ok()).unwrap_or(0),
         // WM_COPYDATA'yı her süreç yollayabilir: URL'ye girmeden önce biçim yeniden denetlenir
         host: field("host").filter(|h| valid_host(h)).unwrap_or_default(),
+        org: field("org").filter(|o| valid_org(o)).unwrap_or_default(),
     })
 }
 
@@ -323,7 +338,19 @@ mod tests {
             detail: String::new(),
             window: 0,
             host: String::new(),
+            org: String::new(),
         }
+    }
+
+    #[test]
+    fn org_is_validated() {
+        let ok = br#"{"hook_event_name":"UserPromptSubmit","session_id":"c","org":"5f5115f2-e842-4666-ae95-95eff7fdc135"}"#;
+        assert_eq!(
+            parse_hook(ok).unwrap().org,
+            "5f5115f2-e842-4666-ae95-95eff7fdc135"
+        );
+        let bad = br#"{"hook_event_name":"UserPromptSubmit","session_id":"c","org":"../../x-e842-4666-ae95-95eff7fdc135"}"#;
+        assert_eq!(parse_hook(bad).unwrap().org, "");
     }
 
     #[test]
