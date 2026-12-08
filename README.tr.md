@@ -35,6 +35,8 @@ English: [README.md](README.md)
 - Tray menüsünde gizlilik/ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); kurulum temiz kurulumda sorar, hepsi varsayılan kapalı
 - AI göstergesinin üstünde Claude Code etkinlik balonu (hook'lar tray menüsünden kurulur)
 - Claude Code etkinlik balonu: proje, güvenli özet (Bash açıklaması, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı; bekleyen balona tıklayınca o oturumun penceresi öne gelir; `[ai] bubble_pt` yazı boyunu ayarlar
+- Taskbar logosunda Claude durum renkleri (işlemde sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil); bitti/hata balonu tıklanana dek kalır; tık oturumu açar (Claude masaüstü: `claude://code/continue`)
+- İki Claude hesabı: gösterge son yazdığın oturumun hesabını izler. İkinci hesaba bir kez giriş: `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
 - Telefon (LowDeck): keşif, PC IP'si değişince otomatik yeniden bağlanma, alarmda açılan siyah perde; PC'yi uyutma / kapatma / yeniden başlatma (10 sn iptal edilebilir geri sayım, UAC yok; `deck.toml` `power = false` kapatır)
 - Tray IP değişimini (DHCP) izler, telefon dinleyicisini kendiliğinden yeni IP'ye bağlar
 - İngilizce / Türkçe arayüz (`ai.toml` `language`)

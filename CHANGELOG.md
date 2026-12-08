@@ -2,6 +2,9 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.4.4] - 2026-12-08
+Uygulama simgesi (ADR-0050), Claude durum renkleri (ADR-0051), aktif Claude hesabı (ADR-0052).
 ### Eklendi
 - Claude durum renkleri (ADR-0051): AI bloğundaki Claude simgesi çalışırken sarı↔beyaz yavaşça (2 s) yanıp söner, girdi beklerken turuncu, hatada (API: `StopFailure`, araç: `PostToolUseFailure`) kırmızı, bitince yeşil (balon kenarı yeşil, yazı beyaz).
 - "Bitti" / "hata" balonu kendiliğinden kapanmaz; balona tık her durumda ilgili oturumun penceresini öne getirir ve bitti/hata kaydını kapatır. Claude masaüstü oturumlarında tık o oturumu açar (`claude://code/continue`).

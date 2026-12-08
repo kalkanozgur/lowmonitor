@@ -1,5 +1,5 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-08 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `f5ecc87` (v1.4.3 yayında; sonrasında #104 uygulama simgesi ADR-0050, #106 Claude durum renkleri ADR-0051; sürümlenmedi). Yerelde `feat/claude-states` son build'i kurulu
+**Güncelleme:** 2026-12-08 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main, v1.4.4 (uygulama simgesi ADR-0050, Claude durum renkleri ADR-0051, aktif Claude hesabı ADR-0052)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
@@ -16,7 +16,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - ADR-0047 kabul + Codex okuyucusu (`lowmon-ai/src/codex.rs`, pencere süresine göre S/W; gerçek ücretsiz plan dosyasında `W %1`), Antigravity canlı denemesi (CSRF engeli), `col_gap_px`, code review düzeltmeleri (#99)
 
 ## Açık sorun / blokaj
-- **İki Claude hesabı (ADR-0052, PR #107, merge edilmedi):** ikinci hesap ek Claude Code girişiyle (`%USERPROFILE%\.claude-work`, `CLAUDE_CONFIG_DIR` ile `/login`); claude.ai sessionKey yolu Cloudflare challenge yüzünden kullanılamaz. Elle test 2026-12-08 19:26: `.claude` → 006147e8 (kişisel), `.claude-work` → 5f5115f2 (iş), gösterge S 1% / W 12%, aktif hesap `account.txt` ile yeniden açılışta korunuyor
+- **İki Claude hesabı (ADR-0052, v1.4.4):** ikinci hesap ek Claude Code girişiyle (`%USERPROFILE%\.claude-work`, `CLAUDE_CONFIG_DIR` ile `/login`); claude.ai sessionKey yolu Cloudflare challenge yüzünden kullanılamaz. Elle test 2026-12-08 19:26: `.claude` → 006147e8 (kişisel), `.claude-work` → 5f5115f2 (iş), gösterge S 1% / W 12%, aktif hesap `account.txt` ile yeniden açılışta korunuyor
 - CLI açıkken süresi dolan OAuth token'ı yenilenmez (`token expired`) — ayrı konu
 - Tray boşta CPU main'de de ~2,5 ms/s (spek kaydı ~1,7): ayrı inceleme
 - **Gemini (ADR-0047 açık soru):** Antigravity yerel RPC'si çalışıyor ama CSRF belirteci gerekiyor; kaynak bulunamadı (araştırma `docs/referans/ai-saglayicilari-arastirma.md`). Aday: Antigravity'nin kota ekranının yaptığı isteği (DevTools) incelemek, Gemini CLI `/stats`. Codex / Gemini logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) yok → baş harf çizilir
@@ -30,11 +30,9 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - Ana checkout'ta yerel `main` eski olabilir; `git pull`
 
 ## Sıradaki adımlar
-0. **İki Claude hesabı** — PR #107 merge (kullanıcı onayı), sonra v1.4.4 (simge, durum renkleri, aktif hesap)
 1. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
 2. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
 3. Açık tema kontrolü
-- Sürüm (v1.4.4: simge ADR-0050 + durum renkleri ADR-0051) kullanıcı isteyince; şimdilik bekliyor (kullanıcı: önce hesap bug'ı)
 
 ## Not (kullanıcı)
 - UAC / güvenlik duvarı penceresi açabilecek her adımdan önce chatte haber ver (deck testleri LAN'a bağlanır → firewall istemi). Bu pencerelere asla kendin tıklama.

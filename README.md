@@ -37,6 +37,8 @@ Türkçe: [README.tr.md](README.tr.md)
 - Update from GitHub: the tray checks at startup and every 24 hours (announces only new MAJOR.MINOR releases such as v1.5 or v1.6; patch releases appear via the manual "Check for updates"; can be turned off), Update > Update from GitHub downloads, verifies the SHA-256 and starts setup after you confirm
 - Privacy/network switches in the tray menu (alarm balloons, phone server on the local network, update check); the installer asks on a fresh install, all off by default
 - Claude Code activity bubble: project, safe summary (Bash description, file name), `Claude.Input` alarm when Claude waits for you; click the waiting bubble to bring that session's window forward; `[ai] bubble_pt` sets its font size
+- Claude state colours on the taskbar logo (working: yellow/white blink, waiting: orange, error: red, done: green); done/error bubbles stay until clicked; a click opens the session (Claude desktop: `claude://code/continue`)
+- Two Claude accounts: the meter follows the account of the session you last typed in. Sign in the second account once with `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
 - Phone (LowDeck): discovery, auto-reconnect when the PC IP changes, screen blackout that wakes on alarms; sleep / shut down / restart the PC (10 s cancellable countdown, no UAC; `deck.toml` `power = false` turns it off)
 - Tray follows IP changes (DHCP) and re-binds the phone listener automatically
 - English / Turkish UI (`ai.toml` `language`)
