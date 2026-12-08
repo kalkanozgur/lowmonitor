@@ -24,6 +24,8 @@ Taskbar AI bloğundaki Claude simgesi yalnız veri durumunu gösteriyordu (canl�
 6. **Hook güncellemesi:** olay listesine `StopFailure`, `PostToolUseFailure` eklenir. Tray açılışta `settings.json`'da bizim hook'lar varsa ama olay listesi eskiyse yalnız kendi girdilerini yeniden yazar (kullanıcı kurmamışsa dokunmaz).
 7. **Yanıp sönme:** yalnız gösterilen durum "İşlemde" ve Claude bloğu görünürken 66 ms'lik zamanlayıcı; renk `sin²` ile zaman tabanlı karışır (zamanlayıcı kayması rengi bozmaz) ve 5 kademeye yuvarlanır (metin rengi, ¼, ½, ¾, sarı). Kademe değişmeyen tikte çizim atlanır: tur başına 8 çizim (ölçüm: kademesiz 15 kare/s ~+3,9 ms/s).
 
+8. **Masaüstü oturumu (kullanıcı, 2026-12-08):** Claude masaüstü Claude Code sürecine `CLAUDE_CODE_HOST_SESSION_ID=local_…` verir; uygulama `claude://code/continue?session=local_…` derin bağlantısını işler (paketteki yönlendirici, doğrulama `^local_[A-Za-z0-9-]{1,64}$`). `lowmon-hook` bu değeri biçime uyarsa pencere olaylarında `host` alanıyla yollar; tray biçimi yeniden denetler, balona tıkta pencereyi öne getirip bağlantıyı `ShellExecuteW` ile açar. Terminal / VS Code oturumlarında değişken yok → yalnız pencere. Belgelenmemiş iç yol: değişirse yalnız pencere öne gelir.
+
 ## Sonuç
 - (+) Claude'un durumu balon kapalıyken de simgeden okunur; biten / hata veren oturum kaçmaz.
 - (−) "İşlemde" sürerken tray saniyede ~8 kez blok çizer: CPU ölçümü `docs/olcumler/` (spek §1 bütçesi).

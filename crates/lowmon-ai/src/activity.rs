@@ -63,6 +63,15 @@ pub struct Event {
     pub detail: String,
     /// Oturumun üst düzey penceresi (HWND; `lowmon-hook` tur başı / sonu ve bekleme olaylarında yollar); yoksa 0
     pub window: usize,
+    /// Claude masaüstü oturum kimliği (`local_…`, ADR-0051 eki); yoksa boş
+    pub host: String,
+}
+
+/// Masaüstü oturum kimliği biçimi: `local_` + en çok 64 `[A-Za-z0-9-]` (`lowmon-hook` ile aynı).
+fn valid_host(v: &str) -> bool {
+    v.strip_prefix("local_").is_some_and(|r| {
+        (1..=64).contains(&r.len()) && r.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    })
 }
 
 /// Hook'un stdin JSON'u. Bilinmeyen olay ya da `session_id` yoksa `None` (yok sayılır).
@@ -90,6 +99,8 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
             .map(|d| cut(&d, DETAIL_MAX))
             .unwrap_or_default(),
         window: field("hwnd").and_then(|w| w.parse().ok()).unwrap_or(0),
+        // WM_COPYDATA'yı her süreç yollayabilir: URL'ye girmeden önce biçim yeniden denetlenir
+        host: field("host").filter(|h| valid_host(h)).unwrap_or_default(),
     })
 }
 
@@ -139,6 +150,8 @@ struct Session {
     label: Label,
     /// Son bilinen penceresi; 0 = bilinmiyor
     window: usize,
+    /// Claude masaüstü oturum kimliği; boş = bilinmiyor
+    host: String,
     /// Son olayın zamanı (Unix s)
     at: i64,
 }
@@ -197,6 +210,9 @@ impl Activity {
                 if ev.window != 0 {
                     s.window = ev.window;
                 }
+                if !ev.host.is_empty() {
+                    s.host = ev.host.clone();
+                }
             }
             None => {
                 if self.sessions.len() >= MAX_SESSIONS {
@@ -212,6 +228,7 @@ impl Activity {
                     kind,
                     label,
                     window: ev.window,
+                    host: ev.host.clone(),
                     at: now,
                 });
             }
@@ -270,6 +287,13 @@ impl Activity {
         self.top().filter(|s| s.window != 0).map(|s| s.window)
     }
 
+    /// Balonda gösterilen oturumun Claude masaüstü kimliği, biliniyorsa (`claude://code/continue`).
+    pub fn shown_host(&self) -> Option<&str> {
+        self.top()
+            .map(|s| s.host.as_str())
+            .filter(|h| !h.is_empty())
+    }
+
     /// Balona tık: gösterilen oturum "bitti" / "hata" ise kaydı silinir, sıradaki görünür. Silindiyse `true`.
     pub fn dismiss_shown(&mut self) -> bool {
         let id = match self.top() {
@@ -298,6 +322,7 @@ mod tests {
             project: String::new(),
             detail: String::new(),
             window: 0,
+            host: String::new(),
         }
     }
 
@@ -371,6 +396,14 @@ mod tests {
         // pencere bilinmeyen bekleyen oturum öne geçer → tık yok
         a.apply(&ev("c", Hook::PreToolUse, "AskUserQuestion"), 5);
         assert_eq!(a.shown_window(), None);
+        assert_eq!(a.shown_host(), None);
+        // masaüstü oturum kimliği: geçerliyse saklanır, sonraki kimliksiz olay silmez
+        let doc = br#"{"hook_event_name":"PreToolUse","session_id":"c","tool_name":"AskUserQuestion","host":"local_ab-12"}"#;
+        a.apply(&parse_hook(doc).unwrap(), 6);
+        a.apply(&ev("c", Hook::PostToolUse, "AskUserQuestion"), 7);
+        assert_eq!(a.shown_host(), Some("local_ab-12"));
+        let bad = br#"{"hook_event_name":"Stop","session_id":"c","host":"local_a&x=1"}"#;
+        assert_eq!(parse_hook(bad).unwrap().host, "");
     }
 
     #[test]

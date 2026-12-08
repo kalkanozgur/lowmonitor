@@ -326,7 +326,8 @@ fn show_activity() {
             lowmon_taskbar::light_theme(),
         ),
     });
-    let click = line.is_some() && ACTIVITY.with_borrow(|a| a.shown_window().is_some());
+    let click = line.is_some()
+        && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble(BLOCK, line);
@@ -592,9 +593,37 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
 /// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
 fn focus_shown() {
     focus_window();
+    open_host_session();
     activity_changed(|a| {
         a.dismiss_shown();
     });
+}
+
+/// Claude masaüstü oturumuysa o oturumu açar: `claude://code/continue?session=local_…` (ADR-0051 eki).
+/// Kimlik `activity::parse_hook`'ta biçimce denetlendi (URL'ye ek parametre giremez).
+// shortcut: belgelenmemiş masaüstü derin bağlantısı; uygulama yolu değiştirirse yalnız pencere öne gelir.
+fn open_host_session() {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let Some(url) = ACTIVITY.with_borrow(|a| {
+        a.shown_host()
+            .map(|h| format!("claude://code/continue?session={h}"))
+    }) else {
+        return;
+    };
+    // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.
+    let r = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            crate::wide("open").as_ptr(),
+            crate::wide(&url).as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (r as isize) <= 32 {
+        log(&format!("claude:// açılamadı ({})", r as isize));
+    }
 }
 
 fn focus_window() {
