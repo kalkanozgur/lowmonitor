@@ -13,6 +13,15 @@
 | 5 kademe, 2 s tur (≈ 4 çizim/s) | İşlemde (yanıp sönme) | 30 s | 9,9 | |
 | 5 kademe, 2 s tur | Bitti | 60 s | 13,5 | Kullanıcı ölçüm sırasında oturum değiştirip balona tıkladı (derin bağlantı); boşta sayılmaz |
 
+## Kontrollü A/B (16:19–16:28)
+- Kullanıcı PC'ye dokunmadı, Claude etkinliği yok; 120 s bekleme, sonra her build 180 s. Aynı kullanıcı ayarları; A `explorer.exe` ile build klasöründen başlatıldı (MSIX sanallaştırması dışı), ölçüm sonunda kurulu tray geri başlatıldı.
+
+| Build | Durum | ms/s |
+|---|---|---|
+| B: `feat/claude-states` (kurulu) | Bitti balonu açık (kalıcı, yeşil kenar), yanıp sönme yok | 2,60 |
+| A: main (v1.4.3 + simge) | Etkinlik yok | 2,52 |
+
 ## Yorum
-- Spek §1 kaydı ~1,7 ms/s (`2026-11-17_tray-sys-taskbar`). Bugünkü "bitti" ölçümleri kontrollü değil (kullanıcı etkinliği); fark bu değişiklikten mi, ortamdan mı (sistem ızgarası, sensörler, taskbar olayları) ayrılamadı.
-- **Karar:** ayrı kontrollü ölçüm — PC 5 dk dokunulmadan, 3 dk pencere; aynı koşulda main (v1.4.3) build'iyle A/B. Fark bu dalda ise yeniden açılır.
+- Fark +0,08 ms/s (%3): ölçüm gürültüsü düzeyinde, boşta regresyon yok. Önceki 7,8 / 13,5 kullanıcı etkinliğinden (taskbar / pencere olayları, balon tıklaması).
+- İkisi de spek §1 kaydının (~1,7 ms/s, `2026-11-17_tray-sys-taskbar`) üstünde; bu dalla ilgisiz (main de 2,5). Ayrı inceleme konusu.
+- Yanıp sönme payı yalnız "işlemde" sürerken; kademeli sürümde ölçülen 9,9 ms/s ölçen komutun kendi etkinliğini de içerir (kontrollü değil).
