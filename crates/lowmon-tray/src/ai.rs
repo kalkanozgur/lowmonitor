@@ -318,7 +318,7 @@ fn show_activity() {
         .with_borrow(|a| a.lines(text::lang()))
         .filter(|_| BUBBLE.get());
     let fade = matches!(shown, Some((Kind::Working, _)));
-    // "bitti": yazı soluk kalır, kenar yeşil (kullanıcı, 2026-12-08)
+    // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
     let line = shown.map(|(kind, text)| Line {
@@ -328,7 +328,7 @@ fn show_activity() {
                 Kind::Working => Level::Normal,
                 Kind::Waiting => Level::Warn,
                 Kind::Error => Level::Critical,
-                Kind::Done => Level::Dim,
+                Kind::Done => Level::Normal,
             },
             lowmon_taskbar::light_theme(),
         ),

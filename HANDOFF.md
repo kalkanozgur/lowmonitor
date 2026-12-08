@@ -1,10 +1,13 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-08 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `d4d39b7` (v1.4.3 yayında; sonrasında PR #104 uygulama simgesi, ADR-0050, sürümlenmedi). Yerelde main build'i kurulu
+**Güncelleme:** 2026-12-08 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `f5ecc87` (v1.4.3 yayında; sonrasında #104 uygulama simgesi ADR-0050, #106 Claude durum renkleri ADR-0051; sürümlenmedi). Yerelde `feat/claude-states` son build'i kurulu
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
-## Son yapılanlar (2026-12-08) — issue #101, ADR-0048
+## Son yapılanlar (2026-12-08) — ADR-0050, ADR-0051
+- #104 uygulama simgesi (rc.exe ile exe kaynağı); #106 Claude durum renkleri: logo işlemde sarı↔beyaz (2 s), bekliyor turuncu, hata kırmızı (`StopFailure`, `PostToolUseFailure`), bitti yeşil; bitti/hata balonu tıklanana dek kalır, bitti balonu yeşil kenarlı; balona tık oturum penceresi + Claude masaüstünde `claude://code/continue?session=local_…`. Elle test geçti; boşta CPU A/B: dal 2,60 / main 2,52 ms/s (`docs/olcumler/2026-12-08_claude-durum-renkleri-cpu.md`)
+
+## Önceki (2026-12-08) — issue #101, ADR-0048
 - Dal `fix/issue-101` (main'den, main origin'in 2 commit önünde: CLAUDE-RULES docs). AI giriş hatası tooltip `⚠` + turuncu simge + `claude` ipucu; hook kurulumunda deneme balonu; `[ai] bubble_pt`; bekleyen balona tık → oturum penceresi (`lowmon-hook` `hwnd` alanı); ACPI yoksa HWiNFO paylaşılan belleğinden CPU °C; `build.rs` manifest yolu çalışma anında
 - fmt / clippy / `cargo test --workspace` temiz (244 geçti, 4 yok sayıldı). Balon tıklaması Claude masaüstünde elle doğrulandı (2026-12-08). **Elle test edilmedi:** deneme balonu, tooltip; HWiNFO yolu bu makinede denenemez (ACPI var, HWiNFO yok)
 
@@ -12,6 +15,8 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - ADR-0047 kabul + Codex okuyucusu (`lowmon-ai/src/codex.rs`, pencere süresine göre S/W; gerçek ücretsiz plan dosyasında `W %1`), Antigravity canlı denemesi (CSRF engeli), `col_gap_px`, code review düzeltmeleri (#99)
 
 ## Açık sorun / blokaj
+- **İki Claude hesabı (kullanıcı, 2026-12-08):** iş için ayrı hesapla çalışırken AI göstergesi "şaşıyor". Bulgu: gösterge yalnız `~/.claude/.credentials.json`'daki CLI hesabını okur (masaüstü oturumları bu dosyayı kullanmaz); iş hesabı hiç gösterilmez; CLI açıkken süresi dolan token yenilenmez (`token expired`). Belirti ve hedef davranış kullanıcıyla netleşecek
+- Tray boşta CPU main'de de ~2,5 ms/s (spek kaydı ~1,7): ayrı inceleme
 - **Gemini (ADR-0047 açık soru):** Antigravity yerel RPC'si çalışıyor ama CSRF belirteci gerekiyor; kaynak bulunamadı (araştırma `docs/referans/ai-saglayicilari-arastirma.md`). Aday: Antigravity'nin kota ekranının yaptığı isteği (DevTools) incelemek, Gemini CLI `/stats`. Codex / Gemini logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) yok → baş harf çizilir
 - Codex ücretli plan (5 sa / 7 g) çıktısı görülmedi; ücretsiz planda 30 günlük pencere `W`'de
 - svc Private Bytes (#92 ETW tamponları) kurulu build'le ölçülmedi; bütçe 3 MB (önceki koşu aştı)
@@ -23,38 +28,11 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - Ana checkout'ta yerel `main` eski olabilir; `git pull`
 
 ## Sıradaki adımlar
-0. **Claude durum renkleri + kalıcı balon** — ADR-0051, dal `feat/claude-states` (kod + test tamam; elle test ve CPU ölçümü bekliyor)
+0. **İki Claude hesabı göstergesi** (açık sorunda) — belirti netleşince karar (ADR)
 1. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
 2. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
 3. Açık tema kontrolü
-- Sürüm (v1.4.4: uygulama simgesi, ADR-0050) kullanıcı isteyince; şimdilik bekliyor
-
-### 0. Claude durum renkleri + kalıcı balon (tasarım notu)
-Amaç: Claude oturumunun durumu tek bakışta simgenin renginden okunsun; balon iş bitince de kullanıcı görene kadar kalsın ve her durumda tıklanınca o oturuma götürsün.
-
-| Durum | Tetik (hook, `activity.rs`) | Claude simgesi | Balon |
-|---|---|---|---|
-| İşlemde | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` → `Kind::Working` | Sarı ↔ beyaz yanıp söner | Açık |
-| Girdi bekliyor | `Notification`, `PreToolUse(AskUserQuestion)` → `Kind::Waiting` | Turuncu, sabit | Açık, solmaz (bugünkü gibi) |
-| Hata | **Yeni `Kind::Error`** | Kırmızı, sabit | Açık, hata metniyle |
-| Bitti | `Stop` → `Kind::Done` | Yeşil, sabit | **Kendiliğinden kapanmaz** (bugün 10 s'de soluyor) |
-| Tüm durumlar | — | — | Tıklayınca ilgili oturumun penceresi öne gelir |
-
-Bugünkü koddan farklar:
-- `Kind` = Waiting / Working / Done; hata durumu yok. Hangi hook hatayı bildiriyor? Aday: `StopFailure`, `PostToolUseFailure` (doğrulanmadı: Claude Code hook belgesine bakılmalı).
-- `ai.rs`: `fade = kind != Waiting` (`FADE_AFTER_MS` 10 s) → yalnız Working'te soluyor olmalı; ya da hiç solmamalı (açık soru).
-- `activity.rs`: `DONE_SEC = 5` Done oturumunu 5 s'de düşürüyor → Done kalıcı olmalı.
-- Tık: `waiting_window()` yalnız Waiting oturumunda pencere veriyor; `lowmon-hook` `hwnd`'yi yalnız `may_wait` olaylarında gönderiyor. Her olayda göndermek her olayda süreç ağacını gezmek demek → oturum başına önbellek (ilk olayda bul, `session_id` ile sakla).
-- Renkler: turuncu `#F0A030` ve kırmızı `#E5484D` tema token'ı olarak var; sarı için `#FFB74D` (sıcaklık rengi) kullanılabilir. **Yeşil token yok** → yeni token (ör. `#4CAF50`), açık temada kontrast kontrolü (WCAG).
-- Yanıp sönme: zamanlayıcıyla yeniden çizim; CPU/GPU bütçesi (spek §1) ölçülmeli. Öneri: ~1 Hz, yalnız Working varken zamanlayıcı açık.
-
-Oturum başında kullanıcıya sorulacaklar (soru kartı):
-1. "Claude simgesi" hangisi: taskbar AI şeridindeki Claude logosu mu, tray bildirim alanı simgesi mi, ikisi de mi?
-2. Done balonu ne zaman kapanır: tıklayınca mı, sonraki olayda mı, ikisinde de mi?
-3. Birden çok oturum: simge rengi hangi oturumu yansıtır (öncelik: Hata > Bekliyor > İşlemde > Bitti?).
-4. Yanıp sönme hızı ve açık temadaki sarı/beyaz ayrımı.
-
-Yapılış: ADR-0051 (durum makinesi + renkler) → spek güncellemesi → `lowmon-ai` (Kind + testler) → `lowmon-hook` (hwnd her olayda) → `lowmon-taskbar` / `lowmon-tray` (renk, yanıp sönme, solma kuralı) → elle test (Claude masaüstünde).
+- Sürüm (v1.4.4: simge ADR-0050 + durum renkleri ADR-0051) kullanıcı isteyince; şimdilik bekliyor (kullanıcı: önce hesap bug'ı)
 
 ## Not (kullanıcı)
 - UAC / güvenlik duvarı penceresi açabilecek her adımdan önce chatte haber ver (deck testleri LAN'a bağlanır → firewall istemi). Bu pencerelere asla kendin tıklama.
