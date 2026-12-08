@@ -723,9 +723,9 @@ fn account() -> String {
     AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.account()).unwrap_or_default())
 }
 
-/// Aktif hesabın sessionKey dosyası.
+/// sessionKey (yalnız varsayılan hesap; org'lu hesaplar OAuth girişiyle, ADR-0052).
 fn session_file() -> std::path::PathBuf {
-    lowmon_ai::data_dir().join(lowmon_ai::session_file_name(&account()))
+    lowmon_ai::data_dir().join("session.bin")
 }
 
 /// Panodaki metin (CF_UNICODETEXT); geçerli bir anahtar okunduysa pano temizlenir.
@@ -790,17 +790,11 @@ pub fn save_key(hwnd: HWND) {
     lowmon_ai::win::wipe(&mut key);
     match r {
         Ok(()) => {
-            let acc = account();
-            let acc = if acc.is_empty() {
-                "OAuth".to_string()
-            } else {
-                format!("org {}…", &acc[..8])
-            };
             message(
                 hwnd,
-                &format!(
-                    "{} ({acc}).",
-                    tr("sessionKey kaydedildi (DPAPI)", "sessionKey saved (DPAPI)")
+                tr(
+                    "sessionKey kaydedildi (DPAPI).",
+                    "sessionKey saved (DPAPI).",
                 ),
                 MB_ICONINFORMATION,
             );

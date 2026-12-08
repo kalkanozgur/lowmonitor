@@ -1,6 +1,6 @@
 # ADR-0052: AI göstergesi aktif Claude hesabını izler
 - Tarih: 2026-12-08
-- Durum: Kabul (kullanıcı, 2026-12-08: soru kartları "Aktif hesap", "Hesap başına sessionKey", "Profil uca sor")
+- Durum: Kabul (kullanıcı, 2026-12-08: soru kartları "Aktif hesap", "Profil uca sor", "İkinci CLI girişi")
 - İlgili: ADR-0032 (AI kullanımı), ADR-0034 / ADR-0051 (hook'lar, etkinlik), ADR-0047 (başka uygulamanın şifreli kimliğine dokunulmaz)
 
 ## Bağlam
@@ -8,21 +8,25 @@ Kullanıcı iki Claude hesabıyla çalışıyor (kişisel + iş). Gösterge yaln
 
 Masaüstünün başlattığı Claude Code ortamında `CLAUDE_CODE_ORGANIZATION_UUID` vardır: hook'lar oturumun hangi org'da çalıştığını görebilir.
 
+İlk tasarım hesap başına claude.ai sessionKey'iydi. Canlı denemede (2026-12-08) claude.ai API'si tarayıcı dışı istemcilere Cloudflare challenge döndürdü (`HTTP 403`, `cf-mitigated: challenge`, çerezden bağımsız). Bu yüzden sessionKey yolu bırakıldı.
+
 ## Karar
-1. **Aktif hesap:** `lowmon-hook`, pencere olaylarında `org` alanını gönderir: `CLAUDE_CODE_ORGANIZATION_UUID`, biçim denetimli, yalnız 36 karakter hex ve `-`. Tray, son `UserPromptSubmit` olayının org'unu aktif hesap sayar (kullanıcı o oturuma yazdı). Org'suz olay (terminal CLI) → OAuth hesabı. Tray açılışında ilk olaya dek OAuth hesabı (kalıcı değil).
-2. **OAuth hesabı:** token'ın org'u aynı token'la `api.anthropic.com/api/oauth/profile` sorgulanarak öğrenilir; token değişene dek önbellekte.
-3. **Kaynak seçimi:** aktif org yoksa ya da OAuth org'una eşitse eski yol (OAuth, olmazsa `session.bin`). Değilse yalnız `session-<org>.bin` (DPAPI) ile doğrudan `/api/organizations/<org>/usage`. Anahtar yoksa veri yok: gri `S —` / `W —` ve "bu hesap için sessionKey kaydedin" hatası. Yanlış hesabın yüzdesi asla gösterilmez.
-4. **Hesap değişimi:** işçi her hesabın son durumunu tutar; değişimde o hesabın son değeri hemen görünür, ardından hemen sorgu yapılır. Gri gösterim yalnız anahtar yokken.
-5. **sessionKey kaydı (menü):** aktif hesabın dosyasına yazılır; aktif org varsa `session-<org>.bin`, yoksa `session.bin` (eski davranış). Ayrı ağ denetimi yok: org'lu sorgu doğrudan `/api/organizations/<org>/usage`'a gider, anahtar başka hesabınsa claude.ai 403/404 döner, yanlış hesabın verisi görünmez. Menü durum satırı aktif org'un ilk 8 karakterini gösterir.
-6. **CSV:** OAuth ya da `session.bin` ile alınan değer `usage-YYYY-MM.csv`'ye (rapor değişmez), diğer hesaplar `usage-YYYY-MM-<org ilk 8>.csv`'ye. Rapor yalnız OAuth hesabını gösterir.
+1. **Aktif hesap:** `lowmon-hook`, pencere olaylarında `org` alanını gönderir: `CLAUDE_CODE_ORGANIZATION_UUID`, biçim denetimli, yalnız 36 karakter hex ve `-`. Tray, son `UserPromptSubmit` olayının org'unu aktif hesap sayar (kullanıcı o oturuma yazdı). Org'suz olay (terminal CLI) → varsayılan giriş. Aktif hesap `%LOCALAPPDATA%\LowMonitor\ai\account.txt`'ye yazılır; tray yeniden açılınca oradan başlar.
+2. **Kimlik dosyaları:** varsayılan `~/.claude/.credentials.json` + ek girişler `%USERPROFILE%\.claude-<ad>\.credentials.json`. Ek giriş bir kez kullanıcı tarafından oluşturulur: `CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-work` ile `claude` → `/login`.
+3. **Hesap eşleme:** her token'ın org'u aynı token'la `api.anthropic.com/api/oauth/profile` sorgulanarak öğrenilir; dosya ve token bitiş zamanı başına önbellekte. Aktif org'a uyan token'la `/api/oauth/usage` sorgulanır. Uyan giriş yoksa veri yok: gri `S —` / `W —` ve "bu hesap için Claude Code girişi yok" hatası. Yanlış hesabın yüzdesi gösterilmez.
+4. **Yenileme:** varsayılan giriş CLI açıkken yenilenmez (eski kural). Ek girişleri çalışan CLI kullanmadığından tray yeniler ve dosyaya yazar.
+5. **Hesap değişimi:** işçi her hesabın son durumunu tutar; değişimde o hesabın son değeri hemen görünür, ardından hemen sorgu yapılır. Varsayılan girişin kendi org'una geçişte son değer korunur.
+6. **CSV:** varsayılan girişin verisi `usage-YYYY-MM.csv`'ye (rapor değişmez), ek girişlerinki `usage-YYYY-MM-<org ilk 8>.csv`'ye. Rapor yalnız varsayılan hesabı gösterir.
+7. **Geriye uyumluluk:** aktif org yoksa (hook kurulu değil, terminal CLI) akış eskisiyle aynı: OAuth, olmazsa `session.bin`.
 
 ## Sonuçlar
-- Masaüstünde iş hesabı için bir kez sessionKey kaydetmek gerekir (claude.ai'da o hesapla oturum açıkken çerez).
-- `oauth/profile` belgelenmemiş uç: değişirse OAuth org'u bilinmez → org taşıyan her oturum sessionKey yoluna düşer (yanlış veri yerine "—").
+- Her ek hesap için bir kez `/login` gerekir; token'ı tray yeniler.
+- `oauth/profile` belgelenmemiş uç: değişirse org'lu (masaüstü) oturumlarda veri yok, tek hesaplı yol etkilenmez.
 - Masaüstünün şifreli kimliği okunmaz (ADR-0047 ilkesi).
 - İki hesapta eşzamanlı çalışırken gösterge son yazılan oturumun hesabını gösterir.
+- Ek girişi aynı anda bir CLI de kullanırsa tray'in yenilemesi o CLI'yi oturumdan düşürebilir.
 
 ## Reddedilen
 - `.claude.json` `oauthAccount` ile hesap eşleme: masaüstü üzerine yazıyor, yanlış.
+- Hesap başına claude.ai sessionKey: Cloudflare challenge.
 - Menüden elle hesap seçimi: her geçişte elle iş.
-- Masaüstü oturumlarında hep sessionKey: OAuth hesabı için de anahtar gerekirdi.

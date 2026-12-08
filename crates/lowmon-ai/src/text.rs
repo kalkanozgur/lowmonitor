@@ -41,6 +41,7 @@ pub enum Msg {
     Session,
     Week,
     OAuthNoLogin,
+    OAuthNoLoginAccount,
     OAuthCredRead,
     OAuthExpired,
     OAuthDenied,
@@ -48,8 +49,6 @@ pub enum Msg {
     Unreachable,
     RefreshPrefix,
     WebNoKey,
-    WebNoKeyAccount,
-    WebKeyOtherAccount,
     WebNoOrg,
     CookieOrCloudflare,
     NoCredentials,
@@ -64,6 +63,10 @@ pub fn t(lang: Lang, m: Msg) -> &'static str {
             "OAuth: not signed in to Claude Code",
             "OAuth: Claude Code girişi yok",
         ),
+        OAuthNoLoginAccount => (
+            "OAuth: no Claude Code login for this account (CLAUDE_CONFIG_DIR=%USERPROFILE%\\.claude-<name>)",
+            "OAuth: bu hesap için Claude Code girişi yok (CLAUDE_CONFIG_DIR=%USERPROFILE%\\.claude-<ad>)",
+        ),
         OAuthCredRead => (
             "OAuth: cannot read credentials file",
             "OAuth: kimlik dosyası okunamadı",
@@ -74,14 +77,6 @@ pub fn t(lang: Lang, m: Msg) -> &'static str {
         Unreachable => ("unreachable", "erişilemedi"),
         RefreshPrefix => ("OAuth refresh: ", "OAuth yenileme: "),
         WebNoKey => ("Web: no sessionKey saved", "Web: sessionKey kayıtlı değil"),
-        WebNoKeyAccount => (
-            "Web: save a sessionKey for this account",
-            "Web: bu hesap için sessionKey kaydedin",
-        ),
-        WebKeyOtherAccount => (
-            "Web: this sessionKey belongs to another account",
-            "Web: bu sessionKey başka hesaba ait",
-        ),
         WebNoOrg => (
             "Web: organization not found",
             "Web: organizasyon bulunamadı",

@@ -6,7 +6,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Claude durum renkleri (ADR-0051): AI bloğundaki Claude simgesi çalışırken sarı↔beyaz yavaşça (2 s) yanıp söner, girdi beklerken turuncu, hatada (API: `StopFailure`, araç: `PostToolUseFailure`) kırmızı, bitince yeşil (balon kenarı yeşil, yazı beyaz).
 - "Bitti" / "hata" balonu kendiliğinden kapanmaz; balona tık her durumda ilgili oturumun penceresini öne getirir ve bitti/hata kaydını kapatır. Claude masaüstü oturumlarında tık o oturumu açar (`claude://code/continue`).
 - Kurulu Claude Code hook'ları tray açılışında yeni olay listesine güncellenir.
-- AI göstergesi aktif Claude hesabını izler (ADR-0052): son yazılan oturumun org'u (`CLAUDE_CODE_ORGANIZATION_UUID`); OAuth token'ı başka hesabınsa o hesabın sessionKey'i (`session-<org>.bin`), yoksa gri `—`. Menü durum satırında aktif org; diğer hesapların CSV'si `usage-YYYY-MM-<org8>.csv`.
+- AI göstergesi aktif Claude hesabını izler (ADR-0052): son yazılan oturumun org'u (`CLAUDE_CODE_ORGANIZATION_UUID`); ikinci hesap için ek Claude Code girişi (`CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-work claude` → `/login`), tray uyan token'ı seçer; uyan giriş yoksa gri `—`. Aktif hesap yeniden açılışta korunur. Menü durum satırında aktif org; ek girişlerin CSV'si `usage-YYYY-MM-<org8>.csv`.
+- AI bloğunda simge kısa metinde (`S —`) metnin hemen solunda.
 - Uygulama simgesi (ADR-0050): `assets/lowmonitor.ico` `LowMonitor.exe`, `lowmon-tray.exe`, `lowmon-ui.exe` ve kurucuya gömülü; üretici `scripts/make-icon.ps1`.
 
 ## [1.4.3] - 2026-12-08

@@ -99,13 +99,27 @@ pub fn data_dir() -> PathBuf {
     env_dir("LOCALAPPDATA").join("ai")
 }
 
-/// sessionKey dosyası: OAuth hesabı `session.bin`, diğer hesaplar `session-<org>.bin` (ADR-0052).
-pub fn session_file_name(org: &str) -> String {
-    if org.is_empty() {
-        "session.bin".into()
-    } else {
-        format!("session-{org}.bin")
-    }
+/// Claude Code kimlik dosyaları (ADR-0052): önce varsayılan (`claude_dir`), sonra ek girişler
+/// `%USERPROFILE%\.claude-<ad>\.credentials.json` (ör. `CLAUDE_CONFIG_DIR=...\.claude-work claude` ile).
+pub fn credential_files() -> Vec<PathBuf> {
+    let first = claude_dir().join(".credentials.json");
+    let mut extra: Vec<PathBuf> =
+        std::fs::read_dir(std::env::var_os("USERPROFILE").unwrap_or_default())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
+            .map(|e| e.path().join(".credentials.json"))
+            .filter(|p| p.is_file() && *p != first)
+            .collect();
+    extra.sort();
+    extra.insert(0, first);
+    extra
+}
+
+/// Son aktif hesap (`account.txt`, ADR-0052): tray yeniden açılınca ilk olaya dek yanlış hesap görünmesin.
+fn account_file() -> PathBuf {
+    data_dir().join("account.txt")
 }
 
 /// Rapor girdilerinin yerleri (`ai.toml` `summary_dir` boşsa Belgeler\Claude-Logs).
@@ -206,6 +220,8 @@ mod worker {
             let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
             if g.account != org {
                 g.account = org.to_string();
+                let _ = std::fs::create_dir_all(data_dir());
+                let _ = std::fs::write(account_file(), org);
                 g.wake = true;
                 cv.notify_one();
             }
@@ -234,7 +250,18 @@ mod worker {
 
     /// İşçi thread'i başlatır. `on_change` durum değişince (işçi thread'inden) çağrılır.
     pub fn start(cfg: Config, on_change: Box<dyn Fn(&State) + Send>, log: fn(&str)) -> Running {
-        let inner = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let account = std::fs::read_to_string(account_file())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let shared = Shared {
+            account: if activity::valid_org(&account) {
+                account
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        };
+        let inner = Arc::new((Mutex::new(shared), Condvar::new()));
         let i2 = inner.clone();
         let thread = std::thread::Builder::new()
             .name("lowmon-ai".into())
@@ -264,6 +291,7 @@ mod worker {
                 (g.state.clone(), g.account.clone())
             };
             if acc != account {
+                // ilk turda kalıcı hesaba geçiş de buradan
                 let prev = std::mem::replace(&mut account, acc);
                 // OAuth hesabının kendisine geçiş (tek hesaplı kurulum): son değer korunur
                 let same = (prev.is_empty() && account == f.known_oauth_org())
@@ -290,10 +318,10 @@ mod worker {
                     Ok((snap, src)) => {
                         next.snapshot = Some(snap);
                         next.fetched_at = now;
-                        next.source = if src == fetch::Source::OAuth {
-                            "OAuth"
-                        } else {
+                        next.source = if src == fetch::Source::Web {
                             "Web"
+                        } else {
+                            "OAuth"
                         };
                         next.error.clear();
                         let csv_org = if src == fetch::Source::Org {
