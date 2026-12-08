@@ -1038,7 +1038,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             ai::taskbar_created();
         }
         WM_TIMER if wp == ai::TIMER => ai::render(),
-        WM_TIMER if wp == ai::TIMER_BUBBLE => ai::bubble_tick(hwnd),
+        WM_TIMER if wp == ai::TIMER_BLINK => ai::blink_tick(),
         WM_TIMER if wp == ai::TIMER_FADE => ai::fade_tick(hwnd),
         WM_TIMER if wp == ai::TIMER_ROT => ai::rotate_tick(),
         // Claude Code hook olayı (`lowmon-hook`, ADR-0034); 1 = işlendi

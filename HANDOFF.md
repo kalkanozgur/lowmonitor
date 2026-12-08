@@ -23,7 +23,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - Ana checkout'ta yerel `main` eski olabilir; `git pull`
 
 ## Sıradaki adımlar
-0. **Claude durum renkleri + kalıcı balon** (kullanıcı isteği, 2026-12-08) — ayrıntı aşağıda
+0. **Claude durum renkleri + kalıcı balon** — ADR-0051, dal `feat/claude-states` (kod + test tamam; elle test ve CPU ölçümü bekliyor)
 1. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
 2. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
 3. Açık tema kontrolü
@@ -67,7 +67,7 @@ Yapılış: ADR-0051 (durum makinesi + renkler) → spek güncellemesi → `lowm
 
 ## Kritik dosyalar
 - `CLAUDE.md` — kurallar · `TODO.md` — milestone durumu · `docs/spesifikasyon.md` — spek
-- `docs/devlog/2026-11.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0050)
+- `docs/devlog/2026-11.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0051)
 - `crates/lowmon-proto/src/proto.rs` — pipe protokolü (`PROTO` sürümü) · `lowdeck-proto` (LowDeck repo, git `rev`) — telefon protokolü
 - `crates/lowmon-tray/src/main.rs` (menü, IP izleme), `crates/lowmon-tray/src/sys.rs` (sensörler, sıcaklık alarmı), `crates/lowmon-deck/src/lib.rs` (hub, dinleyiciler, keşif)
 

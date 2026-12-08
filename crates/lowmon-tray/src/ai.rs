@@ -22,9 +22,11 @@ use windows_sys::Win32::{
 pub const WM_AI: u32 = WM_APP + 3;
 pub const WM_BAR: u32 = WM_APP + 4;
 pub const TIMER: usize = 0xA1;
-/// "Bitti" balonunu gizleyen tek seferlik zamanlayıcı
-pub const TIMER_BUBBLE: usize = 0xA3;
-/// Balonu `FADE_AFTER_MS` sonra soldurur ("bekliyor" hariç), sonra `FADE_STEP_MS` adımlarla
+/// "Çalışıyor"da Claude simgesini yanıp söndürür (ADR-0051); yalnız o durumda kurulu
+pub const TIMER_BLINK: usize = 0xA3;
+const BLINK_STEP_MS: u32 = 66;
+const BLINK_PERIOD_MS: i64 = 1000;
+/// Balonu `FADE_AFTER_MS` sonra soldurur (yalnız "çalışıyor", ADR-0051), sonra `FADE_STEP_MS` adımlarla
 pub const TIMER_FADE: usize = 0xA4;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
 pub const TIMER_ROT: usize = 0xA5;
@@ -111,6 +113,7 @@ pub fn start(hwnd: HWND) {
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
     OWNER.set(hwnd as usize);
+    upgrade_hooks();
     let sys = tb.sys;
     let mut providers = tb.ai.providers.clone();
     if providers.is_empty() {
@@ -215,28 +218,72 @@ pub fn on_hook(lp: isize) -> bool {
     true
 }
 
-/// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu günceller.
+/// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu ve Claude simgesini günceller.
 fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
-    let (done, wait) = ACTIVITY.with_borrow_mut(|a| {
+    let (changed, wait) = ACTIVITY.with_borrow_mut(|a| {
         let (before, waited) = (a.lines(text::lang()), a.any_waiting());
         f(a);
-        let after = a.lines(text::lang());
         let wait = (a.any_waiting() != waited).then_some(!waited);
-        let done = (before != after)
-            .then_some(matches!(after, Some((lowmon_ai::activity::Kind::Done, _))));
-        (done, wait)
+        (a.lines(text::lang()) != before, wait)
     });
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
     }
-    let Some(done) = done else { return };
-    show_activity();
-    if done {
-        // "Bitti" DONE_SEC görünür; 30 s'lik turu beklemeden tek seferlik zamanlayıcıyla düşer.
-        let ms = (lowmon_ai::activity::DONE_SEC * 1000 + 200) as u32;
-        // SAFETY: kendi penceremiz; aynı kimlik yeniden kurulursa süre baştan başlar.
-        unsafe { SetTimer(OWNER.get() as HWND, TIMER_BUBBLE, ms, None) };
+    if changed {
+        show_activity();
+        render(); // simge rengi (render içindeki prune bir şey düşürmezse buraya dönmez)
     }
+}
+
+/// Claude simgesinin etkinlik rengi (ADR-0051); etkinlik yoksa `None` (veri durumu rengi kalır).
+fn activity_rgb(light: bool) -> Option<u32> {
+    use lowmon_ai::activity::Kind;
+    let kind = ACTIVITY.with_borrow(|a| a.current().map(|c| c.0))?;
+    Some(match kind {
+        Kind::Waiting => color(Level::Warn, light),
+        Kind::Error => color(Level::Critical, light),
+        Kind::Done if light => 0x2E7D32,
+        Kind::Done => 0x66BB6A,
+        Kind::Working => blink(color(Level::Normal, light), lowmon_ai::fetch::now_ms()),
+    })
+}
+
+/// Metin rengi ↔ sarı `#FFB74D`, `sin²` ile yumuşak, `BLINK_PERIOD_MS` tur; zaman tabanlı
+/// (zamanlayıcı kayması rengi bozmaz).
+fn blink(base: u32, now_ms: i64) -> u32 {
+    const YELLOW: u32 = 0xFFB74D;
+    let t = now_ms.rem_euclid(BLINK_PERIOD_MS) as f32 / BLINK_PERIOD_MS as f32;
+    let k = (std::f32::consts::PI * t).sin().powi(2);
+    let ch = |s: u32| {
+        let (a, b) = (((base >> s) & 0xFF) as f32, ((YELLOW >> s) & 0xFF) as f32);
+        ((a + (b - a) * k).round() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Yanıp sönme zamanlayıcısı yalnız Claude "çalışıyor" ve Claude bloğu görünürken kurulu.
+fn sync_blink() {
+    use lowmon_ai::activity::Kind;
+    let working = ACTIVITY.with_borrow(|a| a.current().map(|c| c.0)) == Some(Kind::Working);
+    let visible = SHOW.get()
+        && PROVIDERS.with_borrow(|p| match MODE.get() {
+            AiMode::Side => p.contains(&Provider::Claude),
+            AiMode::Rotate => !p.is_empty() && p[ROT.get() % p.len()] == Provider::Claude,
+        });
+    let owner = OWNER.get() as HWND;
+    // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
+    unsafe {
+        if working && visible {
+            SetTimer(owner, TIMER_BLINK, BLINK_STEP_MS, None);
+        } else {
+            KillTimer(owner, TIMER_BLINK);
+        }
+    }
+}
+
+/// `TIMER_BLINK`: Claude simgesini yeni renkle çizer.
+pub fn blink_tick() {
+    render();
 }
 
 /// Claude girdi bekliyor (izin istemi / soru): deck'e alarm olayı → telefon alarm bandı + perde, LM UI bandı.
@@ -259,25 +306,27 @@ fn show_activity() {
     let shown = ACTIVITY
         .with_borrow(|a| a.lines(text::lang()))
         .filter(|_| BUBBLE.get());
-    let fade = matches!(shown, Some((k, _)) if k != Kind::Waiting);
+    let fade = matches!(shown, Some((Kind::Working, _)));
     let line = shown.map(|(kind, text)| Line {
         text,
         rgb: color(
             match kind {
                 Kind::Working => Level::Normal,
                 Kind::Waiting => Level::Warn,
+                Kind::Error => Level::Critical,
                 Kind::Done => Level::Dim,
             },
             lowmon_taskbar::light_theme(),
         ),
     });
-    let click = line.is_some() && ACTIVITY.with_borrow(|a| a.waiting_window().is_some());
+    let click = line.is_some() && ACTIVITY.with_borrow(|a| a.shown_window().is_some());
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble(BLOCK, line);
             b.bubble_clickable(click);
         }
     });
+    sync_blink();
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; aynı kimlikle yeniden kurmak süreyi baştan başlatır.
     unsafe {
@@ -340,15 +389,6 @@ pub fn theme_changed() {
     show_activity();
 }
 
-/// `TIMER_BUBBLE`: süresi dolan "bitti" kaydını düşürür.
-pub fn bubble_tick(hwnd: HWND) {
-    // SAFETY: kendi zamanlayıcımız.
-    unsafe { KillTimer(hwnd, TIMER_BUBBLE) };
-    activity_changed(|a| {
-        a.prune(now());
-    });
-}
-
 /// Son durumla göstergeyi çizer (veri hiç yoksa gizler) ve deck'e yayınlar (değiştiyse gider).
 /// 30 s'lik turda da çağrılır: süresi dolan etkinlik kayıtları burada düşer (kayıt yoksa iş yok).
 pub fn render() {
@@ -380,8 +420,8 @@ pub fn render() {
             }
             let light = lowmon_taskbar::light_theme();
             let grid = |p: Provider| match p {
-                Provider::Claude => provider_grid(p, &st, cfg, now, light),
-                Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light),
+                Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
+                Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
                 _ => placeholder_grid(p, cfg, now, light),
             };
             if side {
@@ -409,7 +449,15 @@ fn codex_state(now: i64) -> State {
 }
 
 /// Sağlayıcı bloğu: canlı veri; veri hiç yoksa boş anlık görüntüyle gri `S —` / `W —` (ADR-0045).
-fn provider_grid(p: Provider, st: &State, cfg: &Config, now: i64, light: bool) -> Grid {
+/// `activity`: Claude Code etkinlik rengi (ADR-0051), varsa simge onunla boyanır.
+fn provider_grid(
+    p: Provider,
+    st: &State,
+    cfg: &Config,
+    now: i64,
+    light: bool,
+    activity: Option<u32>,
+) -> Grid {
     let empty = Default::default();
     let s = st.snapshot.as_ref().unwrap_or(&empty);
     let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
@@ -417,16 +465,18 @@ fn provider_grid(p: Provider, st: &State, cfg: &Config, now: i64, light: bool) -
     let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
     // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri; kullanıcının düzeltebileceği giriş
     // hatasında turuncu (issue #101). Diğer hatalar gri kalır (ADR-0047 §5, Codex).
-    let icon = color(
-        if hint(&st.error).is_some() {
-            Level::Warn
-        } else if stale {
-            Level::Dim
-        } else {
-            Level::Normal
-        },
-        light,
-    );
+    let icon = activity.unwrap_or_else(|| {
+        color(
+            if hint(&st.error).is_some() {
+                Level::Warn
+            } else if stale {
+                Level::Dim
+            } else {
+                Level::Normal
+            },
+            light,
+        )
+    });
     Grid::lines([
         Line {
             text: t1,
@@ -451,6 +501,7 @@ fn placeholder_grid(p: Provider, cfg: &Config, now: i64, light: bool) -> Grid {
 pub fn rotate_tick() {
     ROT.set(ROT.get().wrapping_add(1));
     render();
+    sync_blink();
 }
 
 /// `taskbar.toml` `[ai]` anahtarını değiştirir, sonra göstergeyi yeniden kurar (menü seçimleri).
@@ -519,7 +570,7 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             Click::None
         }
         EV_BUBBLE => {
-            focus_waiting();
+            focus_shown();
             Click::None
         }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
@@ -529,14 +580,21 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
     }
 }
 
-/// "Bekliyor" balonuna tık: o oturumun penceresini (terminal / VS Code / Claude) öne getirir.
-/// Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse iş yok. Tık bu sürece girdi olarak
-/// geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
-fn focus_waiting() {
+/// Balona tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
+/// "hata" ise kayıt da silinir (ADR-0051). Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse
+/// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
+fn focus_shown() {
+    focus_window();
+    activity_changed(|a| {
+        a.dismiss_shown();
+    });
+}
+
+fn focus_window() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    let Some(w) = ACTIVITY.with_borrow(|a| a.waiting_window()) else {
+    let Some(w) = ACTIVITY.with_borrow(|a| a.shown_window()) else {
         return;
     };
     let w = w as HWND;
@@ -709,40 +767,63 @@ fn claude_settings() -> std::path::PathBuf {
     lowmon_ai::claude_dir().join("settings.json")
 }
 
+/// `settings.json`'a hook girdilerimizi yazar / siler; `when(metin)` `false` ise dokunmaz (`Ok(false)`).
+fn write_hooks(
+    path: &std::path::Path,
+    install: bool,
+    when: impl FnOnce(&str) -> bool,
+) -> Result<bool, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !when(&text) {
+        return Ok(false);
+    }
+    let out = if install {
+        let exe = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("lowmon-hook.exe");
+        if !exe.exists() {
+            return Err(format!("{} yok", exe.display()));
+        }
+        lowmon_ai::hooks::install(&text, &lowmon_ai::hooks::command(&exe))?
+    } else {
+        match lowmon_ai::hooks::uninstall(&text)? {
+            Some(t) => t,
+            None => return Ok(false),
+        }
+    };
+    let bak = path.with_extension("json.lowmon-backup");
+    if !text.is_empty() && !bak.exists() {
+        std::fs::write(&bak, &text).map_err(|e| e.to_string())?;
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    lowmon_ai::win::write_atomic(path, out.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Açılışta: hook'lar kuruluysa ama olay listesi eskiyse (ADR-0051) kendi girdilerimizi yeniler, sessiz.
+fn upgrade_hooks() {
+    let path = claude_settings();
+    match write_hooks(&path, true, lowmon_ai::hooks::outdated) {
+        Ok(true) => log(&format!(
+            "hook olay listesi güncellendi: {}",
+            path.display()
+        )),
+        Ok(false) => {}
+        Err(e) => log(&format!("hook güncellenemedi: {e}")),
+    }
+}
+
 /// Claude Code hook'larını kur / kaldır (ADR-0034 Parça 4). Dosya Claude Code'un: ilk yazmadan
 /// önce `.lowmon-backup` alınır, geçersiz JSON'a dokunulmaz, yazma geçici dosya + rename ile.
 pub fn hooks(hwnd: HWND, install: bool) {
     let path = claude_settings();
-    let r = (|| -> Result<bool, String> {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e.to_string()),
-        };
-        let out = if install {
-            let exe = std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .with_file_name("lowmon-hook.exe");
-            if !exe.exists() {
-                return Err(format!("{} yok", exe.display()));
-            }
-            lowmon_ai::hooks::install(&text, &lowmon_ai::hooks::command(&exe))?
-        } else {
-            match lowmon_ai::hooks::uninstall(&text)? {
-                Some(t) => t,
-                None => return Ok(false),
-            }
-        };
-        let bak = path.with_extension("json.lowmon-backup");
-        if !text.is_empty() && !bak.exists() {
-            std::fs::write(&bak, &text).map_err(|e| e.to_string())?;
-        }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        lowmon_ai::win::write_atomic(&path, out.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(true)
-    })();
+    let r = write_hooks(&path, install, |_| true);
     match r {
         Ok(changed) => {
             log(&format!(
@@ -934,6 +1015,16 @@ pub fn menu() -> HMENU {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blink_is_smooth_and_time_based() {
+        assert_eq!(blink(0xFFFFFF, 0), 0xFFFFFF);
+        assert_eq!(blink(0xFFFFFF, 500), 0xFFB74D);
+        assert_eq!(blink(0xFFFFFF, 1000), 0xFFFFFF);
+        assert_eq!(blink(0xFFFFFF, -500), 0xFFB74D);
+        let mid = blink(0xFFFFFF, 250); // yarı yolda
+        assert!((0xB7..0xFF).contains(&((mid >> 8) & 0xFF)), "{mid:06X}");
+    }
 
     #[test]
     fn colors() {

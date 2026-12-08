@@ -4,15 +4,17 @@
 use serde_json::{Map, Value, json};
 
 /// Kurulan olaylar; `Notification` yalnız izin / boşta / soru istemleri (`auth_success` vb. değil).
-const EVENTS: [(&str, Option<&str>); 6] = [
+const EVENTS: [(&str, Option<&str>); 8] = [
     ("UserPromptSubmit", None),
     ("PreToolUse", None),
     ("PostToolUse", None),
+    ("PostToolUseFailure", None),
     (
         "Notification",
         Some("permission_prompt|idle_prompt|elicitation_dialog"),
     ),
     ("Stop", None),
+    ("StopFailure", None),
     ("SessionEnd", None),
 ];
 
@@ -82,6 +84,27 @@ pub fn installed(text: &str) -> bool {
     strip(&mut root)
 }
 
+/// Kurulu ama olay listesi eski mi (ADR-0051): bizim işleyici bir yerde var, `EVENTS`'ten birinde yok.
+/// Tray açılışta buna bakıp kendi girdilerini yeniler; kurulmamışsa `false` (dokunulmaz).
+pub fn outdated(text: &str) -> bool {
+    let Ok(root) = parse(text) else {
+        return false;
+    };
+    let has = |ev: &str| {
+        root.get("hooks")
+            .and_then(|h| h.get(ev))
+            .and_then(Value::as_array)
+            .is_some_and(|gs| {
+                gs.iter().any(|g| {
+                    g.get("hooks")
+                        .and_then(Value::as_array)
+                        .is_some_and(|hs| hs.iter().any(ours))
+                })
+            })
+    };
+    installed(text) && EVENTS.iter().any(|(ev, _)| !has(ev))
+}
+
 /// Eski girdilerimizi silip güncel komutla yeniden ekler (tekrar çalıştırmak güvenli).
 pub fn install(text: &str, cmd: &str) -> Result<String, String> {
     let mut root = parse(text)?;
@@ -147,7 +170,23 @@ mod tests {
             v["hooks"]["Notification"][0]["matcher"],
             "permission_prompt|idle_prompt|elicitation_dialog"
         );
-        assert_eq!(v["hooks"].as_object().unwrap().len(), 6);
+        assert_eq!(v["hooks"].as_object().unwrap().len(), 8);
+        assert!(!outdated(&out));
+    }
+
+    #[test]
+    fn outdated_only_when_ours_and_missing() {
+        assert!(!outdated(""));
+        assert!(!outdated(
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say"}]}]}}"#
+        ));
+        // eski sürümün kurulumu: StopFailure yok
+        let old = format!(
+            r#"{{"hooks":{{"Stop":[{{"hooks":[{{"type":"command","command":{}}}]}}]}}}}"#,
+            serde_json::to_string(CMD).unwrap()
+        );
+        assert!(outdated(&old));
+        assert!(!outdated(&install(&old, CMD).unwrap()));
     }
 
     #[test]

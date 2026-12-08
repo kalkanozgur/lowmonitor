@@ -70,17 +70,44 @@ fn detail<'a>(doc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
     (!v.is_empty() && v.len() <= MAX_RAW).then_some(v)
 }
 
+/// `"key": true` var mı (boolean alan; `field` yalnız dizgi okur).
+fn flag(doc: &[u8], key: &str) -> bool {
+    let pat = format!("\"{key}\"");
+    let Some(at) = find(doc, pat.as_bytes()) else {
+        return false;
+    };
+    let rest: Vec<u8> = doc[at + pat.len()..]
+        .iter()
+        .copied()
+        .filter(|c| !c.is_ascii_whitespace())
+        .take(5)
+        .collect();
+    rest == b":true"
+}
+
+/// `StopFailure` hata türü (`rate_limit`, `server_error` …): yalnız `[a-z_]`, ≤ 32 karakter (ADR-0051).
+/// Serbest metin (`error_details`, araç hatasının çıktısı) hiç okunmaz.
+fn error_kind(doc: &[u8]) -> Option<&[u8]> {
+    field(doc, "error").filter(|e| {
+        (1..=32).contains(&e.len()) && e.iter().all(|&c| c.is_ascii_lowercase() || c == b'_')
+    })
+}
+
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Kullanıcıyı bekletebilen olay mı (izin istemi / soru): yalnız bunlarda pencere aranır.
-fn may_wait(event: &[u8], tool: Option<&[u8]>) -> bool {
-    event == b"Notification" || (event == b"PreToolUse" && tool == Some(b"AskUserQuestion"))
+/// Pencere aranan olaylar: bekleme (izin istemi / soru) ve tur başı / sonu (ADR-0051). Araç olaylarında
+/// aranmaz: süreç ağacı taraması araç başına tekrarlanmasın; tray oturumun son penceresini saklar.
+fn wants_window(event: &[u8], tool: Option<&[u8]>) -> bool {
+    matches!(
+        event,
+        b"Notification" | b"UserPromptSubmit" | b"Stop" | b"StopFailure"
+    ) || (event == b"PreToolUse" && tool == Some(b"AskUserQuestion"))
 }
 
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
-/// `window`: bekleme olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
+/// `window`: `wants_window` olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
 fn message(doc: &[u8], window: impl FnOnce() -> Option<usize>) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(256);
     let event = field(doc, "hook_event_name")?;
@@ -101,7 +128,16 @@ fn message(doc: &[u8], window: impl FnOnce() -> Option<usize>) -> Option<Vec<u8>
             out.extend_from_slice(d);
         }
     }
-    if may_wait(event, tool)
+    if event == b"StopFailure"
+        && let Some(e) = error_kind(doc)
+    {
+        out.extend_from_slice(b"\",\"detail\":\"");
+        out.extend_from_slice(e);
+    }
+    if event == b"PostToolUseFailure" && flag(doc, "is_interrupt") {
+        out.extend_from_slice(b"\",\"interrupt\":\"1");
+    }
+    if wants_window(event, tool)
         && let Some(w) = window()
     {
         out.extend_from_slice(format!("\",\"hwnd\":\"{w}").as_bytes());
@@ -250,8 +286,7 @@ mod tests {
     use super::*;
 
     fn msg(doc: &str) -> Option<String> {
-        message(doc.as_bytes(), || panic!("bekleme olayı değil"))
-            .map(|m| String::from_utf8(m).unwrap())
+        message(doc.as_bytes(), || None).map(|m| String::from_utf8(m).unwrap())
     }
 
     #[test]
@@ -272,6 +307,40 @@ mod tests {
         // pencere bulunamadı → alan yok
         let none = message(note.as_bytes(), || None).unwrap();
         assert!(!String::from_utf8(none).unwrap().contains("hwnd"));
+        // tur başı / sonu da pencereyi taşır; araç olayları taşımaz
+        let stop = r#"{"session_id":"s","hook_event_name":"Stop"}"#;
+        assert!(m(stop).ends_with(r#""hwnd":"42"}"#));
+        let pre = r#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
+        assert!(!m(pre).contains("hwnd"));
+    }
+
+    #[test]
+    fn failures_carry_only_safe_fields() {
+        let api = r#"{"session_id":"s","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: sk-ant-x"}"#;
+        let m = String::from_utf8(message(api.as_bytes(), || None).unwrap()).unwrap();
+        assert_eq!(
+            m,
+            r#"{"hook_event_name":"StopFailure","session_id":"s","detail":"rate_limit"}"#
+        );
+        // tür beklenmedik biçimdeyse gönderilmez
+        let odd =
+            r#"{"session_id":"s","hook_event_name":"StopFailure","error":"Rate limit: sk-ant"}"#;
+        assert!(
+            !String::from_utf8(message(odd.as_bytes(), || None).unwrap())
+                .unwrap()
+                .contains("detail")
+        );
+        let tool = r#"{"session_id":"s","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"x","description":"Testler"},"error":"Exit code 1 sk-ant","is_interrupt": true}"#;
+        let m = msg(tool).unwrap();
+        assert_eq!(
+            m,
+            r#"{"hook_event_name":"PostToolUseFailure","session_id":"s","tool_name":"Bash","detail":"Testler","interrupt":"1"}"#
+        );
+        assert!(
+            !msg(&tool.replace("true", "false"))
+                .unwrap()
+                .contains("interrupt")
+        );
     }
 
     /// Gerçek ata zinciri: test süreci cargo / terminal altında; pencere bulunursa geçerli olmalı.
