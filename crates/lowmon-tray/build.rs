@@ -7,4 +7,7 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", m.display());
     }
+    embed_icon();
 }
+
+include!("../../assets/embed-icon.rs");
