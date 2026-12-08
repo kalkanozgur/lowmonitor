@@ -6,7 +6,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 
 ## Son yapılanlar (2026-12-08) — issue #101, ADR-0048
 - Dal `fix/issue-101` (main'den, main origin'in 2 commit önünde: CLAUDE-RULES docs). AI giriş hatası tooltip `⚠` + turuncu simge + `claude` ipucu; hook kurulumunda deneme balonu; `[ai] bubble_pt`; bekleyen balona tık → oturum penceresi (`lowmon-hook` `hwnd` alanı); ACPI yoksa HWiNFO paylaşılan belleğinden CPU °C; `build.rs` manifest yolu çalışma anında
-- fmt / clippy / `cargo test --workspace` temiz (244 geçti, 4 yok sayıldı). **Elle test edilmedi:** balon tıklaması, deneme balonu, tooltip; HWiNFO yolu bu makinede denenemez (ACPI var, HWiNFO yok)
+- fmt / clippy / `cargo test --workspace` temiz (244 geçti, 4 yok sayıldı). Balon tıklaması Claude masaüstünde elle doğrulandı (2026-12-08). **Kurulu `C:\Program Files\LowMonitor` içinde test build'i var** (`lowmon-tray.exe`, `lowmon-hook.exe`; eskileri `.bak`). **Elle test edilmedi:** deneme balonu, tooltip; HWiNFO yolu bu makinede denenemez (ACPI var, HWiNFO yok)
 
 ## Önceki (2026-12-01)
 - ADR-0047 kabul + Codex okuyucusu (`lowmon-ai/src/codex.rs`, pencere süresine göre S/W; gerçek ücretsiz plan dosyasında `W %1`), Antigravity canlı denemesi (CSRF engeli), `col_gap_px`, code review düzeltmeleri (#99)
