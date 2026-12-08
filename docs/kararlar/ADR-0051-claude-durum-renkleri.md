@@ -22,10 +22,10 @@ Taskbar AI bloğundaki Claude simgesi yalnız veri durumunu gösteriyordu (canl�
 4. **Pencere tutamacı:** `lowmon-hook` `hwnd`'yi bekleme olaylarına ek olarak `UserPromptSubmit`, `Stop`, `StopFailure`'da da gönderir (her turun başı ve sonu). Araç olaylarında göndermez: süreç ağacı taraması araç başına tekrarlanmasın. Tray oturum başına son tutamacı saklar.
 5. **Hata ayrıntısı:** `StopFailure` `error` türü (`rate_limit`, `authentication_failed` …) yalnız `[a-z_]` ve ≤ 32 karakterse balona gider. `PostToolUseFailure`'ın `error` metni (komut çıktısı, sır içerebilir) okunmaz; balonda araç adı + güvenli özet (ADR-0034 eki).
 6. **Hook güncellemesi:** olay listesine `StopFailure`, `PostToolUseFailure` eklenir. Tray açılışta `settings.json`'da bizim hook'lar varsa ama olay listesi eskiyse yalnız kendi girdilerini yeniden yazar (kullanıcı kurmamışsa dokunmaz).
-7. **Yanıp sönme:** yalnız gösterilen durum "İşlemde" ve Claude bloğu görünürken 66 ms'lik zamanlayıcı (≈15 kare/s); renk `sin²` ile zaman tabanlı karışır (zamanlayıcı kayması rengi bozmaz).
+7. **Yanıp sönme:** yalnız gösterilen durum "İşlemde" ve Claude bloğu görünürken 66 ms'lik zamanlayıcı; renk `sin²` ile zaman tabanlı karışır (zamanlayıcı kayması rengi bozmaz) ve 5 kademeye yuvarlanır (metin rengi, ¼, ½, ¾, sarı). Kademe değişmeyen tikte çizim atlanır: tur başına 8 çizim (ölçüm: kademesiz 15 kare/s ~+3,9 ms/s).
 
 ## Sonuç
 - (+) Claude'un durumu balon kapalıyken de simgeden okunur; biten / hata veren oturum kaçmaz.
-- (−) "İşlemde" sürerken tray ≈15 kare/s blok çizer: CPU ölçümü `docs/olcumler/` (spek §1 bütçesi).
+- (−) "İşlemde" sürerken tray saniyede ~8 kez blok çizer: CPU ölçümü `docs/olcumler/` (spek §1 bütçesi).
 - (−) Tray, kullanıcı daha önce kurduysa `~/.claude/settings.json`'daki kendi girdilerini kendiliğinden günceller.
 - (−) Sarı / turuncu açık temada düşük kontrastlı (mevcut paletle aynı sınır).

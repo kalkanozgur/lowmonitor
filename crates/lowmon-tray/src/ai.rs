@@ -26,6 +26,8 @@ pub const TIMER: usize = 0xA1;
 pub const TIMER_BLINK: usize = 0xA3;
 const BLINK_STEP_MS: u32 = 66;
 const BLINK_PERIOD_MS: i64 = 1000;
+/// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur başına 8 çizim (her tikte değil).
+const BLINK_LEVELS: f32 = 4.0;
 /// Balonu `FADE_AFTER_MS` sonra soldurur (yalnız "çalışıyor", ADR-0051), sonra `FADE_STEP_MS` adımlarla
 pub const TIMER_FADE: usize = 0xA4;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
@@ -71,6 +73,8 @@ thread_local! {
     static ROT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Codex durumu önbelleği: (okuma zamanı, durum); dosya taramasını sıklaştırmamak için
     static CODEX: RefCell<(i64, State)> = RefCell::new((0, State::default()));
+    /// Son çizilen yanıp sönme rengi: kademe değişmeyen tikte çizim atlanır
+    static BLINK_LAST: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
@@ -248,12 +252,12 @@ fn activity_rgb(light: bool) -> Option<u32> {
     })
 }
 
-/// Metin rengi ↔ sarı `#FFB74D`, `sin²` ile yumuşak, `BLINK_PERIOD_MS` tur; zaman tabanlı
-/// (zamanlayıcı kayması rengi bozmaz).
+/// Metin rengi ↔ sarı `#FFB74D`, `sin²` ile `BLINK_LEVELS` kademede, `BLINK_PERIOD_MS` tur; zaman tabanlı
+/// (zamanlayıcı kayması rengi bozmaz). Kademe: aynı renk art arda gelir, `blink_tick` çizimi atlar.
 fn blink(base: u32, now_ms: i64) -> u32 {
     const YELLOW: u32 = 0xFFB74D;
     let t = now_ms.rem_euclid(BLINK_PERIOD_MS) as f32 / BLINK_PERIOD_MS as f32;
-    let k = (std::f32::consts::PI * t).sin().powi(2);
+    let k = ((std::f32::consts::PI * t).sin().powi(2) * BLINK_LEVELS).round() / BLINK_LEVELS;
     let ch = |s: u32| {
         let (a, b) = (((base >> s) & 0xFF) as f32, ((YELLOW >> s) & 0xFF) as f32);
         ((a + (b - a) * k).round() as u32) << s
@@ -281,9 +285,12 @@ fn sync_blink() {
     }
 }
 
-/// `TIMER_BLINK`: Claude simgesini yeni renkle çizer.
+/// `TIMER_BLINK`: kademe değiştiyse Claude simgesini yeni renkle çizer (spek §1 bütçesi, ADR-0051).
 pub fn blink_tick() {
-    render();
+    let c = activity_rgb(lowmon_taskbar::light_theme());
+    if BLINK_LAST.replace(c) != c {
+        render();
+    }
 }
 
 /// Claude girdi bekliyor (izin istemi / soru): deck'e alarm olayı → telefon alarm bandı + perde, LM UI bandı.
@@ -1024,6 +1031,16 @@ mod tests {
         assert_eq!(blink(0xFFFFFF, -500), 0xFFB74D);
         let mid = blink(0xFFFFFF, 250); // yarı yolda
         assert!((0xB7..0xFF).contains(&((mid >> 8) & 0xFF)), "{mid:06X}");
+        // kademeli: 66 ms tikle bir turda en çok 5 renk, 8 değişim (15 tik değil)
+        let tones: Vec<u32> = (0..1000).step_by(66).map(|t| blink(0xFFFFFF, t)).collect();
+        let changes = tones.windows(2).filter(|w| w[0] != w[1]).count();
+        let mut distinct = tones.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert!(
+            distinct.len() <= 5 && changes <= 8,
+            "{distinct:06X?} {changes}"
+        );
     }
 
     #[test]
