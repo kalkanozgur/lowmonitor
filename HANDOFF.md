@@ -95,7 +95,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - main'e doğrudan push yok (pre-push hook); kurulu `Program Files` exe'leri elle değiştirme
 
 ## Kritik dosyalar
-- `CLAUDE.md` — kurallar · `TODO.md` — milestone durumu · `docs/spesifikasyon.md` — spek
+- `CLAUDE.md` — kurallar · "Yapılacaklar" (bu dosya) — milestone durumu · `docs/spesifikasyon.md` — spek
 - `docs/devlog/2026-11.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0051)
 - `crates/lowmon-proto/src/proto.rs` — pipe protokolü (`PROTO` sürümü) · `lowdeck-proto` (LowDeck repo, git `rev`) — telefon protokolü
 - `crates/lowmon-tray/src/main.rs` (menü, IP izleme), `crates/lowmon-tray/src/sys.rs` (sensörler, sıcaklık alarmı), `crates/lowmon-deck/src/lib.rs` (hub, dinleyiciler, keşif)
@@ -108,7 +108,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - Yasak: tokio/async runtime, PDH, WMI, .NET, WebView (spek §1; istisna ADR-0033 ACPI PDH)
 - Rust 1.100.0-msvc, `crt-static`; her `unsafe` üstünde `// SAFETY:`
 - Bütçe: CPU < %0,05 toplam, Private WS/Bytes < 3 MB (24 saat)
-- Bilinen borçlar (TODO.md "Kısayollar"): firewall portu sabit 47800, ≤ 64 çekirdek
+- Bilinen borçlar (Yapılacaklar > "Kısayollar"): firewall portu sabit 47800, ≤ 64 çekirdek
 
 ---
 ## Geri dönüş (Claude Code'a döndüğünde)
