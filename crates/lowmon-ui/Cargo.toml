@@ -19,6 +19,8 @@ lowmon-sensors = { path = "../lowmon-sensors" }
 # Ayarlar: yalnız değişen anahtar yazılır, yorumlar korunur
 toml_edit.workspace = true
 toml.workspace = true
+# Grafik çizimi (ADR-0054): Slint ağacında zaten var, yeni bağımlılık değil
+tiny-skia.workspace = true
 # Telefon protokolü + istemcisi LowDeck'te kalır (ADR-0031 §3); rev lowmon-deck ile aynı.
 lowdeck-proto = { git = "https://github.com/kalkanozgur/lowdeck", rev = "38d7f3c" }
 lowdeck-client = { git = "https://github.com/kalkanozgur/lowdeck", rev = "38d7f3c" }

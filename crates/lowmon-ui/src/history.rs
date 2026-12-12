@@ -1,5 +1,5 @@
-//! Canlı sekmesi 5 dk geçmişi (LM spek §9): sabit kapasiteli ring buffer + SVG path üretimi.
-//! Init sonrası tahsis yok; path `String`'i çağıran tarafından yeniden kullanılır.
+//! Canlı sekmesi 5 dk geçmişi (LM spek §9): sabit kapasiteli ring buffer + grafik noktaları (ADR-0054).
+//! Nokta `Vec`'i çağıran tarafından yeniden kullanılır.
 
 /// Taşındı: `lowmon_sensors::log::buckets` (LowDeck ADR-0009, deck de kullanır).
 pub use lowmon_sensors::log::buckets as temp_buckets;
@@ -25,6 +25,7 @@ pub struct Sample {
     pub cpu_c: Option<i16>,
     pub gpu_pct: Option<u8>,
     pub gpu_c: Option<i16>,
+    pub disk_c: Option<i16>,
 }
 
 pub struct History {
@@ -86,9 +87,14 @@ impl History {
         self.recent(now_s).map(f).max().unwrap_or(0)
     }
 
-    /// SVG path, viewbox `WINDOW_S`×100: x = zaman (sağ kenar = şimdi), y = 100·(1 − v), v ∈ 0..1.
-    /// Boşlukta ya da `f` `None` dönünce yeni `M`; boş pencerede `out` boş kalır.
-    pub fn path(&self, now_s: u64, f: impl Fn(&Sample) -> Option<f32>, out: &mut String) {
+    /// Grafik noktaları: x ∈ 0..1 zaman (sağ kenar = şimdi), y = `f` (0..1). Boşlukta ya da `f` `None`
+    /// dönünce araya `None` (çizgi kopar).
+    pub fn points(
+        &self,
+        now_s: u64,
+        f: impl Fn(&Sample) -> Option<f32>,
+        out: &mut Vec<crate::chart::Pt>,
+    ) {
         out.clear();
         let mut prev: Option<u64> = None;
         for s in self.recent(now_s) {
@@ -96,18 +102,14 @@ impl History {
                 prev = None;
                 continue;
             };
-            let x = WINDOW_S - now_s.saturating_sub(s.ts_s).min(WINDOW_S);
-            let y = 100.0 * (1.0 - v.clamp(0.0, 1.0));
-            let cmd = match prev {
-                Some(p) if s.ts_s.saturating_sub(p) <= GAP_S => 'L',
-                _ => 'M',
-            };
-            let _ = write!(out, "{cmd}{x} {y:.1}");
+            // Zaman boşluğu ya da önceki `None` sonrası yeni parça
+            let gap = prev.is_none_or(|p| s.ts_s.saturating_sub(p) > GAP_S);
+            if gap && !out.is_empty() {
+                out.push(None);
+            }
+            let x = 1.0 - now_s.saturating_sub(s.ts_s).min(WINDOW_S) as f32 / WINDOW_S as f32;
+            out.push(Some((x, v)));
             prev = Some(s.ts_s);
-        }
-        // Tek noktalı alt yol çizilmez: yatay 1 birimlik çizgi olarak görünür kılınır.
-        if !out.is_empty() && !out.contains('L') && out.matches('M').count() == 1 {
-            let _ = write!(out, "h1");
         }
     }
 }
@@ -196,29 +198,31 @@ mod tests {
     }
 
     #[test]
-    fn path_gaps() {
+    fn points_gaps() {
         let mut h = History::default();
-        let mut out = String::new();
+        let mut out = Vec::new();
         for t in [100, 102, 104] {
             h.push(s(t, 5_000));
         }
-        h.path(104, cpu, &mut out);
-        assert_eq!(out, "M296 50.0L298 50.0L300 50.0");
+        h.points(104, cpu, &mut out);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[2], Some((1.0, 0.5)));
         h.push(s(114, 10_000)); // 10 s boşluk
-        h.path(114, cpu, &mut out);
-        assert_eq!(out.matches('M').count(), 2);
-        assert!(out.ends_with("M300 0.0"));
+        h.points(114, cpu, &mut out);
+        assert_eq!(out.len(), 5);
+        assert_eq!(out[3], None);
+        assert_eq!(out[4], Some((1.0, 1.0)));
     }
 
     #[test]
-    fn path_window() {
+    fn points_window() {
         let mut h = History::default();
-        let mut out = String::new();
+        let mut out = Vec::new();
         h.push(s(0, 0));
         h.push(s(400, 0));
-        h.path(400, cpu, &mut out);
-        assert_eq!(out, "M300 100.0h1"); // 400 s önceki örnek pencere dışı
-        h.path(1000, cpu, &mut out);
+        h.points(400, cpu, &mut out);
+        assert_eq!(out, vec![Some((1.0, 0.0))]); // 400 s önceki örnek pencere dışı
+        h.points(1000, cpu, &mut out);
         assert!(out.is_empty());
         assert_eq!(h.max(400, |s| s.ts_s as u32), 400);
     }

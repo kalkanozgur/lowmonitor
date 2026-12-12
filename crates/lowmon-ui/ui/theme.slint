@@ -14,8 +14,12 @@ export global Theme {
     out property <color> dim: dark ? #ffffffa0 : #0000009e;
     out property <color> disabled: dark ? #ffffff5c : #0000005c;
     out property <brush> accent: Palette.accent-background;
-    // Seri renkleri (iki temada da okunur)
-    out property <color> accent2: dark ? #c084fc : #8a3ffc;
+    // Seri renkleri (iki temada da okunur); grafik çizgisi ve lejant aynı renk (Rust `chart::Style`)
+    out property <brush> series0: accent;
+    out property <color> series1: accent2;
+    out property <color> series2: temp;
+    // Turkuaz: sistem vurgu rengi mavi / pembe / mor olsa da ayırt edilir
+    out property <color> accent2: dark ? #3dd6c4 : #00807a;
     out property <color> temp: dark ? #ffb74d : #c77700;
     out property <color> ok: dark ? #6ccb5f : #0f7b0f;
     out property <color> warn: dark ? #fc9d6b : #c42b1c;

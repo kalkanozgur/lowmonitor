@@ -4,6 +4,11 @@
 import { ListView, LineEdit, ComboBox, CheckBox, Button, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { NavItem } from "components/nav.slint";
+import { Hover, Charts } from "components/chart.slint";
+import { LivePage, Live, LiveCard } from "pages/live.slint";
+
+// Rust erişimi için
+export { Theme, Hover, Charts, Live, LiveCard }
 
 
 // Dil (tray ile aynı ayar: ai.toml `language`); metinler yerinde `Lang.t("Türkçe", "English")`.
@@ -14,12 +19,6 @@ export global Lang {
     }
 }
 
-// Grafik üstünde fare (ADR yok, spek §9): metin Rust'ta (`hover_text`); `rev` yeni veriyle artar,
-// fare durağanken de kutucuk güncellenir. Yeniden çizim yalnız fare hareketinde / yeni veride.
-export global Hover {
-    in property <int> rev;
-    pure callback text(int, float, int) -> string;
-}
 
 // Ayarlar sekmesi (kullanıcı dosyaları): sayılar metin, Rust'ta doğrulanır. Monitör: 0 primary, 1 left,
 // 2 right; AI blok monitörü 0 = ortak ayar, 1–4 = primary / left / right / other; sistem 0–3 (ortak yok).
@@ -42,7 +41,6 @@ export struct SettingsForm {
     bind: string, port: string,
 }
 
-export struct TopRow { name: string, cpu: string, ws: string }
 export struct EventRow { time: string, kind: int, name: string, value: string, desc: string }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
 export struct SessRow { end: string, project: string, requests: string, tokens: string, top: string }
@@ -195,47 +193,6 @@ component HistCard inherits Rectangle {
     }
 }
 
-component Stat inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <bool> live;
-    in property <string> path-a;
-    in property <string> path-b;
-    in property <color> color-a: Theme.accent;
-    in property <color> color-b: Theme.accent2;
-    in property <string> scale;
-    in property <int> kind: -1;
-    background: Theme.surface;
-    border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: Theme.stroke;
-    min-height: 124px;
-    // Eşit genişlik: değer metni uzunluğu kartı büyütmesin (her saniye kayıyordu); HistCard ile aynı.
-    preferred-width: 0px;
-    min-width: 0px;
-    horizontal-stretch: 1;
-    VerticalLayout {
-        padding: 10px;
-        spacing: 2px;
-        Text { text: root.label; color: Theme.dim; font-size: 12px; }
-        Text {
-            text: root.live ? root.value : "—";
-            color: root.live ? Theme.text : Theme.disabled;
-            font-size: 22px;
-            overflow: elide;
-        }
-        Spark {
-            height: 56px;
-            a: root.path-a;
-            b: root.path-b;
-            ca: root.live ? root.color-a : Theme.disabled;
-            cb: root.live ? root.color-b : Theme.disabled;
-            scale: root.scale;
-            kind: root.kind;
-        }
-    }
-}
-
 component Field inherits HorizontalLayout {
     in property <string> label;
     spacing: 12px;
@@ -264,29 +221,6 @@ export component MainWindow inherits Window {
     in property <string> status: Lang.t("Bağlanıyor…", "Connecting…");
     in property <bool> connected: false;
     in property <int> lm-state: 0; // 0 = veri yok, 1 = canlı, 2 = LowMonitor servisi yok
-    in property <string> lm-cpu;
-    in property <string> lm-ram;
-    in property <string> lm-disk;
-    in property <string> lm-net;
-    // Tray sensörleri (`TOPIC_SENSORS`); "" = yok
-    in property <string> lm-gpu;
-    in property <string> lm-cpu-c;
-    in property <string> lm-gpu-c;
-    in property <string> lm-disk-c;
-    in property <string> lm-cpu-c-path;
-    in property <string> lm-gpu-path;
-    in property <string> lm-gpu-c-path;
-    in property <[float]> lm-cores; // 0..1
-    // 5 dk grafikleri (SVG path); disk/ağ ölçeği iki çizginin ortak max'ı
-    in property <string> lm-cpu-path;
-    in property <string> lm-ram-path;
-    in property <string> lm-disk-r-path;
-    in property <string> lm-disk-w-path;
-    in property <string> lm-net-rx-path;
-    in property <string> lm-net-tx-path;
-    in property <string> lm-disk-scale;
-    in property <string> lm-net-scale;
-    in property <[TopRow]> lm-top;
     in property <string> alarms; // "" = aktif alarm yok
     // AI (Claude) kullanımı (ADR-0032): tray'deki deck değişince push eder
     in property <int> ai-state: 0; // 0 = bekleniyor, 1 = veri var, 2 = tray'de veri yok
@@ -342,6 +276,10 @@ export component MainWindow inherits Window {
     callback tab-changed(int);
     changed tab => { root.tab-changed(self.tab); }
     property <bool> live: root.connected && root.lm-state == 1;
+    property <bool> chart-dark: Theme.dark;
+    property <brush> chart-accent: Theme.accent;
+    changed chart-dark => { Charts.restyle(); }
+    changed chart-accent => { Charts.restyle(); }
     property <bool> link-ok: root.connected && root.lm-state != 2;
 
     callback refresh-events();
@@ -476,80 +414,7 @@ export component MainWindow inherits Window {
                     Text { text: root.ai-note; color: Theme.dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
                 }
             }
-            HorizontalLayout {
-                spacing: 12px;
-                // Sıcaklık çizgisi aynı 0..100 ekseninde (°C), turuncu
-                Stat {
-                    label: Lang.t("CPU  5 dk", "CPU  5 min");
-                    value: root.lm-cpu + (root.lm-cpu-c != "" ? "  " + root.lm-cpu-c : "");
-                    live: root.live;
-                    path-a: root.lm-cpu-path;
-                    path-b: root.lm-cpu-c-path;
-                    color-b: Theme.temp;
-                    kind: 0;
-                }
-                Stat {
-                    label: Lang.t("GPU  5 dk", "GPU  5 min");
-                    value: root.lm-gpu == "" && root.lm-gpu-c == "" ? "—" : root.lm-gpu + (root.lm-gpu-c != "" ? "  " + root.lm-gpu-c : "");
-                    live: root.live;
-                    path-a: root.lm-gpu-path;
-                    path-b: root.lm-gpu-c-path;
-                    color-b: Theme.temp;
-                    kind: 4;
-                }
-                Stat { label: Lang.t("RAM  5 dk", "RAM  5 min"); value: root.lm-ram; live: root.live; path-a: root.lm-ram-path; kind: 1; }
-                Stat {
-                    label: Lang.t("DİSK", "DISK") + (root.lm-disk-c != "" ? "  · " + root.lm-disk-c : "");
-                    value: root.lm-disk;
-                    live: root.live;
-                    path-a: root.lm-disk-r-path;
-                    path-b: root.lm-disk-w-path;
-                    scale: root.lm-disk-scale;
-                    kind: 2;
-                }
-                Stat {
-                    label: Lang.t("AĞ", "NET");
-                    value: root.lm-net;
-                    live: root.live;
-                    path-a: root.lm-net-rx-path;
-                    path-b: root.lm-net-tx-path;
-                    color-a: Theme.ok;
-                    scale: root.lm-net-scale;
-                    kind: 3;
-                }
-            }
-            // Mutlak konum: `for` içeren layout boşken max-width = 0 verir (telefon UI'ı notu).
-            bars := Rectangle {
-                height: 48px;
-                property <length> slot: self.width / max(1, root.lm-cores.length);
-                for c[i] in root.lm-cores: Rectangle {
-                    x: i * bars.slot;
-                    width: bars.slot - 3px;
-                    background: Theme.surface;
-                    Rectangle {
-                        height: parent.height * clamp(c, 0, 1);
-                        y: parent.height - self.height;
-                        background: root.live ? Theme.accent : Theme.disabled;
-                    }
-                }
-            }
-            Text { text: Lang.t("EN ÇOK CPU", "TOP CPU"); color: Theme.dim; font-size: 12px; }
-            Rectangle {
-                height: 5 * 22px;
-                VerticalLayout {
-                    width: parent.width;
-                    height: parent.height;
-                    alignment: start;
-                    spacing: 2px;
-                    for t in root.lm-top: HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: t.name; color: root.live ? Theme.text : Theme.disabled; font-size: 15px; overflow: elide; horizontal-stretch: 1; }
-                        Text { text: t.cpu; color: root.live ? Theme.text : Theme.disabled; font-size: 15px; width: 72px; horizontal-alignment: right; }
-                        Text { text: t.ws; color: Theme.dim; font-size: 15px; width: 96px; horizontal-alignment: right; }
-                    }
-                }
-            }
-            Rectangle { vertical-stretch: 1; }
+            LivePage { live: root.live; vertical-stretch: 1; }
         }
 
         // --- Geçmiş: hazır aralıklar, bitiş = şimdi; yenileme yalnız tıklamayla (timer yok) ---
