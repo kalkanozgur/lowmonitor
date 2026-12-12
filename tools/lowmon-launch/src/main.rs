@@ -1,10 +1,19 @@
-//! `LowMonitor.exe` (ADR-0049): Başlat menüsü başlatıcısı. Yanındaki kurulu bileşenleri açar ve çıkar:
-//! - `lowmon-tray.exe`: tek örnek; zaten çalışıyorsa yeni kopya kendisi çıkar
+//! `LowMonitor.exe` (ADR-0049, ADR-0053): Başlat menüsü başlatıcısı. Yanındaki kurulu bileşenleri açar ve çıkar:
+//! - tray çalışmıyor ya da askıda → yalnız `lowmon-tray.exe` (askıdaki kopyayı yeni tray devralır); arayüz açılmaz
+//! - tray sağlıklı → `lowmon-ui.exe` (tek örnek; açıksa var olan pencere öne gelir)
 //! - `lowmon-net.exe`: yalnız kurulumda LAN açıldıysa ve çalışmıyorsa (tek örnek kilidi yok), gizli konsolla
-//! - `lowmon-ui.exe`: tek örnek; açıksa var olan pencere öne gelir
 //!
 //! Servis kullanıcı yetkisiyle başlatılamaz: durmuşsa yalnız uyarır. Olmayan bileşen sessizce atlanır.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+
+/// Açılacak bileşen: tray penceresi var ve yanıt veriyorsa arayüz, yoksa tray (ADR-0053).
+fn pick(tray_ok: bool) -> &'static str {
+    if tray_ok {
+        "lowmon-ui.exe"
+    } else {
+        "lowmon-tray.exe"
+    }
+}
 
 /// Kurulumun LAN kaydı (`HKLM\Software\LowMonitor` `Lan`): yoksa eski kurulum = açık (kurucunun `LanOn`'u gibi).
 fn lan_on(value: Option<u32>) -> bool {
@@ -35,8 +44,29 @@ mod win {
     };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONWARNING, MessageBoxW, SW_HIDE, SW_SHOWNORMAL,
+        FindWindowW, MB_ICONWARNING, MessageBoxW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SW_HIDE,
+        SW_SHOWNORMAL, SendMessageTimeoutW, WM_NULL,
     };
+
+    /// Tray penceresi (`lowmon-tray` sınıfı) var ve 3 s içinde yanıt veriyor mu.
+    fn tray_ok() -> bool {
+        let class = wide("LowMonitorTray");
+        let mut r = 0usize;
+        // SAFETY: sınıf adı NUL sonlu; WM_NULL yan etkisiz, askıdaysa SMTO_ABORTIFHUNG hemen döner.
+        unsafe {
+            let h = FindWindowW(class.as_ptr(), null());
+            !h.is_null()
+                && SendMessageTimeoutW(
+                    h,
+                    WM_NULL,
+                    0,
+                    0,
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                    3_000,
+                    &mut r,
+                ) != 0
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain([0]).collect()
@@ -131,11 +161,10 @@ mod win {
         else {
             return;
         };
-        start(&dir.join("lowmon-tray.exe"), SW_SHOWNORMAL);
+        start(&dir.join(super::pick(tray_ok())), SW_SHOWNORMAL);
         if super::lan_on(lan_value()) && !running("lowmon-net.exe") {
             start(&dir.join("lowmon-net.exe"), SW_HIDE);
         }
-        start(&dir.join("lowmon-ui.exe"), SW_SHOWNORMAL);
         if service_stopped() {
             // SAFETY: argümansız.
             let turkish = unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x1F;
@@ -160,6 +189,12 @@ mod win {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opens_tray_unless_healthy() {
+        assert_eq!(super::pick(false), "lowmon-tray.exe");
+        assert_eq!(super::pick(true), "lowmon-ui.exe");
+    }
+
     #[test]
     fn lan_registry() {
         assert!(super::lan_on(Some(1)));

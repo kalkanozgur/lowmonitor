@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
+use lowmon_taskbar::{AiMode, Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -21,6 +21,8 @@ use windows_sys::Win32::{
 
 pub const WM_AI: u32 = WM_APP + 3;
 pub const WM_BAR: u32 = WM_APP + 4;
+/// Kuyruktaki hook olaylarını işle (`on_hook` → `drain_hooks`, ADR-0053)
+pub const WM_HOOK: u32 = WM_APP + 10;
 pub const TIMER: usize = 0xA1;
 /// "Çalışıyor"da Claude simgesini yanıp söndürür (ADR-0051); yalnız o durumda kurulu
 pub const TIMER_BLINK: usize = 0xA3;
@@ -33,6 +35,8 @@ pub const TIMER_FADE: usize = 0xA4;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
 pub const TIMER_ROT: usize = 0xA5;
 const FADE_AFTER_MS: u32 = 10_000;
+/// "Bitti" / "hata" balonu bu süre sonra solar (ADR-0053; ADR-0051'de tıklanana dek kalıyordu)
+const FADE_DONE_MS: u32 = 30_000;
 const FADE_STEP_MS: u32 = 30;
 pub const ID_NOW: usize = 20;
 pub const ID_CFG: usize = 21;
@@ -79,6 +83,10 @@ thread_local! {
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
     static CFG_ERR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// İşlenmeyi bekleyen hook olayları (`WM_COPYDATA` gönderilmiş mesaj; ADR-0053)
+    static HOOKS: RefCell<Vec<lowmon_ai::activity::Event>> = const { RefCell::new(Vec::new()) };
+    /// Deck'e son yayınlanan AI kullanımı: hub kilidi (soket yazımı ≤ 2 s) her çizimde alınmasın
+    static LAST_AI: RefCell<Option<Option<AiUsage>>> = const { RefCell::new(None) };
 }
 
 fn log(m: &str) {
@@ -200,7 +208,9 @@ pub fn usage_of(st: &State, cfg: &Config, now: i64) -> Option<AiUsage> {
     })
 }
 
-/// `WM_COPYDATA` (`lowmon-hook`): olayı etkinlik durumuna işler. `lp` = `COPYDATASTRUCT*`.
+/// `WM_COPYDATA` (`lowmon-hook`): olayı kopyalar, kuyruğa alır ve kendine `WM_HOOK` gönderir.
+/// Gönderilmiş (sent) mesaj tray thread'i explorer'ı beklerken de gelir (`BAR` ödünçteyken); burada
+/// gösterge / balona dokunmak `RefCell` paniğiyle süreci düşürüyordu (0xc0000409, ADR-0053).
 /// İleti bizim değilse `false`.
 pub fn on_hook(lp: isize) -> bool {
     use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -217,6 +227,16 @@ pub fn on_hook(lp: isize) -> bool {
         lowmon_ai::activity::parse_hook(data)
     };
     if let Some(ev) = ev {
+        HOOKS.with_borrow_mut(|q| q.push(ev));
+        // SAFETY: kendi penceremiz; kuyruk mesajı, gönderen beklemez.
+        unsafe { PostMessageW(OWNER.get() as HWND, WM_HOOK, 0, 0) };
+    }
+    true
+}
+
+/// `WM_HOOK`: kuyruktaki hook olaylarını etkinlik durumuna işler (kuyruk mesajı: yeniden giriş yok).
+pub fn drain_hooks() {
+    for ev in HOOKS.take() {
         // ADR-0052: kullanıcının yazdığı oturumun hesabı aktif (org'suz = terminal CLI, OAuth hesabı)
         if ev.hook == lowmon_ai::activity::Hook::UserPromptSubmit {
             AI.with_borrow(|a| {
@@ -227,7 +247,6 @@ pub fn on_hook(lp: isize) -> bool {
         }
         activity_changed(|a| a.apply(&ev, now()));
     }
-    true
 }
 
 /// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu ve Claude simgesini günceller.
@@ -325,7 +344,12 @@ fn show_activity() {
     let shown = ACTIVITY
         .with_borrow(|a| a.lines(text::lang()))
         .filter(|_| BUBBLE.get());
-    let fade = matches!(shown, Some((Kind::Working, _)));
+    // Çalışıyor 10 s, bitti / hata 30 s sonra solar; bekliyor (girdi istiyor) kalır (ADR-0053)
+    let fade = match shown {
+        Some((Kind::Working, _)) => Some(FADE_AFTER_MS),
+        Some((Kind::Done | Kind::Error, _)) => Some(FADE_DONE_MS),
+        _ => None,
+    };
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
@@ -341,21 +365,18 @@ fn show_activity() {
             lowmon_taskbar::light_theme(),
         ),
     });
-    let click = line.is_some()
-        && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(edge);
             b.bubble(BLOCK, line);
-            b.bubble_clickable(click);
         }
     });
     sync_blink();
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; aynı kimlikle yeniden kurmak süreyi baştan başlatır.
     unsafe {
-        if fade {
-            SetTimer(owner, TIMER_FADE, FADE_AFTER_MS, None);
+        if let Some(ms) = fade {
+            SetTimer(owner, TIMER_FADE, ms, None);
         } else {
             KillTimer(owner, TIMER_FADE);
         }
@@ -383,7 +404,6 @@ fn test_bubble() -> bool {
         if let Some(b) = b {
             b.bubble_border(None);
             b.bubble(BLOCK, Some(line));
-            b.bubble_clickable(false);
         }
     });
     // SAFETY: kendi penceremiz.
@@ -427,11 +447,14 @@ pub fn render() {
         let Some((cfg, run)) = a else { return };
         let st = run.state();
         let u = usage_of(&st, cfg, now);
-        crate::DECK.with_borrow(|d| {
-            if let Some(d) = d {
-                d.hub.set_ai(u);
-            }
-        });
+        if LAST_AI.with_borrow(|l| l.as_ref() != Some(&u)) {
+            crate::DECK.with_borrow(|d| {
+                if let Some(d) = d {
+                    d.hub.set_ai(u.clone());
+                }
+            });
+            LAST_AI.set(Some(u));
+        }
         BAR.with_borrow_mut(|b| {
             let Some(b) = b else { return };
             let provs = PROVIDERS.with_borrow(Vec::clone);
@@ -594,18 +617,23 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             BAR.with_borrow_mut(|b| b.as_mut().map(Bar::layout));
             Click::None
         }
-        EV_BUBBLE => {
+        EV_LEFT if block == crate::sys::BLOCK => Click::Live,
+        // Balon tıklama geçirgen (ADR-0053): görünürken AI bloğuna tık oturuma götürür
+        EV_LEFT
+            if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible))
+                && ACTIVITY
+                    .with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some()) =>
+        {
             focus_shown();
             Click::None
         }
-        EV_LEFT if block == crate::sys::BLOCK => Click::Live,
         EV_LEFT => Click::Report,
         EV_RIGHT => Click::Menu,
         _ => Click::None,
     }
 }
 
-/// Balona tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
+/// Balon görünürken AI bloğuna tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
 /// "hata" ise kayıt da silinir (ADR-0051). Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse
 /// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
 fn focus_shown() {
@@ -667,6 +695,12 @@ fn focus_window() {
 /// Explorer yeniden başladı ya da monitör düzeni değişti: bloklar taskbar'larına yeniden kurulur.
 pub fn taskbar_created() {
     BAR.with_borrow_mut(|b| b.as_mut().map(Bar::reset))
+        .unwrap_or(())
+}
+
+/// Uyku / ekran değişimi: bloklar taskbar'dan sökülür, `taskbar_created` geri kurar (ADR-0053).
+pub fn pause() {
+    BAR.with_borrow_mut(|b| b.as_mut().map(Bar::pause))
         .unwrap_or(())
 }
 

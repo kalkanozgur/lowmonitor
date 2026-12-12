@@ -2,6 +2,15 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- Taskbar sistem göstergesi özelleştirme (ADR-0053): tray > Göstergeler > "Sistem göstergesi hücreleri" (CPU %, CPU °C, GPU %, GPU °C, bellek, disk °C, ağ ↑ / ↓) ve "Boyut" (8 / 9 / 10,5 / 12 pt); `taskbar.toml` `[sys] show_*`, `font_pt`
+### Değişti
+- Claude balonu her zaman tıklama geçirgen ve daha saydam; bitti / hata balonu 30 sn sonra solar. Oturuma gitmek: balon görünürken AI göstergesine tık (ADR-0053)
+- Başlat menüsü kısayolu: tray kapalı ya da askıdaysa yalnız tray'i açar; tray çalışıyorsa arayüzü açar
+### Düzeltildi
+- Uykudan dönüşte / çözünürlük değişiminde (tam ekran oyun) Windows taskbar'ının donup kapanması (explorer `AppHangXProcB1`, lowmon-tray'i bekliyordu): gösterge uykuda ve ekran değişiminde taskbar'dan sökülür, durulunca geri kurulur; gönderilmiş mesajlar artık göstergeye doğrudan dokunmuyor
+- Tray'in ara sıra çökmesi (0xc0000409): Claude Code hook mesajı gösterge çizimi sürerken gelince `RefCell` paniği; panikler artık `deck.log`'a yazılır
+- Askıdaki tray yeni kopyayı engelliyordu: yeni kopya askıdakini sonlandırıp devralır, çalışan kopyaya ikon / göstergeyi yeniden kurdurur
 
 ## [1.4.4] - 2026-12-08
 Uygulama simgesi (ADR-0050), Claude durum renkleri (ADR-0051), aktif Claude hesabı (ADR-0052).

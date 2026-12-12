@@ -25,8 +25,6 @@ pub const EV_LEFT: usize = 1;
 pub const EV_RIGHT: usize = 2;
 /// Taskbar / bildirim alanı yer değiştirdi → `Bar::layout`
 pub const EV_MOVED: usize = 3;
-/// Tıklanabilir balona sol tık (`Bar::bubble_clickable`)
-pub const EV_BUBBLE: usize = 4;
 
 /// Bir hücre: metin + renk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,7 +231,75 @@ pub struct Sys {
     /// Disk sıcaklığı (°C)
     pub disk_warn_c: i32,
     pub disk_crit_c: i32,
+    /// Görünen hücreler (ADR-0053, tray "Göstergeler ▸"); sütun = `SYS_CELLS` çifti (üst, alt), iki hücresi
+    /// de kapalı sütun çıkar, tek kapalı hücre boş kalır (satırlar kaymaz)
+    pub show_cpu: bool,
+    pub show_cpu_c: bool,
+    pub show_gpu: bool,
+    pub show_gpu_c: bool,
+    pub show_mem: bool,
+    pub show_disk_c: bool,
+    pub show_up: bool,
+    pub show_down: bool,
 }
+
+/// Sistem ızgarası hücreleri, çizim sırasıyla: ardışık çiftler bir sütun (üst, alt). Tümü açıkken eski 2×4 düzen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SysCell {
+    Cpu,
+    CpuC,
+    Gpu,
+    GpuC,
+    Mem,
+    DiskC,
+    Up,
+    Down,
+}
+
+pub const SYS_CELLS: [SysCell; 8] = [
+    SysCell::Cpu,
+    SysCell::CpuC,
+    SysCell::Gpu,
+    SysCell::GpuC,
+    SysCell::Mem,
+    SysCell::DiskC,
+    SysCell::Up,
+    SysCell::Down,
+];
+
+impl SysCell {
+    /// `taskbar.toml` `[sys]` anahtarı
+    pub fn key(self) -> &'static str {
+        match self {
+            SysCell::Cpu => "show_cpu",
+            SysCell::CpuC => "show_cpu_c",
+            SysCell::Gpu => "show_gpu",
+            SysCell::GpuC => "show_gpu_c",
+            SysCell::Mem => "show_mem",
+            SysCell::DiskC => "show_disk_c",
+            SysCell::Up => "show_up",
+            SysCell::Down => "show_down",
+        }
+    }
+}
+
+impl Sys {
+    pub fn shows(&self, c: SysCell) -> bool {
+        match c {
+            SysCell::Cpu => self.show_cpu,
+            SysCell::CpuC => self.show_cpu_c,
+            SysCell::Gpu => self.show_gpu,
+            SysCell::GpuC => self.show_gpu_c,
+            SysCell::Mem => self.show_mem,
+            SysCell::DiskC => self.show_disk_c,
+            SysCell::Up => self.show_up,
+            SysCell::Down => self.show_down,
+        }
+    }
+}
+
+/// Tray "Göstergeler ▸ Boyut" hazır yazı boyları (pt; `font_pt`)
+pub const SIZES: [f32; 4] = [8.0, 9.0, 10.5, 12.0];
 
 impl Default for Sys {
     fn default() -> Self {
@@ -247,6 +313,14 @@ impl Default for Sys {
             temp_crit_c: 90,
             disk_warn_c: 55,
             disk_crit_c: 65,
+            show_cpu: true,
+            show_cpu_c: true,
+            show_gpu: true,
+            show_gpu_c: true,
+            show_mem: true,
+            show_disk_c: true,
+            show_up: true,
+            show_down: true,
         }
     }
 }
@@ -489,6 +563,18 @@ bubble = true
             },
         ]);
         assert!(g.right && g.rows[0].len() == 1 && g.rows[1][0].text == "b");
+    }
+
+    #[test]
+    fn sys_cells() {
+        let c = Config::parse("[sys]\nshow_gpu = false\nshow_gpu_c = false").unwrap();
+        assert!(!c.sys.shows(SysCell::Gpu) && c.sys.shows(SysCell::Cpu));
+        assert!(SYS_CELLS.iter().all(|&x| Sys::default().shows(x)));
+        let keys: Vec<_> = SYS_CELLS.iter().map(|c| c.key()).collect();
+        assert!(
+            keys.iter()
+                .all(|k| Config::parse(&format!("[sys]\n{k} = false")).is_ok())
+        );
     }
 
     #[test]

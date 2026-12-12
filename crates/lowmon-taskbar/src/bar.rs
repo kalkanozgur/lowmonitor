@@ -1,7 +1,6 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick,
-    scale, widget,
+    Config, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick, scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -69,11 +68,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         // Tık taskbar'ı (explorer) öne almasın
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-        WM_LBUTTONUP if data() == BUBBLE_DATA => {
-            post(EV_BUBBLE, 0);
-            0
-        }
-        WM_RBUTTONUP if data() == BUBBLE_DATA => 0,
         WM_LBUTTONUP => {
             post(EV_LEFT, data());
             0
@@ -452,7 +446,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
     }
 }
 
-/// Konuşma balonu (ADR-0034): yarı saydam yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, tek satır metin.
+/// Konuşma balonu (ADR-0034, ADR-0053): her zaman tıklama geçirgen, ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, tek satır metin.
 /// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı.
 fn draw_bubble(line: &Line, edge: Option<u32>, dpi: u32, cfg: &Config) -> Option<Image> {
     let text: Vec<u16> = line.text.encode_utf16().collect();
@@ -560,11 +554,11 @@ fn draw_bubble(line: &Line, edge: Option<u32>, dpi: u32, cfg: &Config) -> Option
         );
         GdipAddPathArc(path.0, 0.0, bt - d, d, d, 90.0, 90.0);
         GdipClosePathFigure(path.0);
-        // ~%70 opak; koyu temada koyu, açık temada açık zemin
+        // ~%55 opak (ADR-0053: arkası görünsün); koyu temada koyu, açık temada açık zemin
         let (bg, thin) = if light_theme() {
-            (0xB4F3_F3F3, 0x4000_0000)
+            (0x8CF3_F3F3, 0x4000_0000)
         } else {
-            (0xB42B_2B2B, 0x50FF_FFFF)
+            (0x8C2B_2B2B, 0x50FF_FFFF)
         };
         let mut fill: *mut GpSolidFill = null_mut();
         GdipCreateSolidFill(bg, &mut fill);
@@ -643,13 +637,13 @@ pub struct Bar {
     bubble_hwnd: HWND,
     bubble_anchor: (i32, i32),
     bubble_dirty: bool,
-    /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
-    bubble_click: bool,
     /// Balon kenarı rengi (0xRRGGBB); yoksa tema kenarı
     bubble_edge: Option<u32>,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
+    /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
+    paused: bool,
 }
 
 /// Tam ekran uygulama / sunum var mı (balon oyunun, videonun üstüne çıkmasın).
@@ -700,7 +694,7 @@ impl Bar {
             bubble_hwnd: null_mut(),
             bubble_anchor: (0, 0),
             bubble_dirty: false,
-            bubble_click: false,
+            paused: false,
             bubble_edge: None,
             widget: None,
             blocks: monitors
@@ -758,8 +752,6 @@ impl Bar {
         self.place_bubble();
     }
 
-    /// Balon tıklanabilir mi (bekleyen oturum, issue #101). Açıkken fareyi geçirmez, sol tık sahibe
-    /// `EV_BUBBLE` gider; kapalıyken tıklama alttaki pencereye geçer (eski davranış).
     /// Balon kenarını renklendirir (`None` → tema kenarı); değiştiyse yeniden çizer.
     pub fn bubble_border(&mut self, rgb: Option<u32>) {
         if self.bubble_edge == rgb {
@@ -770,24 +762,9 @@ impl Bar {
         self.place_bubble();
     }
 
-    pub fn bubble_clickable(&mut self, on: bool) {
-        self.bubble_click = on;
-        self.apply_bubble_click();
-    }
-
-    fn apply_bubble_click(&self) {
-        if self.bubble_hwnd.is_null() {
-            return;
-        }
-        // SAFETY: kendi penceremiz; yalnız WS_EX_TRANSPARENT biti değişir.
-        unsafe {
-            let ex = GetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE);
-            let t = WS_EX_TRANSPARENT as isize;
-            let new = if self.bubble_click { ex & !t } else { ex | t };
-            if new != ex {
-                SetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE, new);
-            }
-        }
+    /// Balon şu an görünür mü (içerik var, solmamış); AI bloğu tıklaması oturuma gider (ADR-0053).
+    pub fn bubble_visible(&self) -> bool {
+        self.bubble.is_some() && self.bubble_alpha > 0
     }
 
     /// Balonu bir adım soldurur; hâlâ görünür bir balon varsa `true`.
@@ -854,7 +831,6 @@ impl Bar {
                     return;
                 }
                 SetWindowLongPtrW(self.bubble_hwnd, GWLP_USERDATA, BUBBLE_DATA);
-                self.apply_bubble_click();
             }
             let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg) else {
                 return;
@@ -893,8 +869,22 @@ impl Bar {
     /// Explorer yeniden başladı (`TaskbarCreated`) ya da monitör takıldı / çıkarıldı: pencereler
     /// bırakılır, her blok monitörünün taskbar'ına yeniden kurulur.
     pub fn reset(&mut self) {
+        self.paused = false;
         self.detach();
         self.layout();
+    }
+
+    /// Uyku / ekran değişimi başladı: blok pencereleri explorer'ın taskbar'ından sökülür, balon gizlenir;
+    /// `reset`'e kadar yeniden kurulmaz. Explorer taskbar'ı yeniden kurarken bizim alt pencerelerimizi
+    /// beklemesin (`AppHangXProcB1`, P6 = lowmon-tray; ADR-0053).
+    pub fn pause(&mut self) {
+        self.paused = true;
+        self.detach();
+        if !self.bubble_hwnd.is_null() {
+            // SAFETY: kendi penceremiz.
+            unsafe { ShowWindow(self.bubble_hwnd, SW_HIDE) };
+            self.bubble_dirty = true;
+        }
     }
 
     /// `EV_MOVED`, tema, DPI: tüm blokları yeniden konumla + çiz.
@@ -906,6 +896,9 @@ impl Bar {
     /// yalnız konumlanır); `None` = hepsi çizilir.
     fn place(&mut self, only: Option<usize>) {
         MOVED.store(false, Ordering::Relaxed);
+        if self.paused {
+            return; // içerik saklandı; `reset` hepsini çizer
+        }
         if self.blocks.iter().all(|b| b.grid.is_none()) {
             self.place_bubble(); // blok gizlendi → balon da
             return;
@@ -1060,8 +1053,9 @@ impl Bar {
                 if tb.is_null() {
                     return false; // yarım kalanları sonraki `place` → detach temizler
                 }
+                // NOPARENTNOTIFY: oluştur / yok et explorer'a eşzamanlı WM_PARENTNOTIFY göndermesin
                 b.hwnd = CreateWindowExW(
-                    WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                    WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
                     class.as_ptr(),
                     null(),
                     WS_CHILD | WS_CLIPSIBLINGS,
