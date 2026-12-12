@@ -1,0 +1,46 @@
+// Sol gezinme menüsü (ADR-0054): Win11 NavigationView'a benzer; dar pencerede yalnız simge.
+import { Theme } from "../theme.slint";
+
+export component NavItem inherits Rectangle {
+    in property <string> icon; // Segoe Fluent Icons glifi
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> compact;
+    callback clicked();
+    height: 36px;
+    accessible-role: button;
+    accessible-label: root.label;
+    border-radius: Theme.radius-small;
+    background: root.active ? Theme.subtle : ta.has-hover ? Theme.subtle.with-alpha(0.5) : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    // Seçim göstergesi: soldaki vurgu çubuğu
+    if root.active: Rectangle {
+        x: 0;
+        y: (parent.height - 16px) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    Text {
+        x: 14px;
+        width: 20px;
+        height: parent.height;
+        text: root.icon;
+        font-family: Theme.icon-font;
+        font-size: 16px;
+        color: Theme.text;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    if !root.compact: Text {
+        x: 48px;
+        width: parent.width - 52px;
+        height: parent.height;
+        text: root.label;
+        font-size: Theme.font-body;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
