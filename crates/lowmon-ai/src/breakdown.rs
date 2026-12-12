@@ -118,6 +118,44 @@ pub struct GroupCost {
     pub share: f64,
 }
 
+/// Model başına ham token (fatura birimleri, ağırlıksız).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelUse {
+    pub model: String,
+    pub requests: usize,
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+impl ModelUse {
+    pub fn total(&self) -> f64 {
+        self.input + self.cache_read + self.cache_write + self.output
+    }
+
+    fn add(&mut self, o: &ModelUse) {
+        self.requests += o.requests;
+        self.input += o.input;
+        self.cache_read += o.cache_read;
+        self.cache_write += o.cache_write;
+        self.output += o.output;
+    }
+}
+
+/// `add` ile ada göre toplar; büyükten küçüğe (toplam token).
+pub fn merge_models<'a>(parts: impl IntoIterator<Item = &'a ModelUse>) -> Vec<ModelUse> {
+    let mut out: Vec<ModelUse> = Vec::new();
+    for m in parts {
+        match out.iter_mut().find(|o| o.model == m.model) {
+            Some(o) => o.add(m),
+            None => out.push(m.clone()),
+        }
+    }
+    out.sort_by(|a, b| b.total().total_cmp(&a.total()));
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub session_id: String,
@@ -129,6 +167,8 @@ pub struct Session {
     pub total_effective: f64,
     /// sıfır olmayan gruplar, büyükten küçüğe
     pub groups: Vec<GroupCost>,
+    /// Model başına ham token (subagent'lar dahil), büyükten küçüğe; eski özetlerde boş.
+    pub models: Vec<ModelUse>,
 }
 
 fn text_tokens(s: Span) -> f64 {
@@ -160,6 +200,7 @@ fn content_tokens(doc: &[u8], content: Span) -> f64 {
 
 struct Pending {
     id: String,
+    model: String,
     input: f64,
     cache_read: f64,
     cache_write: f64,
@@ -271,6 +312,7 @@ impl Analyzer {
             }
             self.pending = Some(Pending {
                 id,
+                model: str_member(line, msg, "model").unwrap_or_default(),
                 input: 0.0,
                 cache_read: 0.0,
                 cache_write: 0.0,
@@ -371,6 +413,17 @@ impl Analyzer {
         }
         self.meta.request_count += 1;
         self.meta.total_effective += eff_in + eff_out;
+        // "<synthetic>" = istemcinin ürettiği yer tutucu, gerçek istek değil
+        if !p.model.is_empty() && !p.model.starts_with('<') {
+            self.meta.models = merge_models(self.meta.models.iter().chain([&ModelUse {
+                model: p.model,
+                requests: 1,
+                input: p.input,
+                cache_read: p.cache_read,
+                cache_write: p.cache_write,
+                output: p.output,
+            }]));
+        }
     }
 
     /// Bir subagent dökümünün tüm maliyetini "Subagent'lar"a yazar.
@@ -378,6 +431,7 @@ impl Analyzer {
         let g = self.group_index(SUBAGENTS);
         self.cost[g] += sub.total_effective;
         self.meta.total_effective += sub.total_effective;
+        self.meta.models = merge_models(self.meta.models.iter().chain(&sub.models));
     }
 
     pub fn finish(mut self) -> Session {
@@ -427,15 +481,31 @@ pub fn to_summary_json(r: &Session) -> String {
             )
         })
         .collect();
+    let models: Vec<String> = r
+        .models
+        .iter()
+        .map(|m| {
+            format!(
+                "{{\"ad\":{},\"istek\":{},\"girdi\":{:.0},\"okuma\":{:.0},\"yazma\":{:.0},\"cikti\":{:.0}}}",
+                json::quote(&m.model),
+                m.requests,
+                m.input,
+                m.cache_read,
+                m.cache_write,
+                m.output
+            )
+        })
+        .collect();
     format!(
-        "{{\"session\":{},\"proje\":{},\"baslangic\":{},\"bitis\":{},\"istek_sayisi\":{},\"toplam_efektif\":{:.1},\"gruplar\":[{}]}}",
+        "{{\"session\":{},\"proje\":{},\"baslangic\":{},\"bitis\":{},\"istek_sayisi\":{},\"toplam_efektif\":{:.1},\"gruplar\":[{}],\"modeller\":[{}]}}",
         json::quote(&r.session_id),
         json::quote(&r.project),
         time(r.started_at),
         time(r.ended_at),
         r.request_count,
         r.total_effective,
-        groups.join(",")
+        groups.join(","),
+        models.join(",")
     )
 }
 
@@ -458,6 +528,23 @@ pub fn parse_summary_json(doc: &[u8]) -> Option<Session> {
             })
             .filter(|g| !g.name.is_empty())
             .collect(),
+        // İsteğe bağlı (eski önbellek / bulut özetlerinde yok)
+        models: json::member(doc, root, "modeller")
+            .filter(|&m| json::is_array(doc, m))
+            .map(|arr| {
+                json::elements(doc, arr)
+                    .map(|m| ModelUse {
+                        model: str_member(doc, m, "ad").unwrap_or_default(),
+                        requests: num_member(doc, m, "istek").max(0.0) as usize,
+                        input: num_member(doc, m, "girdi"),
+                        cache_read: num_member(doc, m, "okuma"),
+                        cache_write: num_member(doc, m, "yazma"),
+                        output: num_member(doc, m, "cikti"),
+                    })
+                    .filter(|m| !m.model.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -585,6 +672,41 @@ mod tests {
     }
 
     #[test]
+    fn models_counted_per_request() {
+        let mut a = Analyzer::default();
+        let line = |id: &str, model: &str, out: u32| {
+            format!(
+                r#"{{"type":"assistant","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":5,"output_tokens":{out}}},"content":[]}}}}"#
+            )
+        };
+        // m1 iki satıra akar (çıktı büyür), tek istek sayılır
+        for l in [
+            line("m1", "opus", 3),
+            line("m1", "opus", 7),
+            line("m2", "haiku", 1),
+            line("m3", "<synthetic>", 1),
+        ] {
+            a.feed_line(l.as_bytes());
+        }
+        let mut sub = Session::default();
+        sub.models.push(ModelUse {
+            model: "haiku".into(),
+            requests: 2,
+            output: 4.0,
+            ..Default::default()
+        });
+        a.add_subagent(&sub);
+        let r = a.finish();
+        assert_eq!(r.models.len(), 2);
+        let opus = r.models.iter().find(|m| m.model == "opus").unwrap();
+        assert_eq!((opus.requests, opus.output, opus.total()), (1, 7.0, 122.0));
+        let haiku = r.models.iter().find(|m| m.model == "haiku").unwrap();
+        assert_eq!((haiku.requests, haiku.output), (3, 5.0));
+        let back = parse_summary_json(to_summary_json(&r).as_bytes()).unwrap();
+        assert_eq!(back.models, r.models);
+    }
+
+    #[test]
     fn summary_json_roundtrip() {
         let mut r = fixture();
         r.project = "Claude Widget".into();
@@ -598,6 +720,7 @@ mod tests {
         assert_eq!(back.groups.len(), r.groups.len());
         assert_eq!(back.groups[0].name, r.groups[0].name);
         assert!(near(back.groups[0].share, r.groups[0].share, 1e-4));
+        assert!(back.models.is_empty()); // fixture'da model yok; eski biçim okunur
         assert!(parse_summary_json(b"{}").is_none());
         assert!(parse_summary_json(b"nope").is_none());
     }

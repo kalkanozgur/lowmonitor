@@ -925,7 +925,9 @@ const HIST_SLOT0: usize = LIVE_SLOTS;
 const HIST_END: usize = HIST_SLOT0 + 6;
 /// Süreç ayrıntısı CPU grafiği.
 const PROC_SLOT: usize = HIST_END;
-const SLOTS: usize = PROC_SLOT + 1;
+/// AI limit grafiği.
+const AI_SLOT: usize = PROC_SLOT + 1;
+const SLOTS: usize = AI_SLOT + 1;
 /// Ayrıntı grafiği: son 60 tarama (2 dk).
 const PROC_HIST: usize = 60;
 
@@ -1290,6 +1292,7 @@ fn unix_now() -> i64 {
 fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
     let Some(a) = a else {
         ui.set_ai_state(2);
+        aitab::live(ui, None);
         return;
     };
     ui.set_ai_state(1);
@@ -1318,6 +1321,7 @@ fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
         a.source.clone()
     };
     ui.set_ai_note(note.into());
+    aitab::live(ui, Some(a));
 }
 
 /// "Oturum %33 · 4s16dk" (taskbar ile aynı biçim).
@@ -1529,7 +1533,8 @@ fn drop_hidden(ui: &MainWindow, tab: i32) {
     let keep = match tab {
         0 => 0..LIVE_SLOTS,
         2 => HIST_SLOT0..HIST_END,
-        3 => PROC_SLOT..SLOTS,
+        3 => PROC_SLOT..AI_SLOT,
+        4 => AI_SLOT..SLOTS,
         _ => 0..0,
     };
     let img = ui.global::<Charts>().get_img();
