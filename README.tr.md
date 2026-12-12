@@ -27,6 +27,8 @@ English: [README.md](README.md)
 | `tools/lowmon-launch` | `LowMonitor.exe` Başlat menüsü başlatıcısı: tray çalışmıyorsa (ya da askıdaysa) tray'i, çalışıyorsa arayüzü açar; LAN açıksa `lowmon-net`; uygulama simgesi `assets/` altında |
 
 ## Özellikler
+- Windows 11 tarzı masaüstü arayüzü (sistem teması ve vurgu rengi); tray menüsündeki ayarlar Ayarlar sayfasında da var; menüde fare tekerleğiyle gezinme
+- AI token harcaması: bugün, bu hafta, son bir saatin hızı; model başına grafik
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar), Top-N süreçler, süreç sonlandırma
 - Alarm kuralları → olaylar, tray balonları, telefonda alarm bandı; opsiyonel UAC / güvenlik duvarı istemi alarmları (`[events] uac = true`, ETW, yalnız bildirim); `taskbar.toml` eşiklerinden tray sıcaklık alarmları (`Temp.CPU/GPU/Disk`)
 - Taskbar: sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓) ve Claude kullanım göstergesi; ikisi de tray menüsünden açılıp kapanır

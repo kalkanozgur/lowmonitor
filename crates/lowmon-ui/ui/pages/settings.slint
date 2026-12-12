@@ -4,7 +4,7 @@
 import { LineEdit, ComboBox, Button, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Lang } from "../lang.slint";
-import { NavItem } from "../components/nav.slint";
+import { NavItem, WheelArea } from "../components/nav.slint";
 import { Chip, Toggle } from "../components/controls.slint";
 
 // Servis config.toml alanları (yalnız yükseltilmiş kopya, ADR-0030 eki)
@@ -45,6 +45,7 @@ export struct TrayState {
 component Row inherits Rectangle {
     in property <string> title;
     in property <string> sub;
+    in property <bool> warn;
     min-height: 60px;
     background: Theme.surface;
     border-radius: Theme.radius-small;
@@ -60,7 +61,7 @@ component Row inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             spacing: 2px;
-            Text { text: root.title; color: Theme.text; font-size: Theme.font-body; wrap: word-wrap; }
+            Text { text: root.title; color: root.warn ? Theme.warn : Theme.text; font-size: Theme.font-body; wrap: word-wrap; }
             if root.sub != "": Text { text: root.sub; color: Theme.dim; font-size: Theme.font-caption; wrap: word-wrap; }
         }
         VerticalLayout {
@@ -76,6 +77,8 @@ component Row inherits Rectangle {
 }
 
 component Group inherits Text {
+    height: 36px;
+    vertical-alignment: center;
     color: Theme.text;
     font-size: Theme.font-body;
     font-weight: 600;
@@ -108,8 +111,10 @@ export component SettingsPage inherits Rectangle {
     HorizontalLayout {
         spacing: 16px;
         // Kategoriler
-        VerticalLayout {
+        Rectangle {
             width: 200px;
+            WheelArea { index <=> root.cat; count: 7; }
+            VerticalLayout {
             spacing: 4px;
             alignment: start;
             for c[i] in [
@@ -125,6 +130,7 @@ export component SettingsPage inherits Rectangle {
                 label: c.label;
                 active: root.cat == i;
                 clicked => { root.cat = i; }
+            }
             }
         }
         VerticalLayout {
@@ -375,6 +381,7 @@ export component SettingsPage inherits Rectangle {
                             Toggle { checked: root.svc.uac; toggled => { root.svc.uac = !root.svc.uac; } }
                         }
                         Row {
+                            warn: root.svc-error;
                             title: root.svc-status != "" ? root.svc-status : Lang.t("Servis config.toml", "Service config.toml");
                             Button { text: Lang.t("Geri al", "Revert"); clicked => { root.svc-load(); } }
                             Button { text: Lang.t("Servise kaydet", "Save to service"); primary: true; clicked => { root.svc-save(); } }
@@ -425,8 +432,9 @@ export component SettingsPage inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                         font-size: Theme.font-body;
-                        color: root.st-invalid != "" || (!root.st-dirty && root.st-error) ? Theme.warn : Theme.text;
+                        color: root.st-invalid != "" || root.st-error ? Theme.warn : Theme.text;
                         text: root.st-invalid != "" ? root.st-invalid
+                            : root.st-error ? root.st-status
                             : root.st-dirty ? Lang.t("Kaydedilmemiş değişiklikler", "Unsaved changes")
                             : root.st-status;
                     }

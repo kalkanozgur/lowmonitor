@@ -62,6 +62,7 @@ fn main() -> Result<(), slint::PlatformError> {
     settings_init(&ui);
     if admin {
         ui.set_admin(true);
+        ui.set_settings_cat(5);
         ui.set_tab(5);
         svc_init(&ui);
     }
@@ -135,6 +136,13 @@ fn window_events(ui: &MainWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |_, ev| {
+        // Kutu / UAC / Notepad'den dönüş: tray durumu değişmiş olabilir
+        if let WindowEvent::Focused(true) = ev
+            && let Some(ui) = weak.upgrade()
+            && ui.get_tab() == 5
+        {
+            tray_refresh(&ui, 0, false);
+        }
         // Windows'ta küçültme = 0×0 Resized; yalnız durum değişince işlem
         if let WindowEvent::Resized(s) = ev {
             let minimized = s.width == 0 && s.height == 0;
@@ -242,7 +250,10 @@ fn procs_init(ui: &MainWindow, offset: i64) {
             aitab::refresh(&ui, offset);
         }
         if t == 5 {
-            settings_load(&ui, None);
+            if settings_clean(&ui) {
+                settings_load(&ui, None); // kaydedilmemiş değişiklik sekme değişince kaybolmaz
+            }
+            tray_refresh(&ui, 0, false);
         }
     });
     let w = ui.as_weak();
@@ -1552,6 +1563,8 @@ fn settings_load(ui: &MainWindow, note: Option<String>) {
     let (f, errs) = settings::load();
     ST_BASE.with(|b| *b.borrow_mut() = f.clone());
     ui.set_st(f);
+    ui.set_st_dirty(false);
+    ui.set_st_invalid("".into());
     ui.set_st_error(!errs.is_empty());
     ui.set_st_status(
         if errs.is_empty() {
@@ -1561,6 +1574,113 @@ fn settings_load(ui: &MainWindow, note: Option<String>) {
         }
         .into(),
     );
+}
+
+/// Formda kaydedilmemiş değişiklik yok.
+fn settings_clean(ui: &MainWindow) -> bool {
+    ST_BASE.with_borrow(|b| *b == ui.get_st())
+}
+
+/// Form değişti: kaydedilmemiş / geçersiz göstergesi.
+fn settings_edited(ui: &MainWindow) {
+    let dirty = !settings_clean(ui);
+    let invalid = if dirty {
+        ui.set_st_error(false); // önceki kayıt hatası eskidi
+        ST_BASE
+            .with_borrow(|b| settings::diff(b, &ui.get_st()).err())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    ui.set_st_dirty(dirty);
+    ui.set_st_invalid(invalid.into());
+}
+
+/// Tray durumu → form (ADR-0055). `None` = tray kapalı.
+fn tray_state(m: Option<&std::collections::HashMap<String, String>>) -> TrayState {
+    let Some(m) = m else {
+        return TrayState {
+            vol_enabled: -1,
+            ..Default::default()
+        };
+    };
+    let s = |k: &str| -> slint::SharedString { m.get(k).map_or("", |v| v).into() };
+    let b = |k: &str| m.get(k).is_some_and(|v| v == "1");
+    let list = |k: &str| -> ModelRc<bool> {
+        let v: Vec<bool> = m
+            .get(k)
+            .map(|v| v.split(',').map(|x| x == "1").collect())
+            .unwrap_or_default();
+        ModelRc::new(VecModel::from(v))
+    };
+    let names: Vec<slint::SharedString> = lowmon_taskbar::Provider::ALL
+        .iter()
+        .map(|p| p.name().into())
+        .collect();
+    TrayState {
+        running: true,
+        autostart: b("autostart"),
+        balloons: b("balloons"),
+        mute: b("mute"),
+        update: s("update"),
+        update_busy: b("update_busy"),
+        update_avail: b("update_avail"),
+        update_check: b("update_check"),
+        phone: s("phone"),
+        phone_listening: b("phone_listening"),
+        lan: b("lan"),
+        ai_status: s("ai_status"),
+        ai_hint: s("ai_hint"),
+        ai_side: b("ai_view_side"),
+        prov_names: ModelRc::new(VecModel::from(names)),
+        providers: list("ai_providers"),
+        ai_key: b("ai_key"),
+        ai_hooks: b("ai_hooks"),
+        vol_status: s("vol_status"),
+        vol_enabled: m
+            .get("vol_enabled")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(-1),
+        cells: list("cells"),
+    }
+}
+
+/// Tray durumunu arka planda ister; güncelleme sürerken saniyede bir yineler (yeni istek eskisini bitirir).
+/// `reload`: komut ayar dosyasını değiştirmiş olabilir (LAN → `bind`); form temizse yeniden okunur.
+fn tray_refresh(ui: &MainWindow, delay_ms: u64, reload: bool) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        static GEN: AtomicU32 = AtomicU32::new(0);
+        let mine = GEN.fetch_add(1, Relaxed) + 1;
+        let w = ui.as_weak();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            let mut reload = reload;
+            loop {
+                let m = win::tray_status();
+                let busy = m
+                    .as_ref()
+                    .is_some_and(|m| m.get("update_busy").is_some_and(|v| v == "1"));
+                let first = std::mem::take(&mut reload);
+                let r = w.upgrade_in_event_loop(move |ui| {
+                    ui.set_tray(tray_state(m.as_ref()));
+                    if first && settings_clean(&ui) {
+                        settings_load(&ui, None);
+                    }
+                });
+                if r.is_err() || !busy {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if GEN.load(Relaxed) != mine {
+                    return;
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (ui, delay_ms, reload);
 }
 
 /// Servis config.toml → form. Okunamazsa kayıt kapalı (`SVC_BASE = None`).
@@ -1629,6 +1749,20 @@ fn svc_init(ui: &MainWindow) {
 }
 
 fn settings_init(ui: &MainWindow) {
+    ui.set_tray(tray_state(None));
+    let w = ui.as_weak();
+    ui.on_st_edited(move || {
+        w.upgrade().inspect(settings_edited);
+    });
+    let w = ui.as_weak();
+    ui.on_tray_cmd(move |id| {
+        let Some(ui) = w.upgrade() else { return };
+        #[cfg(windows)]
+        win::tray_cmd(id as usize);
+        #[cfg(not(windows))]
+        let _ = id;
+        tray_refresh(&ui, 500, true); // komut kuyrukta: tray işledikten sonra sor
+    });
     let w = ui.as_weak();
     ui.on_service_elevate(move || {
         #[cfg(windows)]
@@ -1697,6 +1831,7 @@ fn settings_init(ui: &MainWindow) {
                     )
                 };
                 settings_load(&ui, Some(note.into()));
+                tray_refresh(&ui, 500, false);
             }
             Err(e) => {
                 ui.set_st_error(true);
@@ -1857,5 +1992,19 @@ mod tests {
         assert_eq!(ev(1, "ram_high", 10000), "100.0%");
         assert_eq!(ev(0, "disk_x", 250), "2.5");
         assert_eq!(ev(2, "service_start", 0), "");
+    }
+
+    #[test]
+    fn tray_state_from_status() {
+        use slint::Model;
+        let off = tray_state(None);
+        assert!(!off.running && off.vol_enabled == -1);
+        let m = lowmon_core::tray::parse_status(
+            "autostart\t1\nmute\t0\ncells\t1,0,1\nai_view_side\t1\nvol_enabled\t\nphone\tx\n",
+        );
+        let t = tray_state(Some(&m));
+        assert!(t.running && t.autostart && !t.mute && t.ai_side);
+        assert_eq!(t.cells.iter().collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!((t.vol_enabled, t.phone.as_str()), (-1, "x"));
     }
 }

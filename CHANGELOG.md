@@ -3,6 +3,10 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- PC arayüzü baştan yapıldı (ADR-0054): sol menü (dar pencerede simge rayı), sistem teması ve vurgu rengi, kart düzeni; Olaylar'da filtre + arama, Geçmiş'te tekerlekle yakınlaştırma + kaydırma, Süreçler'de ada göre gruplama + ayrıntı paneli
+- AI sekmesinde token harcaması: bugün / bu hafta / son 1 saatin hızı, model başına yığılmış sütun
+- Ayarlar sayfası (ADR-0055): tray menüsündeki ayar ve eylemler arayüzden de yönetilir (Windows ile başlat, bildirimler, gösterge hücreleri, AI sağlayıcıları / hook'lar, telefon, ses tekerleği, güncelleme, tanılama); anında doğrulama, kaydedilmemiş değişiklik çubuğu
+- Sol menü ve ayar kategorileri üzerinde fare tekerleğiyle gezinme
 - Taskbar sistem göstergesi özelleştirme (ADR-0053): tray > Göstergeler > "Sistem göstergesi hücreleri" (CPU %, CPU °C, GPU %, GPU °C, bellek, disk °C, ağ ↑ / ↓) ve "Boyut" (8 / 9 / 10,5 / 12 pt); `taskbar.toml` `[sys] show_*`, `font_pt`
 ### Değişti
 - Claude balonu her zaman tıklama geçirgen ve daha saydam; bitti / hata balonu 30 sn sonra solar. Oturuma gitmek: balon görünürken AI göstergesine tık (ADR-0053)

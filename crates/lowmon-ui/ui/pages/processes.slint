@@ -142,7 +142,7 @@ export component ProcessesPage inherits HorizontalLayout {
                         for p in Procs.rows: Rectangle {
                             height: 36px;
                             border-radius: Theme.radius-small;
-                            background: p.selected ? Theme.subtle : row-ta.has-hover ? Theme.subtle.with-alpha(0.5) : transparent;
+                            background: p.selected ? Theme.subtle : row-ta.has-hover ? Theme.surface-hover : transparent;
                             if p.selected: Rectangle {
                                 x: 0;
                                 width: 3px;

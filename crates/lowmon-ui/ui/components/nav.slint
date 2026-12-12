@@ -1,6 +1,21 @@
 // Sol gezinme menüsü (ADR-0054): Win11 NavigationView'a benzer; dar pencerede yalnız simge.
 import { Theme } from "../theme.slint";
 
+// Menü üzerinde tekerlek = önceki / sonraki öğe. Bir çentik 60 px; dokunmatik yüzeyin küçük adımları birikir.
+export component WheelArea inherits TouchArea {
+    in-out property <int> index;
+    in property <int> count;
+    property <length> acc;
+    scroll-event(e) => {
+        root.acc += e.delta-y;
+        if abs(root.acc / 1px) >= 60 {
+            root.index = clamp(root.index + (root.acc > 0 ? -1 : 1), 0, root.count - 1);
+            root.acc = 0;
+        }
+        accept
+    }
+}
+
 export component NavItem inherits Rectangle {
     in property <string> icon; // Segoe Fluent Icons glifi
     in property <string> label;
@@ -11,7 +26,7 @@ export component NavItem inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     border-radius: Theme.radius-small;
-    background: root.active ? Theme.subtle : ta.has-hover ? Theme.subtle.with-alpha(0.5) : transparent;
+    background: root.active ? Theme.subtle : ta.has-hover ? Theme.surface-hover : transparent;
     ta := TouchArea { clicked => { root.clicked(); } }
     // Seçim göstergesi: soldaki vurgu çubuğu
     if root.active: Rectangle {

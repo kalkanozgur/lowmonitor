@@ -171,7 +171,7 @@ export component AiPage inherits ScrollView {
             for p in Ai.projects: Rectangle {
                 height: 30px;
                 border-radius: Theme.radius-small;
-                background: p.selected ? Theme.subtle : pta.has-hover ? Theme.subtle.with-alpha(0.5) : transparent;
+                background: p.selected ? Theme.subtle : pta.has-hover ? Theme.surface-hover : transparent;
                 pta := TouchArea {
                     clicked => {
                         Ai.project = p.selected ? "" : p.name;

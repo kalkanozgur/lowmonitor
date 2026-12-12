@@ -1,55 +1,20 @@
 // LowMonitor PC arayüzü (ADR-0031): Canlı, Olaylar, Geçmiş, Süreçler, AI (ADR-0032). Veri tray'deki deck'ten loopback.
 // Animasyon/timer yok; yalnız property değişince yeniden çizim. Çerçeve + token'lar ADR-0054.
 
-import { ListView, LineEdit, ComboBox, CheckBox, Button, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Lang } from "lang.slint";
-import { NavItem } from "components/nav.slint";
+import { NavItem, WheelArea } from "components/nav.slint";
 import { Hover, Charts } from "components/chart.slint";
 import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
 import { HistoryPage, Hist } from "pages/history.slint";
 import { ProcessesPage, Procs, ProcRow, ProcDetail } from "pages/processes.slint";
 import { AiPage, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow } from "pages/ai.slint";
+import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.slint";
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Lang, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm }
-
-// Ayarlar sekmesi (kullanıcı dosyaları): sayılar metin, Rust'ta doğrulanır. Monitör: 0 primary, 1 left,
-// 2 right; AI blok monitörü 0 = ortak ayar, 1–4 = primary / left / right / other; sistem 0–3 (ortak yok).
-// Servis config.toml alanları (yalnız yükseltilmiş kopya, ADR-0030 eki)
-export struct SvcForm {
-    interval: string,
-    topn-every: string,
-    topn-count: string,
-    raw-days: string,
-    total-days: string,
-    uac: bool,
-}
-
-export struct SettingsForm {
-    lang: int, refresh: string, auth: int, csv: bool, report: string,
-    monitor: int, font-pt: string,
-    ai-on: bool, ai-mon: int, bubble: bool,
-    sys-on: bool, sys-mon: int, cpu-temp: bool,
-    warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
-    bind: string, port: string,
-}
-
-
-component Field inherits HorizontalLayout {
-    in property <string> label;
-    spacing: 12px;
-    alignment: start;
-    Text { text: root.label; color: Theme.dim; font-size: 13px; width: 220px; vertical-alignment: center; overflow: elide; }
-    @children
-}
-
-component Section inherits Text {
-    color: Theme.accent;
-    font-size: 14px;
-}
+export { Theme, Lang, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
 
 export component MainWindow inherits Window {
     // Tek örnek: ikinci kopya bu başlıkla pencereyi bulup öne getirir.
@@ -89,6 +54,14 @@ export component MainWindow inherits Window {
     in-out property <SettingsForm> st;
     in property <string> st-status;
     in property <bool> st-error;
+    in property <bool> st-dirty;
+    in property <string> st-invalid; // "" = geçerli
+    callback st-edited();
+    changed st => { root.st-edited(); }
+    in-out property <int> settings-cat;
+    // Tray durumu + menü komutları (ADR-0055)
+    in property <TrayState> tray;
+    callback tray-cmd(int);
     in-out property <SvcForm> svc;
     in property <string> svc-status;
     in property <bool> svc-error;
@@ -116,6 +89,7 @@ export component MainWindow inherits Window {
     height: root.height;
     nav := Rectangle {
         width: root.wide ? 220px : 48px;
+        WheelArea { index <=> root.tab; count: 6; }
         VerticalLayout {
             padding: 4px;
             padding-top: 8px;
@@ -230,151 +204,26 @@ export component MainWindow inherits Window {
         // --- AI (ADR-0054): limit göstergeleri + yakım hızı, grafik, model / grup / proje özeti ---
         if root.tab == 4: AiPage { vertical-stretch: 1; }
 
-        // --- Ayarlar: ai.toml, taskbar.toml, deck.toml; yalnız değişen anahtar yazılır ---
-        if root.tab == 5: ScrollView {
+        // --- Ayarlar (ADR-0054, ADR-0055): dosya formu + tray komutları ---
+        if root.tab == 5: SettingsPage {
             vertical-stretch: 1;
-            VerticalLayout {
-                padding-right: 16px;
-                spacing: 8px;
-                alignment: start;
-                Section { text: Lang.t("AI kullanımı (ai.toml)", "AI usage (ai.toml)"); }
-                Field {
-                    label: Lang.t("Dil (tray + arayüz)", "Language (tray + UI)");
-                    ComboBox { width: 160px; model: ["Türkçe", "English"]; current-index <=> root.st.lang; }
-                }
-                Field {
-                    label: Lang.t("Sorgu aralığı (s, ≥ 30)", "Query interval (s, ≥ 30)");
-                    LineEdit { width: 100px; text <=> root.st.refresh; }
-                }
-                Field {
-                    label: Lang.t("Kimlik", "Auth");
-                    ComboBox { width: 160px; model: ["auto", "oauth", "session"]; current-index <=> root.st.auth; }
-                }
-                Field {
-                    label: Lang.t("Rapor oturum sayısı (1–200)", "Report sessions (1–200)");
-                    LineEdit { width: 100px; text <=> root.st.report; }
-                }
-                Field {
-                    label: "";
-                    CheckBox { text: Lang.t("Her sorguyu CSV'ye yaz", "Log every query to CSV"); checked <=> root.st.csv; }
-                }
-
-                Section { text: Lang.t("Taskbar (taskbar.toml)", "Taskbar (taskbar.toml)"); }
-                Field {
-                    label: Lang.t("Monitör", "Monitor");
-                    ComboBox { width: 160px; model: ["primary", "left", "right"]; current-index <=> root.st.monitor; }
-                }
-                Field {
-                    label: Lang.t("Yazı boyutu (pt)", "Font size (pt)");
-                    LineEdit { width: 100px; text <=> root.st.font-pt; }
-                }
-                Field {
-                    label: Lang.t("AI bloğu", "AI block");
-                    CheckBox { text: Lang.t("Açık", "On"); checked <=> root.st.ai-on; }
-                    ComboBox { width: 160px; model: [Lang.t("ortak monitör", "same monitor"), "primary", "left", "right", "other"]; current-index <=> root.st.ai-mon; }
-                    CheckBox { text: Lang.t("Claude Code balonu", "Claude Code bubble"); checked <=> root.st.bubble; }
-                }
-                Field {
-                    label: Lang.t("Sistem ızgarası", "System grid");
-                    CheckBox { text: Lang.t("Açık", "On"); checked <=> root.st.sys-on; }
-                    ComboBox { width: 160px; model: ["primary", "left", "right", "other"]; current-index <=> root.st.sys-mon; }
-                    CheckBox { text: "CPU °C (+~4 MiB)"; checked <=> root.st.cpu-temp; }
-                }
-                Field {
-                    label: Lang.t("Kullanım % uyarı / kritik", "Usage % warn / critical");
-                    LineEdit { width: 70px; text <=> root.st.warn; }
-                    LineEdit { width: 70px; text <=> root.st.crit; }
-                }
-                Field {
-                    label: Lang.t("CPU-GPU °C uyarı / kritik", "CPU-GPU °C warn / critical");
-                    LineEdit { width: 70px; text <=> root.st.twarn; }
-                    LineEdit { width: 70px; text <=> root.st.tcrit; }
-                }
-                Field {
-                    label: Lang.t("Disk °C uyarı / kritik", "Disk °C warn / critical");
-                    LineEdit { width: 70px; text <=> root.st.dwarn; }
-                    LineEdit { width: 70px; text <=> root.st.dcrit; }
-                }
-
-                Section { text: Lang.t("Telefon sunucusu (deck.toml)", "Phone server (deck.toml)"); }
-                Field {
-                    label: Lang.t("Dinleme adresi", "Bind address");
-                    LineEdit { width: 160px; text <=> root.st.bind; }
-                }
-                Field {
-                    label: "Port";
-                    LineEdit { width: 100px; text <=> root.st.port; }
-                }
-
-                Section { text: Lang.t("Servis", "Service"); }
-                if !root.admin: HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Button { text: Lang.t("Servis ayarlarını düzenle (yönetici)", "Edit service settings (admin)"); clicked => { root.service-elevate(); } }
-                    Text {
-                        text: Lang.t("Örnekleme ve saklama; UAC ile ayrı pencerede açılır.", "Sampling and retention; opens in a separate window via UAC.");
-                        color: Theme.dim;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-                if root.admin: VerticalLayout {
-                    spacing: 8px;
-                    Field {
-                        label: Lang.t("Örnekleme aralığı (ms, 100–60000)", "Sampling interval (ms, 100–60000)");
-                        LineEdit { width: 100px; text <=> root.svc.interval; }
-                    }
-                    Field {
-                        label: Lang.t("Top-N her (örnek, 1–3600)", "Top-N every (samples, 1–3600)");
-                        LineEdit { width: 100px; text <=> root.svc.topn-every; }
-                    }
-                    Field {
-                        label: Lang.t("Top-N süreç sayısı (0–50)", "Top-N process count (0–50)");
-                        LineEdit { width: 100px; text <=> root.svc.topn-count; }
-                    }
-                    Field {
-                        label: Lang.t("Ham veri saklama (gün)", "Raw data retention (days)");
-                        LineEdit { width: 100px; text <=> root.svc.raw-days; }
-                    }
-                    Field {
-                        label: Lang.t("Toplam saklama (gün, ≤ 3650)", "Total retention (days, ≤ 3650)");
-                        LineEdit { width: 100px; text <=> root.svc.total-days; }
-                    }
-                    CheckBox {
-                        text: Lang.t("Güvenlik istemlerini bildir: UAC, güvenlik duvarı (telefon, tray; ETW)", "Notify security prompts: UAC, firewall (phone, tray; ETW)");
-                        checked <=> root.svc.uac;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Button { text: Lang.t("Servise kaydet", "Save to service"); clicked => { root.svc-save(); } }
-                        Button { text: Lang.t("Geri al", "Revert"); clicked => { root.svc-load(); } }
-                        Text {
-                            text: root.svc-status;
-                            color: root.svc-error ? Theme.warn : Theme.dim;
-                            font-size: 13px;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    padding-top: 8px;
-                    Button { text: Lang.t("Kaydet", "Save"); clicked => { root.settings-save(); } }
-                    Button { text: Lang.t("Geri al", "Revert"); clicked => { root.settings-load(); } }
-                    Text {
-                        text: root.st-status;
-                        color: root.st-error ? Theme.warn : Theme.dim;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-            }
+            st <=> root.st;
+            st-status: root.st-status;
+            st-error: root.st-error;
+            st-dirty: root.st-dirty;
+            st-invalid: root.st-invalid;
+            svc <=> root.svc;
+            svc-status: root.svc-status;
+            svc-error: root.svc-error;
+            admin: root.admin;
+            tray: root.tray;
+            cat <=> root.settings-cat;
+            load => { root.settings-load(); }
+            save => { root.settings-save(); }
+            svc-load => { root.svc-load(); }
+            svc-save => { root.svc-save(); }
+            elevate => { root.service-elevate(); }
+            cmd(id) => { root.tray-cmd(id); }
         }
 
         if root.tab == 1: EventsPage { connected: root.connected; vertical-stretch: 1; }

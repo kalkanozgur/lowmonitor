@@ -44,6 +44,57 @@ pub fn tray_reload(bits: usize) -> bool {
     }
 }
 
+/// Tray menü komutu (ADR-0055). Tray'in açacağı pencere (Notepad, UAC, kutu) öne gelebilsin diye odak hakkı verilir.
+pub fn tray_cmd(id: usize) -> bool {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, GetWindowThreadProcessId,
+    };
+    // SAFETY: sınıf adı sabit; pencere bulunmazsa çağrı yapılmaz, pid yerel çıkış parametresi.
+    unsafe {
+        let Ok(h) = FindWindowW(w!("LowMonitorTray"), None) else {
+            return false;
+        };
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(
+            Some(h),
+            lowmon_core::tray::WM_TRAY_CMD,
+            WPARAM(id),
+            LPARAM(0),
+        )
+        .is_ok()
+    }
+}
+
+/// Tray'den durum ister (ADR-0055). Tray kapalı, askıda ya da eski sürümse `None`.
+/// 2 s'ye kadar bloklar: çağıran ayrı thread'de çalıştırır.
+pub fn tray_status() -> Option<std::collections::HashMap<String, String>> {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    let path = lowmon_core::tray::status_path();
+    let _ = std::fs::remove_file(&path); // önceki isteğin dosyası yanıt sanılmasın
+    // SAFETY: sınıf adı sabit; pencere bulunmazsa çağrı yapılmaz, mesaj işaretçi taşımaz.
+    let sent = unsafe {
+        let h = FindWindowW(w!("LowMonitorTray"), None).ok()?;
+        SendMessageTimeoutW(
+            h,
+            lowmon_core::tray::WM_TRAY_STATUS,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            2000,
+            None,
+        )
+    };
+    if sent.0 == 0 {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(lowmon_core::tray::parse_status(&text))
+}
+
 pub fn single_instance(ai: bool) -> bool {
     // SAFETY: isimli mutex süreç ömrü boyunca açık kalır (handle bilerek kapatılmaz); dizgeler sabit.
     unsafe {
