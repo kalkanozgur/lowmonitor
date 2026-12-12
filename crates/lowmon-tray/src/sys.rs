@@ -6,7 +6,7 @@ use crate::{Live, ai};
 use lowmon_ai::usage::Level;
 use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
-use lowmon_taskbar::{Grid, Line, Sys};
+use lowmon_taskbar::{Grid, Line, SYS_CELLS, Sys, SysCell};
 use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -201,10 +201,10 @@ pub fn render() {
         &cfg,
         lowmon_taskbar::light_theme(),
     );
-    ai::BAR.with_borrow_mut(|b| {
-        if let Some(b) = b {
-            b.show(BLOCK, g);
-        }
+    ai::BAR.with_borrow_mut(|b| match b {
+        Some(b) if g.rows[0].is_empty() => b.hide(BLOCK), // tüm hücreler kapalı
+        Some(b) => b.show(BLOCK, g),
+        None => {}
     });
 }
 
@@ -246,21 +246,34 @@ pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light:
     let mem = live
         .filter(|_| mem_total_kb > 0)
         .map(|l| (100.0 * l.ram_kb as f64 / mem_total_kb as f64).round() as i32);
+    let line = |k: SysCell| match k {
+        SysCell::Cpu => pct("CPU", cpu),
+        SysCell::CpuC => cell("CPU", r.cpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
+        SysCell::Gpu => pct("GPU", r.gpu_pct.map(|v| v as i32)),
+        SysCell::GpuC => cell("GPU", r.gpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
+        SysCell::Mem => pct("MEM", mem),
+        SysCell::DiskC => cell("HDD", r.disk_c, "°C", c.disk_warn_c, c.disk_crit_c),
+        SysCell::Up => net("↑", live.map(|l| l.tx_bps)),
+        SysCell::Down => net("↓", live.map(|l| l.rx_bps)),
+    };
+    // Sütun = çift (üst, alt): ikisi de kapalıysa sütun çıkar, biri kapalıysa yeri boş kalır (satır kaymaz)
+    let mut rows = [Vec::new(), Vec::new()];
+    for pair in SYS_CELLS.chunks(2) {
+        if pair.iter().any(|&k| c.shows(k)) {
+            for (row, &k) in rows.iter_mut().zip(pair) {
+                row.push(if c.shows(k) {
+                    line(k)
+                } else {
+                    Line {
+                        text: String::new(),
+                        rgb: 0,
+                    }
+                });
+            }
+        }
+    }
     Grid {
-        rows: [
-            vec![
-                pct("CPU", cpu),
-                pct("GPU", r.gpu_pct.map(|v| v as i32)),
-                pct("MEM", mem),
-                net("↑", live.map(|l| l.tx_bps)),
-            ],
-            vec![
-                cell("CPU", r.cpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
-                cell("GPU", r.gpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
-                cell("HDD", r.disk_c, "°C", c.disk_warn_c, c.disk_crit_c),
-                net("↓", live.map(|l| l.rx_bps)),
-            ],
-        ],
+        rows,
         right: false,
         icon: None,
     }
@@ -328,5 +341,45 @@ mod tests {
         assert_eq!(g.rows[0][3].text, "↑: —");
         assert_eq!(g.rows[1][1].text, "GPU: 92 °C");
         assert_eq!(g.rows[0][0].rgb, 0x707070);
+        // hücre seçimi (ADR-0053): çift kapalı → sütun çıkar; tek kapalı → yeri boş, satırlar kaymaz
+        let rows = |c: Sys| -> [Vec<String>; 2] {
+            grid(Some(&live), &r, 16_000_000, &c, false)
+                .rows
+                .map(|row| row.into_iter().map(|l| l.text).collect())
+        };
+        let gpu_off = rows(Sys {
+            show_gpu: false,
+            show_gpu_c: false,
+            ..Sys::default()
+        });
+        assert_eq!(gpu_off[0], ["CPU: 15 %", "MEM: 88 %", "↑: 0.67 KB/s"]);
+        assert_eq!(gpu_off[1], ["CPU: 81 °C", "HDD: —", "↓: 22.6 KB/s"]);
+        let cpu_pct_off = rows(Sys {
+            show_cpu: false,
+            ..Sys::default()
+        });
+        assert_eq!(
+            cpu_pct_off[0],
+            ["", "GPU: 0 %", "MEM: 88 %", "↑: 0.67 KB/s"]
+        );
+        assert_eq!(cpu_pct_off[1][0], "CPU: 81 °C");
+        let up_off = rows(Sys {
+            show_up: false,
+            ..Sys::default()
+        });
+        assert_eq!(up_off[0][3], "");
+        assert_eq!(up_off[1][3], "↓: 22.6 KB/s");
+        let none = Sys {
+            show_cpu: false,
+            show_cpu_c: false,
+            show_gpu: false,
+            show_gpu_c: false,
+            show_mem: false,
+            show_disk_c: false,
+            show_up: false,
+            show_down: false,
+            ..Sys::default()
+        };
+        assert!(rows(none)[0].is_empty(), "hepsi kapalı → blok gizlenir");
     }
 }

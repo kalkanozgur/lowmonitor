@@ -1,10 +1,17 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-08 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main, v1.4.4 (uygulama simgesi ADR-0050, Claude durum renkleri ADR-0051, aktif Claude hesabı ADR-0052)
+**Güncelleme:** 2026-12-12 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `fix/taskbar-hang-customize` (ADR-0053, PR), v1.4.4 üstü
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
-## Son yapılanlar (2026-12-08) — ADR-0050, ADR-0051, ADR-0052
+## Son yapılanlar (2026-12-12) — ADR-0053
+- Uyku / çözünürlük değişiminde explorer kilitlenmesi (`AppHangXProcB1`, P6 = lowmon-tray) ve tray çökmesi (0xc0000409, `RefCell` yeniden girişi): gönderilmiş mesajlar kuyruğa, `Bar::pause` + `WM_POWERBROADCAST`, `WS_EX_NOPARENTNOTIFY`, panik → `deck.log`
+- Askıdaki tray devri (`lowmon-tray/src/single.rs`), başlatıcı: tray yok / askıda → yalnız tray, sağlıklı → arayüz
+- Balon hep tıklama geçirgen, ~%55 opak, bitti/hata 30 s solma; oturuma git = balon görünürken AI bloğuna tık
+- Göstergeler ▸ Sistem göstergesi hücreleri (`[sys] show_*`) + Boyut (`font_pt` 8 / 9 / 10,5 / 12)
+- fmt / clippy / test temiz (256 geçti, 4 yok sayıldı). Elle test geçti (kullanıcı, 2026-12-12 21:29): uyku → uyanış, CS2 çözünürlük değişimi, menüden hücre / boyut, balonun arkasına tık, Başlat kısayolu. Askıdaki tray devri canlı denenmedi
+
+## Önceki (2026-12-08) — ADR-0050, ADR-0051, ADR-0052
 - ADR-0052 (PR, test sürüyor): AI göstergesi aktif Claude hesabı; tek hesaplı kurulum `session.bin` / OAuth ile eskisi gibi. Bitti balonu yazısı beyaz
 - #104 uygulama simgesi (rc.exe ile exe kaynağı); #106 Claude durum renkleri: logo işlemde sarı↔beyaz (2 s), bekliyor turuncu, hata kırmızı (`StopFailure`, `PostToolUseFailure`), bitti yeşil; bitti/hata balonu tıklanana dek kalır, bitti balonu yeşil kenarlı; balona tık oturum penceresi + Claude masaüstünde `claude://code/continue?session=local_…`. Elle test geçti; boşta CPU A/B: dal 2,60 / main 2,52 ms/s (`docs/olcumler/2026-12-08_claude-durum-renkleri-cpu.md`)
 
@@ -81,9 +88,9 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - [ ] Kod imzalama
 
 ## Sıradaki adımlar
-1. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
-2. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
-3. Açık tema kontrolü
+1. ADR-0053 PR'ı merge → v1.4.5 (CHANGELOG [Unreleased] → sürüm)
+2. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
+3. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
 
 ## Not (kullanıcı)
 - UAC / güvenlik duvarı penceresi açabilecek her adımdan önce chatte haber ver (deck testleri LAN'a bağlanır → firewall istemi). Bu pencerelere asla kendin tıklama.

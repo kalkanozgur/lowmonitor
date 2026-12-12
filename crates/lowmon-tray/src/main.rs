@@ -10,12 +10,14 @@ mod ai;
 mod autostart;
 mod diag;
 mod prefs;
+mod single;
 mod sys;
 mod update;
 mod volume;
 
 use lowmon_ai::text::tr;
 use lowmon_ai::win::wide;
+use lowmon_deck::tomlw::Val;
 
 use lowmon_core::{
     metrics::{EventKind, Sample},
@@ -62,7 +64,7 @@ use windows_sys::Win32::{
             PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_HIDE,
             SW_SHOWNORMAL, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
             TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_NULL,
-            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+            WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
         },
     },
 };
@@ -76,6 +78,16 @@ const WM_NETCHANGE: u32 = WM_APP + 7;
 /// Sürüm denetimi / indirme bitti (`update.rs` worker thread'inden); wParam = elle mi tetiklendi.
 const WM_UPDATE: u32 = WM_APP + 8;
 const WM_UPDATE_DL: u32 = WM_APP + 9;
+/// Gönderilmiş (sent) mesajlardan ertelenen gösterge işi (ADR-0053); wParam = `DEFER_*`.
+/// Gönderilmiş mesaj, tray explorer'ı beklerken (`BAR` ödünçteyken) de gelir: göstergeye yalnız kuyruktan dokunulur.
+const WM_DEFER: u32 = WM_APP + 11;
+const DEFER_PAUSE: usize = 1;
+const DEFER_THEME: usize = 2;
+/// İkinci tray kopyası (Başlat kısayolu / autostart) → çalışan kopya: ikon + göstergeyi yeniden kur
+pub(crate) const WM_REBUILD: u32 = WM_APP + 12;
+/// Uyandıktan / ekran değişiminden sonra göstergeyi geri kurma gecikmesi (explorer taskbar'ı kursun)
+const RESUME_MS: u32 = 5_000;
+const DISPLAY_MS: u32 = 3_000;
 /// Açılıştan 60 sn sonra ilk denetim, sonra 24 saatte bir
 const TIMER_UPDATE: usize = 0xA4;
 const UPDATE_FIRST_MS: u32 = 60_000;
@@ -93,6 +105,11 @@ const ID_FIREWALL: usize = 8;
 /// Taskbar blokları (`taskbar.toml` `[sys] enabled` / `[ai] enabled`)
 const ID_TB_SYS: usize = 9;
 const ID_TB_AI: usize = 10;
+/// Sistem ızgarası hücreleri (`SYS_CELLS` sırası, 60..=67) ve yazı boyu (`SIZES`, 70..=73), ADR-0053
+const ID_CELL: usize = 60;
+const ID_CELL_LAST: usize = ID_CELL + lowmon_taskbar::SYS_CELLS.len() - 1;
+const ID_SIZE: usize = 70;
+const ID_SIZE_LAST: usize = ID_SIZE + lowmon_taskbar::SIZES.len() - 1;
 /// Güncelleme, kalıcı balon tercihi, telefon LAN anahtarı (ai: 20–27, volume: 40–42)
 const ID_UPDATE_NOW: usize = 30;
 const ID_UPDATE_NOTES: usize = 31;
@@ -513,6 +530,15 @@ fn menu(hwnd: HWND) {
             volume::ID_RELOAD => volume::reload(),
             ID_TB_SYS => taskbar_toggle(hwnd, "sys", !tb.sys.enabled),
             ID_TB_AI => taskbar_toggle(hwnd, "ai", !tb.ai.enabled),
+            id @ ID_CELL..=ID_CELL_LAST => {
+                let c = lowmon_taskbar::SYS_CELLS[id - ID_CELL];
+                taskbar_set(hwnd, &["sys", c.key()], Val::Bool(!tb.sys.shows(c)));
+            }
+            id @ ID_SIZE..=ID_SIZE_LAST => taskbar_set(
+                hwnd,
+                &["font_pt"],
+                Val::Float(f64::from(lowmon_taskbar::SIZES[id - ID_SIZE])),
+            ),
             ID_AUTO => {
                 // shortcut: kayıt hatası sessiz; menü bir sonraki açılışta gerçek durumu gösterir
                 let cmd = (!autostart::enabled()).then(autostart::this_exe);
@@ -529,12 +555,14 @@ fn menu(hwnd: HWND) {
 
 /// `taskbar.toml` `[block] enabled`'ı yazar (yorumlar korunur) ve göstergeleri yeniden kurar.
 fn taskbar_toggle(hwnd: HWND, block: &str, on: bool) {
-    use lowmon_deck::tomlw::{Val, write};
-    let r = write(
-        &lowmon_taskbar::config_path(),
-        &[(&[block, "enabled"], Val::Bool(on))],
-        |s| lowmon_taskbar::Config::parse(s).map(|_| ()),
-    );
+    taskbar_set(hwnd, &[block, "enabled"], Val::Bool(on));
+}
+
+/// `taskbar.toml`'da tek anahtarı yazar (yorumlar korunur) ve göstergeleri yeniden kurar.
+fn taskbar_set(hwnd: HWND, key: &[&str], v: Val) {
+    let r = lowmon_deck::tomlw::write(&lowmon_taskbar::config_path(), &[(key, v)], |s| {
+        lowmon_taskbar::Config::parse(s).map(|_| ())
+    });
     match r {
         Ok(()) => ai::start(hwnd),
         Err(e) => {
@@ -556,11 +584,51 @@ fn check_flag(on: bool) -> u32 {
     if on { MF_CHECKED } else { 0 }
 }
 
-/// "Göstergeler ▸": taskbar blokları.
+/// Hücre adı (menü)
+fn cell_label(c: lowmon_taskbar::SysCell) -> &'static str {
+    use lowmon_taskbar::SysCell::*;
+    match c {
+        Cpu => tr("CPU kullanımı %", "CPU usage %"),
+        CpuC => tr("CPU sıcaklığı °C", "CPU temperature °C"),
+        Gpu => tr("GPU kullanımı %", "GPU usage %"),
+        GpuC => tr("GPU sıcaklığı °C", "GPU temperature °C"),
+        Mem => tr("Bellek %", "Memory %"),
+        DiskC => tr("Disk sıcaklığı °C", "Disk temperature °C"),
+        Up => tr("Ağ ↑ gönderme", "Network ↑ upload"),
+        Down => tr("Ağ ↓ alma", "Network ↓ download"),
+    }
+}
+
+/// "Göstergeler ▸": taskbar blokları, sistem ızgarası hücreleri, yazı boyu (ADR-0053).
 fn indicators_menu(tb: &lowmon_taskbar::Config) -> HMENU {
     // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
     unsafe {
         let sub = CreatePopupMenu();
+        let cells = CreatePopupMenu();
+        let grey = if tb.sys.enabled { 0 } else { MF_GRAYED };
+        for (i, &c) in lowmon_taskbar::SYS_CELLS.iter().enumerate() {
+            AppendMenuW(
+                cells,
+                MF_STRING | grey | check_flag(tb.sys.shows(c)),
+                ID_CELL + i,
+                wide(cell_label(c)).as_ptr(),
+            );
+        }
+        let size = CreatePopupMenu();
+        let names = [
+            tr("Küçük", "Small"),
+            tr("Normal", "Normal"),
+            tr("Büyük", "Large"),
+            tr("Çok büyük", "Extra large"),
+        ];
+        for (i, (&pt, name)) in lowmon_taskbar::SIZES.iter().zip(names).enumerate() {
+            AppendMenuW(
+                size,
+                MF_STRING | check_flag((tb.font_pt - pt).abs() < 0.05),
+                ID_SIZE + i,
+                wide(&format!("{name} ({pt} pt)")).as_ptr(),
+            );
+        }
         for (id, on, text) in [
             (
                 ID_TB_SYS,
@@ -574,6 +642,16 @@ fn indicators_menu(tb: &lowmon_taskbar::Config) -> HMENU {
             ),
         ] {
             AppendMenuW(sub, MF_STRING | check_flag(on), id, wide(text).as_ptr());
+        }
+        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
+        for (m, text) in [
+            (
+                cells,
+                tr("Sistem göstergesi hücreleri", "System meter cells"),
+            ),
+            (size, tr("Boyut", "Size")),
+        ] {
+            AppendMenuW(sub, MF_STRING | MF_POPUP, m as usize, wide(text).as_ptr());
         }
         sub
     }
@@ -964,6 +1042,21 @@ fn setting_is(lp: LPARAM, name: &str) -> bool {
     got.eq(name.encode_utf16())
 }
 
+/// Göstergeyi kuyruk mesajıyla söker ve `ms` sonra geri kurar (`TIMER_DISPLAY`); `ms` = 0 → yalnız söker
+/// (uyanış ayrıca kurar). Gönderilmiş mesaj işleyicilerinden güvenle çağrılır: `BAR`'a dokunmaz.
+fn defer_pause(hwnd: HWND, ms: u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    // SAFETY: kendi penceremiz / zamanlayıcımız; aynı kimlikle yeniden kurmak süreyi baştan başlatır.
+    unsafe {
+        PostMessageW(hwnd, WM_DEFER, DEFER_PAUSE, 0);
+        if ms == 0 {
+            KillTimer(hwnd, TIMER_DISPLAY);
+        } else {
+            SetTimer(hwnd, TIMER_DISPLAY, ms, None);
+        }
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_DATA => {
@@ -1018,23 +1111,53 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 notify(hwnd, NIM_MODIFY);
             }
         }
-        // Çözünürlük / monitör değişti: bloklar taskbar'larına yeniden kurulur. İkincil taskbar'ı explorer
-        // bu mesajdan sonra açar / kapatır → birkaç saniye sonra bir kez daha.
+        // Çözünürlük / monitör değişti (oyun tam ekrana geçti, monitör uyandı): bloklar hemen sökülür,
+        // değişim durulunca (son mesajdan DISPLAY_MS sonra) taskbar'larına yeniden kurulur (ADR-0053).
         WM_DISPLAYCHANGE => {
-            ai::taskbar_created();
-            // SAFETY: kendi penceremiz; aynı kimlik yeniden kurulursa süre baştan başlar.
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(
-                    hwnd,
-                    TIMER_DISPLAY,
-                    3000,
-                    None,
-                )
-            };
+            lowmon_deck::log::write(&format!(
+                "ekran değişti: {}×{}",
+                lp & 0xFFFF,
+                (lp >> 16) & 0xFFFF
+            ));
+            defer_pause(hwnd, DISPLAY_MS);
         }
+        // Uyku: explorer uyanışta taskbar'ı yeniden kurarken bizim alt pencerelerimizi beklemesin
+        WM_POWERBROADCAST => {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
+            };
+            match wp as u32 {
+                PBT_APMSUSPEND => {
+                    lowmon_deck::log::write("güç: uyku");
+                    defer_pause(hwnd, 0);
+                }
+                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                    lowmon_deck::log::write("güç: uyanış");
+                    defer_pause(hwnd, RESUME_MS);
+                }
+                _ => {}
+            }
+            return 1; // TRUE
+        }
+        WM_DEFER if wp == DEFER_PAUSE => {
+            lowmon_deck::log::write("gösterge söküldü");
+            ai::pause();
+        }
+        WM_DEFER if wp == DEFER_THEME => {
+            ai::render();
+            sys::render();
+            ai::theme_changed();
+        }
+        WM_REBUILD => {
+            lowmon_deck::log::write("ikinci kopya: ikon ve gösterge yeniden kuruluyor");
+            notify(hwnd, NIM_ADD);
+            ai::taskbar_created();
+        }
+        ai::WM_HOOK => ai::drain_hooks(),
         WM_TIMER if wp == TIMER_DISPLAY => {
             // SAFETY: kendi zamanlayıcımız.
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, TIMER_DISPLAY) };
+            lowmon_deck::log::write("gösterge yeniden kuruluyor");
             ai::taskbar_created();
         }
         WM_TIMER if wp == ai::TIMER => ai::render(),
@@ -1051,16 +1174,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             ai::Click::Live => open_ui(hwnd, ""),
             ai::Click::None => {}
         },
-        // Taskbar açık/koyu tema değişti → metin rengi
+        // Taskbar açık/koyu tema değişti → metin rengi (gönderilmiş mesaj: kuyruktan)
         WM_SETTINGCHANGE if setting_is(lp, "ImmersiveColorSet") => {
-            ai::render();
-            sys::render();
-            ai::theme_changed();
+            // SAFETY: kendi penceremiz.
+            unsafe { PostMessageW(hwnd, WM_DEFER, DEFER_THEME, 0) };
         }
-        // Explorer yeniden başladı → ikon ve taskbar göstergesi kayboldu, yeniden kur
+        // Explorer yeniden başladı → ikon ve taskbar göstergesi kayboldu, yeniden kur (zamanlayıcıyla)
         m if m == TASKBAR_CREATED.get() && m != 0 => {
             notify(hwnd, NIM_ADD);
-            ai::taskbar_created();
+            defer_pause(hwnd, DISPLAY_MS);
         }
         WM_DESTROY => {
             ai::stop(hwnd);
@@ -1227,12 +1349,17 @@ fn main() {
         std::process::exit(code);
     }
     prefs::init();
+    lowmon_deck::log::init(lowmon_deck::config_path().with_file_name("deck.log"));
+    std::panic::set_hook(Box::new(|info| {
+        // panic = "abort": mesaj başka yerde kalmaz (0xc0000409); sonraki çöküşün nedeni log'da görünsün
+        lowmon_deck::log::write(&format!("PANİK: {info}"));
+    }));
     let mutex = wide(r"Local\LowMonitorTray");
     // SAFETY: isimli mutex süreç ömrü boyunca açık kalır (tek örnek kilidi).
     unsafe {
         CreateMutexW(ptr::null(), 0, mutex.as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            return;
+        if GetLastError() == ERROR_ALREADY_EXISTS && !single::take_over() {
+            return; // çalışan kopya yanıt veriyor: ikonunu / göstergesini o yeniden kurar
         }
         let mut ms: MEMORYSTATUSEX = std::mem::zeroed();
         ms.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
@@ -1269,7 +1396,6 @@ fn main() {
             return;
         }
         HWND_.store(hwnd as usize, Ordering::Relaxed);
-        lowmon_deck::log::init(lowmon_deck::config_path().with_file_name("deck.log"));
         let deck = lowmon_deck::start();
         // Telefon bağlandı/koptu → tooltip (UI thread'inde WM_DATA ile)
         let _ = deck.hub.on_client.set(Box::new(post_redraw));
@@ -1349,6 +1475,34 @@ mod tests {
         assert_eq!(a, ["cpu_high"]);
         assert_eq!(snapshot_text(&[]), None);
         assert_eq!(snapshot_text(&a).as_deref(), Some("Aktif alarm: cpu_high"));
+    }
+
+    #[test]
+    fn indicator_menu_writes() {
+        // ADR-0053: kök `font_pt` ve `[sys]` hücre anahtarı, mevcut dosyada doğru yere yazılır
+        let text = "font_pt = 9.0\n\n[sys]\nmonitor = \"left\"\n";
+        let check = |s: &str| lowmon_taskbar::Config::parse(s).map(|_| ());
+        let out = lowmon_deck::tomlw::apply(
+            text,
+            &[
+                (&["font_pt"], Val::Float(10.5)),
+                (&["sys", "show_gpu"], Val::Bool(false)),
+            ],
+            check,
+        )
+        .unwrap();
+        let c = lowmon_taskbar::Config::parse(&out).unwrap();
+        assert_eq!(c.font_pt, 10.5);
+        assert!(!c.sys.show_gpu && c.sys.show_cpu);
+        let fresh = lowmon_deck::tomlw::apply("", &[(&["font_pt"], Val::Float(12.0))], check);
+        assert_eq!(
+            lowmon_taskbar::Config::parse(&fresh.unwrap())
+                .unwrap()
+                .font_pt,
+            12.0
+        );
+        assert_eq!(ID_CELL_LAST, 67);
+        assert_eq!(ID_SIZE_LAST, 73);
     }
 
     #[test]
