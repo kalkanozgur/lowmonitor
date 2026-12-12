@@ -19,6 +19,8 @@ pub struct Line {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Style {
     pub grid: [u8; 4],
+    /// Olay bandı (alarm aralığı) zemini.
+    pub band: [u8; 4],
     pub series: [[u8; 4]; 3],
 }
 
@@ -26,6 +28,8 @@ pub struct Style {
 #[derive(Default)]
 pub struct Slot {
     pub lines: Vec<Line>,
+    /// Arka plan bantları: x0..x1 (0..1), çizgilerin altında.
+    pub bands: Vec<(f32, f32)>,
     pub size: (u32, u32),
 }
 
@@ -39,6 +43,13 @@ pub fn render(slot: &Slot, style: &Style) -> Image {
         return Image::default();
     };
     let (wf, hf) = (w as f32, h as f32);
+    for &(x0, x1) in &slot.bands {
+        let (a, b) = (x0.clamp(0.0, 1.0) * wf, x1.clamp(0.0, 1.0) * wf);
+        // En az 2 px: kısa alarm da görünsün
+        if let Some(r) = tiny_skia::Rect::from_xywh(a, 0.0, (b - a).max(2.0), hf) {
+            pm.fill_rect(r, &paint(style.band), Transform::identity(), None);
+        }
+    }
     // Izgara: %25 adımlarla 3 yatay çizgi (piksel ortasına hizalı, keskin)
     let thin = Stroke {
         width: 1.0,
@@ -126,6 +137,7 @@ mod tests {
     fn draws_line_and_gap() {
         let style = Style {
             grid: [128, 128, 128, 40],
+            band: [0, 0, 255, 255],
             series: [[255, 0, 0, 255]; 3],
         };
         let slot = Slot {
@@ -140,6 +152,7 @@ mod tests {
                 color: 0,
                 fill: true,
             }],
+            bands: vec![(0.9, 1.0)],
             size: (100, 40),
         };
         let img = render(&slot, &style);
@@ -150,6 +163,8 @@ mod tests {
         assert!(at(50, 20).r < 50);
         // dolgu çizginin altında yarı saydam
         assert!(at(20, 35).a > 0 && at(20, 35).a < 100);
+        // bant sağ uçta, çizgisiz satırda
+        assert!(at(95, 5).b > 200 && at(95, 5).r < 50);
         // boş boyut → boş görüntü
         assert_eq!(render(&Slot::default(), &style).size().width, 0);
     }

@@ -6,11 +6,13 @@ import { Theme } from "theme.slint";
 import { Lang } from "lang.slint";
 import { NavItem } from "components/nav.slint";
 import { Hover, Charts } from "components/chart.slint";
-import { LivePage, Live, LiveCard } from "pages/live.slint";
+import { MetricData } from "components/card.slint";
+import { LivePage, Live } from "pages/live.slint";
+import { HistoryPage, Hist } from "pages/history.slint";
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Lang, Hover, Charts, Live, LiveCard, Events, EventRow, ActiveAlarm }
+export { Theme, Lang, Hover, Charts, MetricData, Live, Hist, Events, EventRow, ActiveAlarm }
 
 // Ayarlar sekmesi (kullanıcı dosyaları): sayılar metin, Rust'ta doğrulanır. Monitör: 0 primary, 1 left,
 // 2 right; AI blok monitörü 0 = ortak ayar, 1–4 = primary / left / right / other; sistem 0–3 (ortak yok).
@@ -230,27 +232,6 @@ export component MainWindow inherits Window {
     in property <[GroupRow]> ai-groups;
     in property <[SessRow]> ai-sessions;
     callback ai-report(bool); // true = dosyalardan yeniden kur, false = yalnız görünüm değişti
-    // Geçmiş (ADR-0005): aralık 0..3 = 1 sa / 6 sa / 24 sa / 7 g; path'ler Rust'ta (viewbox hist-n × 100)
-    in-out property <int> hist-span: 0;
-    in property <string> hist-status;
-    in property <string> hist-range;
-    in property <float> hist-n: 600;
-    in property <string> hist-cpu-avg;
-    in property <string> hist-cpu-max;
-    in property <string> hist-ram;
-    in property <string> hist-disk-r;
-    in property <string> hist-disk-w;
-    in property <string> hist-net-rx;
-    in property <string> hist-net-tx;
-    // Sıcaklık geçmişi (ADR-0035): °C 0..100 eksende
-    in property <string> hist-cpu-c;
-    in property <string> hist-gpu;
-    in property <string> hist-gpu-c;
-    in property <string> hist-disk-c;
-    in property <string> hist-ram-scale;
-    in property <string> hist-disk-scale;
-    in property <string> hist-net-scale;
-    callback query-history(int);
     // Süreçler (LM spek §9.4): tarama Rust'ta, yalnız bu sekme görünürken 2 s'de bir
     in property <[ProcRow]> procs;
     in property <string> proc-status;
@@ -309,7 +290,7 @@ export component MainWindow inherits Window {
             spacing: 4px;
             NavItem { icon: "\u{E9D9}"; label: Lang.t("Canlı", "Live"); compact: !root.wide; active: root.tab == 0; clicked => { root.tab = 0; } }
             NavItem { icon: "\u{E7E7}"; label: Lang.t("Olaylar", "Events"); compact: !root.wide; active: root.tab == 1; clicked => { root.tab = 1; } }
-            NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; root.query-history(root.hist-span); } }
+            NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
             NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 3; clicked => { root.tab = 3; } }
             NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; active: root.tab == 4; clicked => { root.tab = 4; } }
             Rectangle { vertical-stretch: 1; }
@@ -408,44 +389,8 @@ export component MainWindow inherits Window {
             LivePage { live: root.live; vertical-stretch: 1; }
         }
 
-        // --- Geçmiş: hazır aralıklar, bitiş = şimdi; yenileme yalnız tıklamayla (timer yok) ---
-        if root.tab == 2: VerticalLayout {
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 12px;
-                vertical-stretch: 1;
-                // Max önce (soluk), ortalama üstte
-                HistCard { label: Lang.t("CPU  ort. / en yüksek / °C", "CPU  avg / max / °C"); a: root.hist-cpu-max; ca: Theme.accent.with-alpha(0.45); b: root.hist-cpu-avg; cb: Theme.accent; c: root.hist-cpu-c; vb: root.hist-n; kind: 10; }
-                HistCard { label: "GPU  % / °C"; a: root.hist-gpu; b: root.hist-gpu-c; cb: Theme.temp; vb: root.hist-n; kind: 14; }
-                HistCard { label: "RAM"; a: root.hist-ram; scale: root.hist-ram-scale; vb: root.hist-n; kind: 11; }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                vertical-stretch: 1;
-                HistCard { label: Lang.t("DİSK  R / W", "DISK  R / W") + (root.hist-disk-c != "" ? "  · " + root.hist-disk-c : ""); a: root.hist-disk-r; b: root.hist-disk-w; scale: root.hist-disk-scale; vb: root.hist-n; kind: 12; }
-                HistCard { label: Lang.t("AĞ  ↓ / ↑", "NET  ↓ / ↑"); a: root.hist-net-rx; b: root.hist-net-tx; ca: Theme.ok; scale: root.hist-net-scale; vb: root.hist-n; kind: 13; }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                for l[i] in [Lang.t("1 sa", "1 h"), Lang.t("6 sa", "6 h"), Lang.t("24 sa", "24 h"), Lang.t("7 g", "7 d")]: Tab {
-                    label: l;
-                    width: 64px;
-                    active: root.hist-span == i;
-                    clicked => {
-                        root.hist-span = i;
-                        root.query-history(i);
-                    }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: root.hist-status != "" ? root.hist-status : root.hist-range;
-                    color: Theme.dim;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
+        // --- Geçmiş (ADR-0054): sorgu sekmeye geçişte / çip, kaydırma, tekerlekle (timer yok) ---
+        if root.tab == 2: HistoryPage { vertical-stretch: 1; }
 
         // --- Süreçler: tüm süreçler, CPU/RAM sıralı; sonlandırma iki aşamalı onayla (spek §10) ---
         if root.tab == 3: VerticalLayout {

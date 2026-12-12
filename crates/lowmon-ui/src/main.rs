@@ -12,12 +12,13 @@ mod aitab;
 mod chart;
 mod events;
 mod history;
+mod histview;
 mod procs;
 mod settings;
 #[cfg(windows)]
 mod win;
 
-use history::{History, Sample, nice_scale, series_path, temp_buckets};
+use history::{History, Sample, nice_scale, temp_buckets};
 use lowdeck_client::{Client, Config, Event};
 use lowdeck_proto::{
     AiUsage, AiWindow, C2S, EventItem, HIST_POINTS_MAX, HistPoint, Metrics, S2C, Sensors, TOPIC_AI,
@@ -56,6 +57,7 @@ fn main() -> Result<(), slint::PlatformError> {
         .on_text(move |kind, frac, _rev| hover_text(kind, frac, offset).into());
     charts_init(&ui);
     events_init(&ui, offset);
+    hist_init(&ui, offset);
     procs_init(&ui, offset);
     settings_init(&ui);
     if admin {
@@ -106,30 +108,6 @@ fn start_client(ui: &MainWindow, port: u16, token: String, offset: i64) {
     ));
     client.subscribe(topics(MINIMIZED.with(|m| m.get())));
     CLIENT.with(|c| *c.borrow_mut() = Some(client.clone()));
-
-    // Geçmiş sekmesi: düğme / sekmeye geçiş → tek sorgu (ADR-0005); otomatik yenileme yok.
-    {
-        let (client, weak) = (client.clone(), ui.as_weak());
-        ui.on_query_history(move |span| {
-            let Some(ui) = weak.upgrade() else { return };
-            let now = now_ms();
-            let from_ms = now.saturating_sub(HIST_SPANS_MS[span.clamp(0, 3) as usize]);
-            if client.send(&C2S::QueryHistory {
-                from_ms,
-                to_ms: now,
-                points: HIST_POINTS_MAX,
-            }) {
-                HQ.with(|h| {
-                    let mut h = h.borrow_mut();
-                    h.pending += 1;
-                    h.pts.clear();
-                });
-                ui.set_hist_status(tr("Yükleniyor…", "Loading…").into());
-            } else {
-                ui.set_hist_status(tr("Tray'e bağlı değil", "Not connected to tray").into());
-            }
-        });
-    }
 
     let weak = ui.as_weak();
     let query = move || {
@@ -249,7 +227,10 @@ fn procs_init(ui: &MainWindow, offset: i64) {
         });
         procs_sync(&ui);
         if t == 0 {
-            render_all(&ui); // Canlı gizliyken çizim atlanır
+            render_range(&ui, 0..LIVE_SLOTS); // Canlı gizliyken çizim atlanır
+        }
+        if t == 2 {
+            hist_query(&ui, offset); // her açılışta güncel veri (hazır aralıkta bitiş = şimdi)
         }
         if t == 4 {
             aitab::refresh(&ui, offset);
@@ -487,9 +468,6 @@ fn scan(_: &mut Vec<u64>) -> Vec<procs::RawProc> {
     .collect()
 }
 
-/// Geçmiş aralıkları (UI düğme sırası): 1 sa, 6 sa, 24 sa, 7 g.
-const HIST_SPANS_MS: [u64; 4] = [3_600_000, 6 * 3_600_000, 24 * 3_600_000, 7 * 24 * 3_600_000];
-
 /// Geçmiş yanıt tamponu. `pending` = yanıtı bitmemiş sorgu sayısı: yalnız sonuncusunun parçaları tutulur
 /// (öncekilerin parçaları `pending > 1` iken gelir, atılır).
 #[derive(Default)]
@@ -517,7 +495,7 @@ thread_local! {
     /// Olay günlüğü (son 24 sa + canlı), Olaylar sekmesi bundan kurulur.
     static EVLOG: std::cell::RefCell<events::Log> = std::cell::RefCell::new(events::Log::default());
     static CHARTS: std::cell::RefCell<(Vec<chart::Slot>, chart::Style)> = std::cell::RefCell::new((
-        (0..LIVE_SLOTS).map(|_| chart::Slot::default()).collect(),
+        (0..SLOTS).map(|_| chart::Slot::default()).collect(),
         chart::Style::default(),
     ));
     static QUERY: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
@@ -569,7 +547,6 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
             events_rebuild(ui, offset);
             clear_graphs(ui);
             HQ.with(|h| h.borrow_mut().pending = 0); // yanıtlar kayboldu
-            ui.set_hist_status("".into());
         }
         Event::Msg(S2C::Metrics(None)) => {
             ui.set_lm_state(2);
@@ -612,6 +589,9 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
         Event::Msg(S2C::Events(v)) => {
             EVLOG.with_borrow_mut(|l| v.iter().for_each(|e| l.add(e)));
             events_rebuild(ui, offset);
+            if ui.get_tab() == 2 {
+                hist_draw(ui, offset); // olay bantları
+            }
         }
         Event::Msg(S2C::History {
             from_ms,
@@ -634,7 +614,7 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
                 false
             });
             if done {
-                draw_history(ui, offset);
+                hist_finish(ui, offset);
             }
         }
         Event::Msg(_) => {}
@@ -813,10 +793,125 @@ fn fmt_event_value(e: &EventItem) -> String {
     format!("{:.1}{unit}", e.value as f64 / 100.0)
 }
 
-/// Tamamlanan geçmiş yanıtından 7 çizgi + ölçek etiketleri.
-fn draw_history(ui: &MainWindow, offset: i64) {
-    HQ.with(|h| {
-        let mut h = h.borrow_mut();
+/// Geçmiş görünümü (ADR-0054): yuva 6–11, aralık `histview::View`.
+const HIST_SLOT0: usize = LIVE_SLOTS;
+const SLOTS: usize = LIVE_SLOTS + 6;
+
+thread_local! {
+    static HVIEW: std::cell::Cell<Option<histview::View>> = const { std::cell::Cell::new(None) };
+    /// Tekerlek sonrası sorgu gecikmesi (art arda tekerlekte tek sorgu).
+    static HTIMER: slint::Timer = slint::Timer::default();
+}
+
+fn hist_init(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Hist>();
+    g.set_cards(ModelRc::new(VecModel::from(vec![MetricData::default(); 6])));
+    let w = ui.as_weak();
+    g.on_choose(move |i| {
+        HVIEW.set(Some(histview::View::preset(i, now_ms(), offset)));
+        w.upgrade().inspect(|ui| hist_query(ui, offset));
+    });
+    let w = ui.as_weak();
+    g.on_pan(move |d| {
+        let now = now_ms();
+        HVIEW.set(HVIEW.get().map(|v| v.pan(d, now)));
+        w.upgrade().inspect(|ui| hist_query(ui, offset));
+    });
+    let w = ui.as_weak();
+    g.on_now(move || {
+        let now = now_ms();
+        HVIEW.set(HVIEW.get().map(|v| v.to_now(now)));
+        w.upgrade().inspect(|ui| hist_query(ui, offset));
+    });
+    let w = ui.as_weak();
+    ui.global::<Charts>().on_cursor_moved(move |slot, f| {
+        let Some(ui) = w.upgrade() else { return };
+        if (slot as usize) < HIST_SLOT0 {
+            return;
+        }
+        let g = ui.global::<Hist>();
+        g.set_cursor(f);
+        hist_cards(&ui, (f >= 0.0).then_some(f), offset);
+    });
+    let w = ui.as_weak();
+    ui.global::<Charts>().on_wheel(move |slot, f, dy| {
+        let Some(ui) = w.upgrade() else { return };
+        if (slot as usize) < HIST_SLOT0 {
+            return;
+        }
+        let Some(v) = HVIEW.get() else { return };
+        // Tekerlek adımı ≈ 120 birim (Windows); dokunmatik yüzeyde küçük adımlar birikir
+        let v = v.zoom(f, dy / 120.0, now_ms());
+        HVIEW.set(Some(v));
+        hist_labels(&ui, v, offset);
+        let w = ui.as_weak();
+        HTIMER.with(|t| {
+            t.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(300),
+                move || {
+                    w.upgrade().inspect(|ui| hist_query(ui, offset));
+                },
+            )
+        });
+    });
+}
+
+/// Aralık etiketi + çip / Şimdi durumu.
+fn hist_labels(ui: &MainWindow, v: histview::View, offset: i64) {
+    let now = now_ms();
+    let g = ui.global::<Hist>();
+    g.set_preset(v.preset);
+    g.set_at_now(v.at_now(now));
+    let t = |ms: u64| fmt_time(ms, offset)[5..16].to_string();
+    let end = if v.at_now(now) {
+        tr("şimdi", "now").to_string()
+    } else if fmt_time(v.from_ms, offset)[..10] == fmt_time(v.to_ms, offset)[..10] {
+        fmt_time(v.to_ms, offset)[11..16].to_string()
+    } else {
+        t(v.to_ms)
+    };
+    g.set_range(format!("{} – {end}", t(v.from_ms)).into());
+}
+
+/// Görünüm aralığını sorgular (geçmiş + olaylar; olaylar bant için).
+fn hist_query(ui: &MainWindow, offset: i64) {
+    let now = now_ms();
+    // Hazır aralıkta bitiş şimdiye kayar (sekmeye dönüşte güncel); özel aralık yerinde kalır
+    let v = match HVIEW.get() {
+        Some(v) if v.preset < 0 => v,
+        Some(v) => histview::View::preset(v.preset, now, offset),
+        None => histview::View::preset(0, now, offset),
+    };
+    HVIEW.set(Some(v));
+    hist_labels(ui, v, offset);
+    let g = ui.global::<Hist>();
+    let sent = CLIENT.with_borrow(|c| {
+        c.as_ref().is_some_and(|c| {
+            c.send(&C2S::QueryHistory {
+                from_ms: v.from_ms,
+                to_ms: v.to_ms,
+                points: HIST_POINTS_MAX,
+            }) && c.send(&C2S::QueryEvents {
+                from_ms: v.from_ms,
+                to_ms: v.to_ms,
+            })
+        })
+    });
+    if sent {
+        HQ.with_borrow_mut(|h| {
+            h.pending += 1;
+            h.pts.clear();
+        });
+        g.set_status(tr("Yükleniyor…", "Loading…").into());
+    } else {
+        g.set_status(tr("Tray'e bağlı değil", "Not connected to tray").into());
+    }
+}
+
+/// Yanıt tamam: sıcaklık kovaları (tray'in dakikalık dosyası, ADR-0035) + çizim.
+fn hist_finish(ui: &MainWindow, offset: i64) {
+    HQ.with_borrow_mut(|h| {
         let to_ms = h.from_ms + h.step_ms * h.pts.len() as u64;
         let recs = lowmon_sensors::log::read(
             &lowmon_sensors::log::path(),
@@ -826,100 +921,233 @@ fn draw_history(ui: &MainWindow, offset: i64) {
         .unwrap_or_default();
         h.temps = temp_buckets(&recs, h.from_ms, h.step_ms, h.pts.len());
     });
-    HQ.with(|h| {
-        let h = h.borrow();
-        let pts = &h.pts;
-        let mut buf = String::new();
-        let mut line = |f: &dyn Fn(&HistPoint) -> f32,
-                        set: &dyn Fn(&MainWindow, slint::SharedString)| {
-            series_path(pts.iter().map(|p| p.as_ref().map(f)), &mut buf);
-            set(ui, buf.as_str().into());
-        };
-        let max = |f: &dyn Fn(&HistPoint) -> u32| pts.iter().flatten().map(f).max().unwrap_or(0);
-        line(
-            &|p| p.cpu_avg as f32 / 10_000.0,
-            &MainWindow::set_hist_cpu_avg,
-        );
-        line(
-            &|p| p.cpu_max as f32 / 10_000.0,
-            &MainWindow::set_hist_cpu_max,
-        );
-        let ram = if h.ram_total_mb > 0 {
-            h.ram_total_mb
+    let empty = HQ.with_borrow(|h| h.pts.iter().all(Option::is_none));
+    ui.global::<Hist>().set_status(
+        if empty {
+            tr("Bu aralıkta veri yok", "No data in this range")
         } else {
-            max(&|p| p.ram_mb).max(1)
-        } as f32;
-        line(&|p| p.ram_mb as f32 / ram, &MainWindow::set_hist_ram);
-        let disk = nice_scale(max(&|p| p.disk_r_kbps.max(p.disk_w_kbps))) as f32;
-        line(
-            &|p| p.disk_r_kbps as f32 / disk,
-            &MainWindow::set_hist_disk_r,
-        );
-        line(
-            &|p| p.disk_w_kbps as f32 / disk,
-            &MainWindow::set_hist_disk_w,
-        );
-        let net = nice_scale(max(&|p| p.net_rx_kbps.max(p.net_tx_kbps))) as f32;
-        line(
-            &|p| p.net_rx_kbps as f32 / net,
-            &MainWindow::set_hist_net_rx,
-        );
-        line(
-            &|p| p.net_tx_kbps as f32 / net,
-            &MainWindow::set_hist_net_tx,
-        );
-        // Sıcaklık 0..100 eksende °C (Canlı ile aynı), GPU % aynı eksende
-        let mut temp = |f: &dyn Fn(&lowmon_sensors::log::Rec) -> Option<f32>,
-                        set: &dyn Fn(&MainWindow, slint::SharedString)| {
-            series_path(
-                h.temps
-                    .iter()
-                    .map(|t| t.as_ref().and_then(f).map(|v| v / 100.0)),
-                &mut buf,
-            );
-            set(ui, buf.as_str().into());
+            ""
+        }
+        .into(),
+    );
+    hist_draw(ui, offset);
+}
+
+/// Ölçekler: (RAM MB, disk KB/s, ağ KB/s).
+fn hist_scales(h: &HistRx) -> (f32, f32, f32) {
+    let max = |f: &dyn Fn(&HistPoint) -> u32| h.pts.iter().flatten().map(f).max().unwrap_or(0);
+    let ram = if h.ram_total_mb > 0 {
+        h.ram_total_mb
+    } else {
+        max(&|p| p.ram_mb).max(1)
+    };
+    (
+        ram as f32,
+        nice_scale(max(&|p| p.disk_r_kbps.max(p.disk_w_kbps))) as f32,
+        nice_scale(max(&|p| p.net_rx_kbps.max(p.net_tx_kbps))) as f32,
+    )
+}
+
+/// 6 grafik (yuva 6–11) + alarm bantları + kart metinleri.
+fn hist_draw(ui: &MainWindow, offset: i64) {
+    let bands = HVIEW.get().map(hist_bands).unwrap_or_default();
+    HQ.with_borrow(|h| {
+        let n = h.pts.len();
+        let (ram, disk, net) = hist_scales(h);
+        let x = |i: usize| (i as f32 + 0.5) / n.max(1) as f32;
+        let pt = |i: usize, v: Option<f32>| v.map(|v| (x(i), v));
+        let p = |f: &dyn Fn(&HistPoint) -> f32| -> Vec<chart::Pt> {
+            h.pts
+                .iter()
+                .enumerate()
+                .map(|(i, q)| pt(i, q.as_ref().map(f)))
+                .collect()
         };
-        temp(&|t| t.cpu.avg, &MainWindow::set_hist_cpu_c);
-        temp(&|t| t.gpu_pct.avg, &MainWindow::set_hist_gpu);
-        temp(&|t| t.gpu_c.avg, &MainWindow::set_hist_gpu_c);
-        let disk_max = h
-            .temps
-            .iter()
-            .flatten()
-            .filter_map(|t| t.disk.max)
-            .reduce(f32::max);
-        ui.set_hist_disk_c(
-            disk_max
-                .map_or(String::new(), |v| format!("max {v:.0} °C"))
-                .into(),
-        );
-        ui.set_hist_ram_scale(format!("{:.0} GB", ram / 1024.0).into());
-        ui.set_hist_disk_scale(rate(disk as u32).into());
-        ui.set_hist_net_scale(rate(net as u32).into());
-        ui.set_hist_n(pts.len().max(1) as f32);
-        bump_hover(ui);
-        let to_ms = h.from_ms + h.step_ms * pts.len() as u64;
-        ui.set_hist_range(
-            format!(
-                "{} – {}",
-                fmt_time(h.from_ms, offset),
-                fmt_time(to_ms, offset)
-            )
-            .into(),
-        );
-        let empty = pts.iter().all(Option::is_none);
-        ui.set_hist_status(
-            if empty {
-                tr(
-                    "Veri yok (LowMonitor servisi?)",
-                    "No data (LowMonitor service?)",
-                )
-            } else {
-                ""
+        let t = |f: &dyn Fn(&lowmon_sensors::log::Rec) -> Option<f32>| -> Vec<chart::Pt> {
+            h.temps
+                .iter()
+                .enumerate()
+                .map(|(i, r)| pt(i, r.as_ref().and_then(f)))
+                .collect()
+        };
+        // (yuva sırası, renk, dolgu, noktalar)
+        let lines: Vec<(usize, usize, bool, Vec<chart::Pt>)> = vec![
+            (0, 0, true, p(&|q| q.cpu_avg as f32 / 10_000.0)),
+            (0, 1, false, p(&|q| q.cpu_max as f32 / 10_000.0)),
+            (1, 0, true, t(&|r| r.gpu_pct.avg.map(|v| v / 100.0))),
+            (1, 1, false, t(&|r| r.gpu_pct.max.map(|v| v / 100.0))),
+            (2, 0, true, p(&|q| q.ram_mb as f32 / ram)),
+            (3, 0, true, p(&|q| q.disk_r_kbps as f32 / disk)),
+            (3, 1, false, p(&|q| q.disk_w_kbps as f32 / disk)),
+            (4, 0, true, p(&|q| q.net_rx_kbps as f32 / net)),
+            (4, 1, false, p(&|q| q.net_tx_kbps as f32 / net)),
+            (5, 0, false, t(&|r| r.cpu.avg.map(|v| v / 100.0))),
+            (5, 1, false, t(&|r| r.gpu_c.avg.map(|v| v / 100.0))),
+            (5, 2, false, t(&|r| r.disk.avg.map(|v| v / 100.0))),
+        ];
+        CHARTS.with_borrow_mut(|(slots, _)| {
+            for s in &mut slots[HIST_SLOT0..SLOTS] {
+                s.lines.clear();
+                s.bands.clone_from(&bands);
             }
-            .into(),
-        );
+            for (k, color, fill, pts) in lines {
+                if pts.iter().any(Option::is_some) {
+                    slots[HIST_SLOT0 + k]
+                        .lines
+                        .push(chart::Line { pts, color, fill });
+                }
+            }
+        });
     });
+    let cursor = ui.global::<Hist>().get_cursor();
+    hist_cards(ui, (cursor >= 0.0).then_some(cursor), offset);
+    render_range(ui, HIST_SLOT0..SLOTS);
+}
+
+/// Alarm aralıkları (olay günlüğünden) görünüm içinde x0..x1.
+fn hist_bands(v: histview::View) -> Vec<(f32, f32)> {
+    let span = v.span().max(1) as f32;
+    let now = now_ms();
+    EVLOG.with_borrow(|l| {
+        l.entries()
+            .iter()
+            .filter(|e| e.kind != 2)
+            .filter_map(|e| {
+                let st = e.start_ms.unwrap_or(v.from_ms);
+                let en = e.end_ms.unwrap_or(now);
+                (en > v.from_ms && st < v.to_ms).then(|| {
+                    (
+                        st.saturating_sub(v.from_ms) as f32 / span,
+                        en.saturating_sub(v.from_ms) as f32 / span,
+                    )
+                })
+            })
+            .collect()
+    })
+}
+
+/// Kart metinleri: imleç yoksa tüm aralık (ortalama / en yüksek), varsa imleçteki kova.
+fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
+    let g = ui.global::<Hist>();
+    let cards = HQ.with_borrow(|h| {
+        let n = h.pts.len();
+        if n == 0 {
+            return None;
+        }
+        let range = match cursor {
+            Some(f) => {
+                let i = ((f * n as f32) as usize).min(n - 1);
+                let from = h.from_ms + h.step_ms * i as u64;
+                let end = if h.step_ms < 60_000 { 19 } else { 16 };
+                g.set_cursor_label(
+                    format!(
+                        "{}–{}",
+                        &fmt_time(from, offset)[5..end],
+                        &fmt_time(from + h.step_ms, offset)[11..end]
+                    )
+                    .into(),
+                );
+                i..i + 1
+            }
+            None => 0..n,
+        };
+        let pts = || h.pts[range.clone()].iter().flatten();
+        let recs = || h.temps.get(range.clone()).into_iter().flatten().flatten();
+        let avg = |it: &mut dyn Iterator<Item = f32>| {
+            let (s, c) = it.fold((0.0, 0u32), |(s, c), v| (s + v, c + 1));
+            (c > 0).then(|| s / c as f32)
+        };
+        let mx = |it: &mut dyn Iterator<Item = f32>| it.reduce(f32::max);
+        let pct = |v: Option<f32>| v.map(|v| format!("{v:.0} %")).unwrap_or_default();
+        let c = |v: Option<f32>| v.map(|v| format!("{v:.0} °C"));
+        let (avg_s, max_s) = (tr("Ort.", "Avg"), tr("En yüksek", "Max"));
+        let ln = |a: &str, v: String| if v.is_empty() { v } else { format!("{a} {v}") };
+        let cpu_avg = avg(&mut pts().map(|p| p.cpu_avg as f32 / 100.0));
+        let cpu_max = mx(&mut pts().map(|p| p.cpu_max as f32 / 100.0));
+        let gpu_avg = avg(&mut recs().filter_map(|r| r.gpu_pct.avg));
+        let gpu_max = mx(&mut recs().filter_map(|r| r.gpu_pct.max));
+        let ram_avg = avg(&mut pts().map(|p| p.ram_mb as f32 / 1024.0));
+        let ram_max = mx(&mut pts().map(|p| p.ram_mb as f32 / 1024.0));
+        let rk = |v: Option<f32>| v.map(|v| rate(v as u32)).unwrap_or_default();
+        let dr = avg(&mut pts().map(|p| p.disk_r_kbps as f32));
+        let dw = avg(&mut pts().map(|p| p.disk_w_kbps as f32));
+        let rx = avg(&mut pts().map(|p| p.net_rx_kbps as f32));
+        let tx = avg(&mut pts().map(|p| p.net_tx_kbps as f32));
+        let sum = |a: Option<f32>, b: Option<f32>| a.zip(b).map(|(a, b)| a + b);
+        let cpu_c = avg(&mut recs().filter_map(|r| r.cpu.avg));
+        let gpu_c = avg(&mut recs().filter_map(|r| r.gpu_c.avg));
+        let disk_c = avg(&mut recs().filter_map(|r| r.disk.avg));
+        let hottest = mx(&mut recs()
+            .flat_map(|r| [r.cpu.max, r.gpu_c.max, r.disk.max])
+            .flatten());
+        let (_, disk, net) = hist_scales(h);
+        let gb = |v: Option<f32>| v.map(|v| format!("{v:.1} GB")).unwrap_or_default();
+        Some([
+            MetricData {
+                label: "CPU".into(),
+                value: pct(cpu_avg).into(),
+                l0: ln(avg_s, pct(cpu_avg)).into(),
+                l1: ln(max_s, pct(cpu_max)).into(),
+                ..Default::default()
+            },
+            MetricData {
+                label: "GPU".into(),
+                value: pct(gpu_avg).into(),
+                l0: ln(avg_s, pct(gpu_avg)).into(),
+                l1: ln(max_s, pct(gpu_max)).into(),
+                ..Default::default()
+            },
+            MetricData {
+                label: tr("Bellek", "Memory").into(),
+                value: gb(ram_avg).into(),
+                l0: ln(max_s, gb(ram_max)).into(),
+                scale: format!("{:.0} GB", hist_scales(h).0 / 1024.0).into(),
+                ..Default::default()
+            },
+            MetricData {
+                label: tr("Disk", "Disk").into(),
+                value: rk(sum(dr, dw)).into(),
+                l0: ln(tr("Okuma", "Read"), rk(dr)).into(),
+                l1: ln(tr("Yazma", "Write"), rk(dw)).into(),
+                scale: rate(disk as u32).into(),
+                ..Default::default()
+            },
+            MetricData {
+                label: tr("Ağ", "Network").into(),
+                value: rk(sum(rx, tx)).into(),
+                l0: ln("↓", rk(rx)).into(),
+                l1: ln("↑", rk(tx)).into(),
+                scale: rate(net as u32).into(),
+                ..Default::default()
+            },
+            MetricData {
+                label: tr("Sıcaklık", "Temperature").into(),
+                value: c(hottest)
+                    .map(|v| format!("{max_s} {v}"))
+                    .unwrap_or_default()
+                    .into(),
+                l0: c(cpu_c)
+                    .map(|v| format!("CPU {v}"))
+                    .unwrap_or_default()
+                    .into(),
+                l1: c(gpu_c)
+                    .map(|v| format!("GPU {v}"))
+                    .unwrap_or_default()
+                    .into(),
+                l2: c(disk_c)
+                    .map(|v| format!("Disk {v}"))
+                    .unwrap_or_default()
+                    .into(),
+                ..Default::default()
+            },
+        ])
+    });
+    let model = g.get_cards();
+    for (i, card) in cards.into_iter().flatten().enumerate() {
+        if model.row_data(i).as_ref() != Some(&card) {
+            model.set_row_data(i, card);
+        }
+    }
 }
 
 fn unix_now() -> i64 {
@@ -1049,13 +1277,13 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
         c(*t).map(|v| format!("{n} {v}")).unwrap_or_default()
     };
     let cards = [
-        LiveCard {
+        MetricData {
             label: "CPU".into(),
             value: pct(m.cpu as f32 / 10_000.0).into(),
             l0: format!("{} {}", m.cores.len(), tr("çekirdek", "cores")).into(),
             ..Default::default()
         },
-        LiveCard {
+        MetricData {
             label: "GPU".into(),
             value: sens
                 .gpu_pct
@@ -1064,13 +1292,13 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
                 .into(),
             ..Default::default()
         },
-        LiveCard {
+        MetricData {
             label: tr("Bellek", "Memory").into(),
             value: pct(ram).into(),
             l0: format!("{} / {} GB", gb(m.ram_used_mb), gb(m.ram_total_mb)).into(),
             ..Default::default()
         },
-        LiveCard {
+        MetricData {
             label: tr("Disk", "Disk").into(),
             value: rate(m.disk_r_kbps.saturating_add(m.disk_w_kbps)).into(),
             l0: format!("{} {}", tr("Okuma", "Read"), rate(m.disk_r_kbps)).into(),
@@ -1078,7 +1306,7 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
             scale: rate(disk as u32).into(),
             ..Default::default()
         },
-        LiveCard {
+        MetricData {
             label: tr("Ağ", "Network").into(),
             value: rate(m.net_rx_kbps.saturating_add(m.net_tx_kbps)).into(),
             l0: format!("↓ {}", rate(m.net_rx_kbps)).into(),
@@ -1086,7 +1314,7 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
             scale: rate(net as u32).into(),
             ..Default::default()
         },
-        LiveCard {
+        MetricData {
             label: tr("Sıcaklık", "Temperature").into(),
             value: c(hottest).unwrap_or_default().into(),
             l0: tl(0).into(),
@@ -1103,16 +1331,16 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
         }
     }
     if ui.get_tab() == 0 {
-        render_all(ui);
+        render_range(ui, 0..LIVE_SLOTS);
     }
     bump_hover(ui);
 }
 
 /// Grafik yuvalarını kurar: görüntü modeli, kart modeli, boyut / tema kancaları.
 fn charts_init(ui: &MainWindow) {
-    let img = Rc::new(VecModel::from(vec![slint::Image::default(); LIVE_SLOTS]));
+    let img = Rc::new(VecModel::from(vec![slint::Image::default(); SLOTS]));
     ui.global::<Charts>().set_img(ModelRc::from(img));
-    let cards = Rc::new(VecModel::from(vec![LiveCard::default(); LIVE_SLOTS]));
+    let cards = Rc::new(VecModel::from(vec![MetricData::default(); LIVE_SLOTS]));
     ui.global::<Live>().set_cards(ModelRc::from(cards));
     let w = ui.as_weak();
     ui.global::<Charts>().on_resize(move |slot, width, height| {
@@ -1131,7 +1359,7 @@ fn charts_init(ui: &MainWindow) {
     ui.global::<Charts>().on_restyle(move || {
         if let Some(ui) = w.upgrade() {
             restyle(&ui);
-            render_all(&ui);
+            render_range(&ui, 0..SLOTS);
         }
     });
     restyle(ui);
@@ -1147,6 +1375,7 @@ fn restyle(ui: &MainWindow) {
         } else {
             [0, 0, 0, 20]
         },
+        band: rgba(t.get_warn().with_alpha(0.15)),
         series: [
             rgba(t.get_series0().color()),
             rgba(t.get_series1()),
@@ -1163,8 +1392,8 @@ fn render_slot(ui: &MainWindow, i: usize) {
     }
 }
 
-fn render_all(ui: &MainWindow) {
-    for i in 0..LIVE_SLOTS {
+fn render_range(ui: &MainWindow, r: std::ops::Range<usize>) {
+    for i in r {
         render_slot(ui, i);
     }
 }
@@ -1362,65 +1591,14 @@ fn hover_text(kind: i32, frac: f32, offset: i64) -> String {
             format!("{}\n{v}", &fmt_time(s.ts_s * 1000, offset)[11..])
         });
     }
-    HQ.with(|h| {
-        let h = h.borrow();
-        let n = h.pts.len();
-        if n == 0 {
-            return String::new();
-        }
-        // Kova i, viewbox'ta x = i (genişlik n)
-        let i = ((frac * n as f32) as usize).min(n - 1);
-        let Some(p) = &h.pts[i] else {
-            return String::new();
-        };
-        let from = h.from_ms + h.step_ms * i as u64;
-        let t = h.temps.get(i).copied().flatten();
-        // "  52 °C (max 61)"
-        let c = |f: fn(&lowmon_sensors::log::Rec) -> lowmon_sensors::log::Agg| {
-            let a = t.as_ref().map(f).unwrap_or_default();
-            match (a.avg, a.max) {
-                (Some(v), Some(m)) => format!("  {v:.0} °C ({} {m:.0})", tr("en yüksek", "max")),
-                _ => String::new(),
-            }
-        };
-        let v = match kind {
-            10 => format!(
-                "{} {}  {} {}{}",
-                tr("ort.", "avg"),
-                pct(p.cpu_avg as f32 / 10_000.0),
-                tr("en yüksek", "max"),
-                pct(p.cpu_max as f32 / 10_000.0),
-                c(|r| r.cpu)
-            ),
-            11 => format!("{:.1} GB", p.ram_mb as f32 / 1024.0),
-            12 => format!(
-                "R {}  W {}{}",
-                rate(p.disk_r_kbps),
-                rate(p.disk_w_kbps),
-                c(|r| r.disk)
-            ),
-            14 => format!(
-                "{}{}",
-                t.and_then(|t| t.gpu_pct.avg)
-                    .map_or("—".into(), |v| format!("{v:.0} %")),
-                c(|r| r.gpu_c)
-            ),
-            _ => format!("↑: {}  ↓: {}", rate(p.net_tx_kbps), rate(p.net_rx_kbps)),
-        };
-        // "11-17 14:32–14:33": tarih 7 g aralığında gerekli; dakikadan kısa kovada saniye de
-        let end = if h.step_ms < 60_000 { 19 } else { 16 };
-        format!(
-            "{}–{}\n{v}",
-            &fmt_time(from, offset)[5..end],
-            &fmt_time(from + h.step_ms, offset)[11..end]
-        )
-    })
+    String::new()
 }
 
 fn clear_graphs(ui: &MainWindow) {
     HIST.with(|h| h.borrow_mut().0.clear());
-    CHARTS.with_borrow_mut(|(slots, _)| slots.iter_mut().for_each(|s| s.lines.clear()));
-    render_all(ui);
+    CHARTS
+        .with_borrow_mut(|(slots, _)| slots[..LIVE_SLOTS].iter_mut().for_each(|s| s.lines.clear()));
+    render_range(ui, 0..LIVE_SLOTS);
 }
 
 /// Taskbar ile aynı biçim ("22.6 KB/s").

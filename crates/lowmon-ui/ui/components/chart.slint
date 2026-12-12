@@ -16,12 +16,18 @@ export global Charts {
     callback resize(int, int, int);
     // Tema / vurgu rengi değişti → tüm yuvalar yeniden çizilir
     callback restyle();
+    // Ortak imleç (Geçmiş): fare yuvada x oranında; -1 = çıktı
+    callback cursor-moved(int, float);
+    // Tekerlek: yuva, x oranı, dikey adım (+ yukarı) → aralık yakınlaştırma
+    callback wheel(int, float, float);
 }
 
 export component Chart inherits Rectangle {
     in property <int> slot;
     in property <int> kind: -1; // hover sorgusu; -1 = hover yok
     in property <string> scale; // sol üst ölçek etiketi; "" = yok
+    in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
+    in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
     changed width => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
     changed height => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
     init => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
@@ -38,7 +44,30 @@ export component Chart inherits Rectangle {
         color: Theme.dim;
         font-size: 11px;
     }
-    ta := TouchArea { }
+    ta := TouchArea {
+        changed mouse-x => {
+            if root.track && self.has-hover {
+                Charts.cursor-moved(root.slot, clamp(self.mouse-x / max(1px, root.width), 0, 1));
+            }
+        }
+        changed has-hover => {
+            if root.track && !self.has-hover {
+                Charts.cursor-moved(root.slot, -1);
+            }
+        }
+        scroll-event(e) => {
+            if !root.track || e.delta-y == 0 {
+                return reject;
+            }
+            Charts.wheel(root.slot, clamp(self.mouse-x / max(1px, root.width), 0, 1), e.delta-y / 1px);
+            accept
+        }
+    }
+    if root.cursor >= 0: Rectangle {
+        x: clamp(root.cursor * root.width, 0, root.width - 1px);
+        width: 1px;
+        background: Theme.dim;
+    }
     if root.kind >= 0 && ta.has-hover: Rectangle {
         x: clamp(ta.mouse-x, 0, root.width - 1px);
         width: 1px;

@@ -1,84 +1,23 @@
 // Canlı sekmesi (ADR-0054): 2 × 3 kart, her kartta son 5 dk grafiği (yuva 0–5 = hover kind 0–5).
 // Kartlar sabit (tekrarlayıcı yok): Rust her saniye yalnız satır verisini yazar, bileşen yeniden kurulmaz.
 import { Theme } from "../theme.slint";
-import { Chart } from "../components/chart.slint";
-
-// l0–l2: lejant (seri 0–2 renginde nokta + metin); "" = yok. scale: grafik ölçeği (disk / ağ).
-export struct LiveCard { label: string, value: string, l0: string, l1: string, l2: string, scale: string }
+import { MetricCard, MetricData } from "../components/card.slint";
 
 export global Live {
-    in property <[LiveCard]> cards: [{}, {}, {}, {}, {}, {}];
-}
-
-component Legend inherits HorizontalLayout {
-    in property <string> text;
-    in property <brush> color;
-    spacing: 6px;
-    Rectangle {
-        width: 8px;
-        height: 8px;
-        y: (parent.height - self.height) / 2;
-        border-radius: 4px;
-        background: root.color;
-    }
-    Text { text: root.text; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
-}
-
-component Card inherits Rectangle {
-    in property <int> slot;
-    in property <bool> live;
-    property <LiveCard> c: Live.cards[root.slot];
-    background: Theme.surface;
-    border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: Theme.stroke;
-    // Eşit genişlik: metin uzunluğu kartı büyütmesin
-    preferred-width: 0px;
-    min-width: 0px;
-    min-height: 150px;
-    horizontal-stretch: 1;
-    vertical-stretch: 1;
-    VerticalLayout {
-        padding: 16px;
-        padding-bottom: 12px;
-        spacing: 4px;
-        Text { text: root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
-        Text {
-            text: root.live && root.c.value != "" ? root.c.value : "—";
-            color: root.live ? Theme.text : Theme.disabled;
-            font-size: 26px;
-            font-weight: 600;
-            overflow: elide;
-        }
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            height: 18px;
-            if root.c.l0 != "": Legend { text: root.c.l0; color: Theme.series0; }
-            if root.c.l1 != "": Legend { text: root.c.l1; color: Theme.series1; }
-            if root.c.l2 != "": Legend { text: root.c.l2; color: Theme.series2; }
-        }
-        Chart {
-            slot: root.slot;
-            kind: root.slot;
-            scale: root.c.scale;
-            vertical-stretch: 1;
-            min-height: 60px;
-        }
-    }
+    in property <[MetricData]> cards: [{}, {}, {}, {}, {}, {}];
 }
 
 export component LivePage inherits GridLayout {
     in property <bool> live;
     spacing: Theme.gap;
     Row {
-        Card { slot: 0; live: root.live; }
-        Card { slot: 1; live: root.live; }
-        Card { slot: 2; live: root.live; }
+        MetricCard { c: Live.cards[0]; slot: 0; kind: 0; live: root.live; }
+        MetricCard { c: Live.cards[1]; slot: 1; kind: 1; live: root.live; }
+        MetricCard { c: Live.cards[2]; slot: 2; kind: 2; live: root.live; }
     }
     Row {
-        Card { slot: 3; live: root.live; }
-        Card { slot: 4; live: root.live; }
-        Card { slot: 5; live: root.live; }
+        MetricCard { c: Live.cards[3]; slot: 3; kind: 3; live: root.live; }
+        MetricCard { c: Live.cards[4]; slot: 4; kind: 4; live: root.live; }
+        MetricCard { c: Live.cards[5]; slot: 5; kind: 5; live: root.live; }
     }
 }

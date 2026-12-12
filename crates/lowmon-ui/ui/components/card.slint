@@ -1,0 +1,69 @@
+// Metrik kartı (ADR-0054): başlık, büyük değer, lejant, grafik. Canlı ve Geçmiş ortak.
+import { Theme } from "../theme.slint";
+import { Chart } from "chart.slint";
+
+// l0–l2: lejant (seri 0–2 renginde nokta + metin); "" = yok. scale: grafik ölçeği (disk / ağ).
+export struct MetricData { label: string, value: string, l0: string, l1: string, l2: string, scale: string }
+
+component Legend inherits HorizontalLayout {
+    in property <string> text;
+    in property <brush> color;
+    spacing: 6px;
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 4px;
+        background: root.color;
+    }
+    Text { text: root.text; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
+}
+
+export component MetricCard inherits Rectangle {
+    in property <MetricData> c;
+    in property <int> slot; // grafik yuvası
+    in property <int> kind: -1; // hover kutucuğu (Canlı); -1 = yok
+    in property <bool> live: true; // false → değer "—", gri
+    in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
+    in property <float> cursor: -1;
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    // Eşit genişlik: metin uzunluğu kartı büyütmesin
+    preferred-width: 0px;
+    min-width: 0px;
+    min-height: 150px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    VerticalLayout {
+        padding: 16px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        Text { text: root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+        Text {
+            text: root.live && root.c.value != "" ? root.c.value : "—";
+            color: root.live ? Theme.text : Theme.disabled;
+            font-size: 26px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            height: 18px;
+            if root.c.l0 != "": Legend { text: root.c.l0; color: Theme.series0; }
+            if root.c.l1 != "": Legend { text: root.c.l1; color: Theme.series1; }
+            if root.c.l2 != "": Legend { text: root.c.l2; color: Theme.series2; }
+        }
+        Chart {
+            slot: root.slot;
+            kind: root.kind;
+            scale: root.c.scale;
+            track: root.track;
+            cursor: root.cursor;
+            vertical-stretch: 1;
+            min-height: 60px;
+        }
+    }
+}
