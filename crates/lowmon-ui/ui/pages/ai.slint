@@ -1,4 +1,4 @@
-// AI sekmesi (ADR-0054): limit göstergeleri + yakım hızı, limit grafiği (tiny-skia, yuva 13), model başına token sayacı,
+// AI sekmesi (ADR-0054): token harcaması (bugün / hafta / hız), zamana göre yığılmış sütun (tiny-skia, yuva 13), model başına token,
 // araç grubu dökümü, proje özeti (tıkla → oturumlar süzülür). Veri dosyalardan (sekme açılınca / Yenile), timer yok.
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
@@ -6,16 +6,16 @@ import { Lang } from "../lang.slint";
 import { Chart } from "../components/chart.slint";
 import { Chip, IconButton } from "../components/controls.slint";
 
-// level: 0 normal, 1 uyarı, 2 kritik, 3 eski veri
-export struct AiGauge { label: string, value: string, frac: float, level: int, reset: string, rate: string }
+export struct AiStat { label: string, value: string, note: string }
 export struct ModelRow { name: string, requests: string, tokens: string, detail: string, fill: float }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
 export struct ProjRow { name: string, sessions: string, requests: string, tokens: string, pct: string, fill: float, selected: bool }
 export struct SessRow { end: string, project: string, requests: string, tokens: string, top: string }
 
 export global Ai {
-    in property <[AiGauge]> gauges: [{}, {}];
-    in property <bool> has-gauges;
+    in property <[AiStat]> stats;
+    in property <[string]> legend; // grafik serileri (model adları)
+    in property <string> scale; // grafik üst sınırı
     in-out property <int> view: 2; // 0 Son oturum, 1 Bugün, 2 Bu hafta
     in property <string> status;
     in property <string> sub;
@@ -61,15 +61,12 @@ component Bar inherits Rectangle {
     }
 }
 
-component Gauge inherits Card {
-    in property <AiGauge> g;
-    property <brush> tone: g.level == 2 ? Theme.critical : g.level == 1 ? Theme.caution : g.level == 3 ? Theme.disabled : Theme.accent;
-    title: g.label;
-    note: g.reset;
+component Stat inherits Card {
+    in property <AiStat> st;
+    title: st.label;
     horizontal-stretch: 1;
-    Text { text: root.g.value; color: root.g.level == 3 ? Theme.dim : Theme.text; font-size: 28px; font-weight: 600; }
-    Bar { frac: root.g.frac; fill: root.tone; height: 6px; }
-    Text { text: root.g.rate; color: root.g.level >= 1 && root.g.level <= 2 ? root.tone : Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+    Text { text: root.st.value != "" ? root.st.value : "—"; color: Theme.text; font-size: 28px; font-weight: 600; }
+    Text { text: root.st.note; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
 }
 
 component Head inherits Text {
@@ -82,10 +79,9 @@ export component AiPage inherits ScrollView {
     VerticalLayout {
         spacing: 12px;
         padding-right: 12px; // kaydırma çubuğu payı
-        if Ai.has-gauges: HorizontalLayout {
+        HorizontalLayout {
             spacing: Theme.gap;
-            Gauge { g: Ai.gauges[0]; }
-            Gauge { g: Ai.gauges[1]; }
+            for st in Ai.stats: Stat { st: st; }
         }
         HorizontalLayout {
             spacing: Theme.gap;
@@ -109,18 +105,19 @@ export component AiPage inherits ScrollView {
             IconButton { icon: "\u{E72C}"; tip: Lang.t("Yenile", "Refresh"); clicked => { Ai.report(true); } }
         }
         Card {
-            title: Lang.t("Limit %", "Limit %");
+            title: Lang.t("Token harcaması", "Token spend");
+            note: Lang.t("efektif token · ", "effective tokens · ") + (Ai.view == 0 ? Lang.t("10 dk sütun", "10 min bars") : Ai.view == 1 ? Lang.t("saatlik", "hourly") : Lang.t("günlük", "daily"));
             HorizontalLayout {
                 spacing: 12px;
                 alignment: start;
                 height: 16px;
-                for l[i] in [Lang.t("Oturum (5 sa)", "Session (5 h)"), Lang.t("Hafta", "Week")]: HorizontalLayout {
+                for l[i] in Ai.legend: HorizontalLayout {
                     spacing: 6px;
-                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: i == 0 ? Theme.series0 : Theme.series1; }
+                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: i == 0 ? Theme.series0 : i == 1 ? Theme.series1 : Theme.series2; }
                     Text { text: l; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
                 }
             }
-            Chart { slot: 13; kind: 20; scale: "100 %"; height: 160px; }
+            Chart { slot: 13; kind: 20; scale: Ai.scale; height: 160px; }
         }
         HorizontalLayout {
             spacing: Theme.gap;

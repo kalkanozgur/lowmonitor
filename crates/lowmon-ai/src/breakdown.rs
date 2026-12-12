@@ -156,6 +156,30 @@ pub fn merge_models<'a>(parts: impl IntoIterator<Item = &'a ModelUse>) -> Vec<Mo
     out
 }
 
+/// Zaman kovası (`BUCKET_SEC`): model başına efektif token (grafik + hız).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spend {
+    /// Kova başlangıcı, Unix s (`BUCKET_SEC` katı)
+    pub at: i64,
+    pub model: String,
+    pub effective: f64,
+}
+
+pub const BUCKET_SEC: i64 = 600;
+
+/// (kova, model) toplar; zamana göre artan.
+pub fn merge_spend<'a>(parts: impl IntoIterator<Item = &'a Spend>) -> Vec<Spend> {
+    let mut out: Vec<Spend> = Vec::new();
+    for p in parts {
+        match out.iter_mut().find(|o| o.at == p.at && o.model == p.model) {
+            Some(o) => o.effective += p.effective,
+            None => out.push(p.clone()),
+        }
+    }
+    out.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.model.cmp(&b.model)));
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub session_id: String,
@@ -169,6 +193,8 @@ pub struct Session {
     pub groups: Vec<GroupCost>,
     /// Model başına ham token (subagent'lar dahil), büyükten küçüğe; eski özetlerde boş.
     pub models: Vec<ModelUse>,
+    /// 10 dk kovalarında efektif token (subagent dahil); eski özetlerde boş.
+    pub spend: Vec<Spend>,
 }
 
 fn text_tokens(s: Span) -> f64 {
@@ -201,6 +227,8 @@ fn content_tokens(doc: &[u8], content: Span) -> f64 {
 struct Pending {
     id: String,
     model: String,
+    /// İsteğin ilk satırının zamanı (Unix s)
+    ts: Option<i64>,
     input: f64,
     cache_read: f64,
     cache_write: f64,
@@ -224,6 +252,8 @@ pub struct Analyzer {
     /// tool_use id → grup
     tool_groups: HashMap<String, usize>,
     meta: Session,
+    /// Son satırın zamanı
+    last_ts: Option<i64>,
 }
 
 impl Default for Analyzer {
@@ -237,6 +267,7 @@ impl Default for Analyzer {
             pending: None,
             tool_groups: HashMap::new(),
             meta: Session::default(),
+            last_ts: None,
         };
         a.group_index(INSTRUCTIONS); // 0: sabit tabanı alır
         a.group_index(CONVERSATION); // 1
@@ -272,6 +303,7 @@ impl Analyzer {
         if let Some(t) = str_member(line, root, "timestamp").and_then(|s| parse_iso8601(&s)) {
             self.meta.started_at = Some(self.meta.started_at.map_or(t, |s| s.min(t)));
             self.meta.ended_at = Some(self.meta.ended_at.map_or(t, |e| e.max(t)));
+            self.last_ts = Some(t);
         }
         let Some(msg) = json::member(line, root, "message").filter(|&m| json::is_object(line, m))
         else {
@@ -313,6 +345,7 @@ impl Analyzer {
             self.pending = Some(Pending {
                 id,
                 model: str_member(line, msg, "model").unwrap_or_default(),
+                ts: self.last_ts,
                 input: 0.0,
                 cache_read: 0.0,
                 cache_write: 0.0,
@@ -414,6 +447,16 @@ impl Analyzer {
         self.meta.request_count += 1;
         self.meta.total_effective += eff_in + eff_out;
         // "<synthetic>" = istemcinin ürettiği yer tutucu, gerçek istek değil
+        if let Some(ts) = p.ts
+            && !p.model.is_empty()
+            && !p.model.starts_with('<')
+        {
+            self.meta.spend = merge_spend(self.meta.spend.iter().chain([&Spend {
+                at: ts - ts.rem_euclid(BUCKET_SEC),
+                model: p.model.clone(),
+                effective: eff_in + eff_out,
+            }]));
+        }
         if !p.model.is_empty() && !p.model.starts_with('<') {
             self.meta.models = merge_models(self.meta.models.iter().chain([&ModelUse {
                 model: p.model,
@@ -432,6 +475,7 @@ impl Analyzer {
         self.cost[g] += sub.total_effective;
         self.meta.total_effective += sub.total_effective;
         self.meta.models = merge_models(self.meta.models.iter().chain(&sub.models));
+        self.meta.spend = merge_spend(self.meta.spend.iter().chain(&sub.spend));
     }
 
     pub fn finish(mut self) -> Session {
@@ -496,8 +540,14 @@ pub fn to_summary_json(r: &Session) -> String {
             )
         })
         .collect();
+    // [kova, "model", efektif]
+    let spend: Vec<String> = r
+        .spend
+        .iter()
+        .map(|b| format!("[{},{},{:.0}]", b.at, json::quote(&b.model), b.effective))
+        .collect();
     format!(
-        "{{\"session\":{},\"proje\":{},\"baslangic\":{},\"bitis\":{},\"istek_sayisi\":{},\"toplam_efektif\":{:.1},\"gruplar\":[{}],\"modeller\":[{}]}}",
+        "{{\"session\":{},\"proje\":{},\"baslangic\":{},\"bitis\":{},\"istek_sayisi\":{},\"toplam_efektif\":{:.1},\"gruplar\":[{}],\"modeller\":[{}],\"harcama\":[{}]}}",
         json::quote(&r.session_id),
         json::quote(&r.project),
         time(r.started_at),
@@ -505,7 +555,8 @@ pub fn to_summary_json(r: &Session) -> String {
         r.request_count,
         r.total_effective,
         groups.join(","),
-        models.join(",")
+        models.join(","),
+        spend.join(",")
     )
 }
 
@@ -542,6 +593,30 @@ pub fn parse_summary_json(doc: &[u8]) -> Option<Session> {
                         output: num_member(doc, m, "cikti"),
                     })
                     .filter(|m| !m.model.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        spend: json::member(doc, root, "harcama")
+            .filter(|&m| json::is_array(doc, m))
+            .map(|arr| {
+                json::elements(doc, arr)
+                    .filter_map(|b| {
+                        let v: Vec<Span> = json::elements(doc, b).collect();
+                        let [at, model, eff] = v.as_slice() else {
+                            return None;
+                        };
+                        Some(Spend {
+                            at: std::str::from_utf8(&doc[at.begin..at.end])
+                                .ok()?
+                                .parse()
+                                .ok()?,
+                            model: json::as_string(doc, *model)?,
+                            effective: std::str::from_utf8(&doc[eff.begin..eff.end])
+                                .ok()?
+                                .parse()
+                                .ok()?,
+                        })
+                    })
                     .collect()
             })
             .unwrap_or_default(),
@@ -704,6 +779,42 @@ mod tests {
         assert_eq!((haiku.requests, haiku.output), (3, 5.0));
         let back = parse_summary_json(to_summary_json(&r).as_bytes()).unwrap();
         assert_eq!(back.models, r.models);
+        assert!(r.spend.is_empty()); // satırlarda zaman yok → kova yok
+    }
+
+    #[test]
+    fn spend_buckets() {
+        let mut a = Analyzer::default();
+        let line = |id: &str, ts: &str, model: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"{ts}","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}},"content":[]}}}}"#
+            )
+        };
+        for l in [
+            line("a", "2026-10-30T18:00:05Z", "opus"),
+            line("b", "2026-10-30T18:09:59Z", "opus"),
+            line("c", "2026-10-30T18:10:00Z", "opus"),
+            line("d", "2026-10-30T18:10:30Z", "haiku"),
+        ] {
+            a.feed_line(l.as_bytes());
+        }
+        let r = a.finish();
+        let t0 = parse_iso8601("2026-10-30T18:00:00Z").unwrap();
+        let got: Vec<(i64, &str, f64)> = r
+            .spend
+            .iter()
+            .map(|b| (b.at - t0, b.model.as_str(), b.effective))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, "opus", 200.0),
+                (600, "haiku", 100.0),
+                (600, "opus", 100.0)
+            ]
+        );
+        let back = parse_summary_json(to_summary_json(&r).as_bytes()).unwrap();
+        assert_eq!(back.spend, r.spend);
     }
 
     #[test]

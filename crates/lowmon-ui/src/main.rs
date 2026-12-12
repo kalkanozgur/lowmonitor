@@ -1292,7 +1292,6 @@ fn unix_now() -> i64 {
 fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
     let Some(a) = a else {
         ui.set_ai_state(2);
-        aitab::live(ui, None);
         return;
     };
     ui.set_ai_state(1);
@@ -1321,7 +1320,6 @@ fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
         a.source.clone()
     };
     ui.set_ai_note(note.into());
-    aitab::live(ui, Some(a));
 }
 
 /// "Oturum %33 · 4s16dk" (taskbar ile aynı biçim).

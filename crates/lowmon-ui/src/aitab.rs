@@ -1,21 +1,23 @@
-//! AI sekmesi (ADR-0032 Faz 5, ADR-0054): limit göstergeleri + yakım hızı, limit grafiği, model / araç grubu /
+//! AI sekmesi (ADR-0032 Faz 5, ADR-0054): token harcaması (bugün / hafta / hız), zamana göre sütun grafiği, model / araç grubu /
 //! proje özeti, oturum tablosu. Rapor `lowmon_ai::report` (dosyalardan, arka iş parçacığında);
 //! görünüm / proje değişimi yalnız yeniden çizer.
 use crate::{
-    AI_SLOT, Ai, AiGauge, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, SessRow, chart,
-    fmt_time, render_slot, unix_now,
+    AI_SLOT, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, SessRow, fmt_time,
+    render_slot, unix_now,
 };
-use lowdeck_proto::{AiUsage, AiWindow};
-use lowmon_ai::breakdown::{Session, group_label};
+use lowmon_ai::breakdown::{Session, Spend, group_label};
 use lowmon_ai::report::{self, Data, View, format_tokens};
-use lowmon_ai::text::{Lang, lang, pct, remaining, tr};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use lowmon_ai::text::{Lang, lang, tr};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
+
+/// Sütun: başlangıç (Unix s), genişlik (s), model başına efektif token.
+type Column = (i64, i64, Vec<(String, f64)>);
 
 thread_local! {
     static DATA: RefCell<Option<Data>> = const { RefCell::new(None) };
-    /// Son canlı limit verisi (göstergeler).
-    static LIVE: RefCell<Option<AiUsage>> = const { RefCell::new(None) };
+    /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
+    static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// Son çizilen grafik aralığı (unix s); hover bunu kullanır.
     static RANGE: Cell<(i64, i64)> = const { Cell::new((0, 0)) };
@@ -23,7 +25,6 @@ thread_local! {
 
 pub fn init(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Ai>();
-    g.set_gauges(ModelRc::new(VecModel::from(vec![AiGauge::default(); 2])));
     let w = ui.as_weak();
     g.on_report(move |rebuild| {
         let Some(ui) = w.upgrade() else { return };
@@ -57,12 +58,6 @@ pub fn refresh(ui: &MainWindow, offset: i64) {
             render(&ui, offset);
         });
     });
-}
-
-/// Canlı limit verisi geldi (tray, ≈ dakikada bir).
-pub fn live(ui: &MainWindow, a: Option<&AiUsage>) {
-    LIVE.set(a.cloned());
-    gauges(ui);
 }
 
 /// "%47,7" / "47.7%"
@@ -99,114 +94,169 @@ fn model_name(m: &str) -> &str {
     }
 }
 
-/// Hız metni: "Hız %12/sa · ~2s10dk'da dolar" / "sıfırlanmadan dolmaz"; veri azsa "".
-fn rate_text(w: &AiWindow, rate: Option<f64>, now: i64) -> String {
-    let Some(r) = rate else { return String::new() };
-    let head = format!("{} {}/{}", tr("Hız", "Rate"), pct(lang(), r), tr("sa", "h"));
-    let used = w.pct as f64 / 10.0;
-    if r < 0.5 || used >= 100.0 {
-        return format!("{head} · {}", tr("sabit", "flat"));
+/// Model başına toplam, büyükten küçüğe.
+fn by_model<'a>(spend: impl Iterator<Item = &'a Spend>) -> Vec<(String, f64)> {
+    let mut by: Vec<(String, f64)> = Vec::new();
+    for b in spend {
+        let name = model_name(&b.model);
+        match by.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) => *v += b.effective,
+            None => by.push((name.to_string(), b.effective)),
+        }
     }
-    let eta = ((100.0 - used) / r * 3600.0) as i64;
-    let left = w.resets_at as i64 - now;
-    if w.resets_at > 0 && eta >= left {
-        format!(
-            "{head} · {}",
-            tr("sıfırlanmadan dolmaz", "won't fill before reset")
-        )
-    } else {
-        format!(
-            "{head} · ~{} {}",
-            remaining(lang(), eta),
-            tr("içinde dolar", "to full")
-        )
-    }
+    by.sort_by(|a, b| b.1.total_cmp(&a.1));
+    by
 }
 
-fn gauges(ui: &MainWindow) {
-    let g = ui.global::<Ai>();
-    let now = unix_now();
-    LIVE.with_borrow(|a| {
-        let Some(a) = a else {
-            g.set_has_gauges(false);
-            return;
-        };
-        let samples =
-            DATA.with_borrow(|d| d.as_ref().map(|d| d.samples.clone()).unwrap_or_default());
-        let one = |label: &str, w: &Option<AiWindow>, pick: fn(&report::Sample) -> Option<f64>| {
-            let Some(w) = w else {
-                return AiGauge {
-                    label: label.into(),
-                    value: "—".into(),
-                    ..Default::default()
-                };
-            };
-            AiGauge {
-                label: label.into(),
-                value: pct(lang(), w.pct as f64 / 10.0).into(),
-                frac: w.pct as f32 / 1000.0,
-                level: if a.stale { 3 } else { w.level.min(2) as i32 },
-                reset: if w.resets_at == 0 {
-                    "".into()
-                } else {
-                    format!(
-                        "{} {}",
-                        tr("Sıfırlanma", "Resets in"),
-                        remaining(lang(), w.resets_at as i64 - now)
-                    )
-                    .into()
-                },
-                rate: rate_text(w, report::burn_rate(&samples, now, pick), now).into(),
-            }
-        };
-        let m = g.get_gauges();
-        m.set_row_data(
-            0,
-            one(tr("Oturum (5 sa)", "Session (5 h)"), &a.session, |s| {
-                s.session_pct
-            }),
-        );
-        m.set_row_data(1, one(tr("Hafta", "Week"), &a.week, |s| s.week_pct));
-        g.set_has_gauges(true);
-    });
-}
-
-/// Limit grafiği (yuva `AI_SLOT`): oturum = seri 0, hafta = seri 1.
-fn chart(ui: &MainWindow, d: &Data, from: i64, to: i64) {
-    let span = (to - from).max(1) as f32;
-    let line = |pick: fn(&report::Sample) -> Option<f64>, color| {
-        let mut pts: Vec<chart::Pt> = Vec::new();
-        let mut prev: Option<i64> = None;
-        for s in d.samples.iter().filter(|s| s.ts >= from && s.ts <= to) {
-            let Some(v) = pick(s) else { continue };
-            if prev.is_some_and(|p| s.ts - p > report::GAP_SEC) {
-                pts.push(None);
-            }
-            pts.push(Some(((s.ts - from) as f32 / span, (v / 100.0) as f32)));
-            prev = Some(s.ts);
-        }
-        chart::Line {
-            pts,
-            color,
-            fill: color == 0,
-        }
+/// Üst kartlar: bugün / bu hafta / son 1 sa hızı (tüm projeler, efektif token).
+fn stats(ui: &MainWindow, d: &Data, offset: i64) {
+    let spend: Vec<&Spend> = d.sessions.iter().flat_map(|s| &s.spend).collect();
+    let sum = |from: i64| {
+        spend
+            .iter()
+            .filter(|b| b.at >= from)
+            .map(|b| b.effective)
+            .sum::<f64>()
     };
+    let lead = |from: i64| {
+        by_model(spend.iter().copied().filter(|b| b.at >= from))
+            .first()
+            .map(|(m, _)| format!("{} {m}", tr("En çok:", "Top:")))
+            .unwrap_or_default()
+    };
+    let today = report::range_from(View::Today, d.now, offset);
+    let week = d.now - 7 * 86_400;
+    // 10 dk kovalar: içinde bulunulan + önceki 6 ≈ son 1 sa
+    let hour = sum(d.now - d.now.rem_euclid(lowmon_ai::breakdown::BUCKET_SEC) - 3600);
+    let t = |v: f64| format_tokens(v, lang());
+    let stats = vec![
+        AiStat {
+            label: tr("Bugün", "Today").into(),
+            value: t(sum(today)).into(),
+            note: lead(today).into(),
+        },
+        AiStat {
+            label: tr("Bu hafta", "This week").into(),
+            value: t(sum(week)).into(),
+            note: lead(week).into(),
+        },
+        AiStat {
+            label: tr("Hız (son 1 sa)", "Rate (last 1 h)").into(),
+            value: format!("{}/{}", t(hour / 60.0), tr("dk", "min")).into(),
+            note: format!("{} {}", t(hour), tr("token / sa", "tokens / h")).into(),
+        },
+    ];
+    ui.global::<Ai>()
+        .set_stats(ModelRc::new(VecModel::from(stats)));
+}
+
+/// 1·2·5×10^k yukarı yuvarlar (ölçek etiketi düzgün).
+fn nice(v: f64) -> f64 {
+    let p = 10f64.powf(v.max(1.0).log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * p)
+        .find(|x| *x >= v)
+        .unwrap_or(10.0 * p)
+}
+
+/// Token grafiği (yuva `AI_SLOT`): yığılmış sütun; en çok kullanılan 2 model seri 0–1, kalanı seri 2.
+/// Son oturum 10 dk, Bugün 1 sa, Hafta 1 gün (yerel) sütun. Dönüş: lejant (seri sırasıyla).
+fn chart(
+    ui: &MainWindow,
+    spend: &[&Spend],
+    view: View,
+    from: i64,
+    to: i64,
+    offset: i64,
+) -> Vec<String> {
+    let step = match view {
+        View::LastSession => lowmon_ai::breakdown::BUCKET_SEC,
+        View::Today => 3600,
+        View::Week => 86_400,
+    };
+    let start = if step == 86_400 {
+        (from + offset).div_euclid(step) * step - offset
+    } else {
+        from - from.rem_euclid(step)
+    };
+    let n = (to - start).div_euclid(step) as usize + 1;
+    let inside: Vec<&Spend> = spend
+        .iter()
+        .copied()
+        .filter(|b| b.at >= start && b.at < to)
+        .collect();
+    let order = by_model(inside.iter().copied());
+    let series = |m: &str| order.iter().position(|(n, _)| n == m).unwrap_or(2).min(2);
+    let mut cols: Vec<Vec<(String, f64)>> = vec![Vec::new(); n];
+    for b in &inside {
+        let Some(c) = cols.get_mut(((b.at - start) / step) as usize) else {
+            continue;
+        };
+        let name = model_name(&b.model);
+        match c.iter_mut().find(|(m, _)| m == name) {
+            Some((_, v)) => *v += b.effective,
+            None => c.push((name.to_string(), b.effective)),
+        }
+    }
+    let peak = cols
+        .iter()
+        .map(|c| c.iter().map(|(_, v)| v).sum::<f64>())
+        .fold(0.0, f64::max);
+    let scale = nice(peak);
+    let w = 1.0 / n as f32;
+    let mut bars = Vec::new();
+    for (i, c) in cols.iter_mut().enumerate() {
+        c.sort_by_key(|(m, _)| series(m));
+        let mut y = 0.0f32;
+        for (m, v) in c.iter() {
+            let h = (v / scale) as f32;
+            // Sütunlar arası %20 boşluk
+            bars.push((
+                (i as f32 + 0.1) * w,
+                (i as f32 + 0.9) * w,
+                y,
+                y + h,
+                series(m),
+            ));
+            y += h;
+        }
+    }
+    BARS.set(
+        cols.into_iter()
+            .enumerate()
+            .map(|(i, c)| (start + i as i64 * step, step, c))
+            .collect(),
+    );
     CHARTS.with_borrow_mut(|(slots, _)| {
-        slots[AI_SLOT].lines = vec![line(|s| s.week_pct, 1), line(|s| s.session_pct, 0)];
+        slots[AI_SLOT].lines.clear();
+        slots[AI_SLOT].bars = bars;
     });
+    ui.global::<Ai>().set_scale(
+        if peak > 0.0 {
+            format_tokens(scale, lang())
+        } else {
+            String::new()
+        }
+        .into(),
+    );
     render_slot(ui, AI_SLOT);
+    let mut legend: Vec<String> = order.iter().take(2).map(|(m, _)| m.clone()).collect();
+    if order.len() > 2 {
+        legend.push(tr("diğer", "other").into());
+    }
+    legend
 }
 
 fn render(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Ai>();
-    gauges(ui);
     DATA.with_borrow(|d| {
         let Some(d) = d else { return };
         let view = [View::LastSession, View::Today, View::Week][g.get_view().clamp(0, 2) as usize];
         let from = report::range_from(view, d.now, offset);
         let to = d.now.max(from + 60);
         RANGE.set((from, to));
-        chart(ui, d, from, to);
+        stats(ui, d, offset);
 
         let in_view = report::sessions_in(&d.sessions, view, from);
         // Projeler: görünümdeki tüm oturumlar; seçili proje diğer kartları süzer
@@ -257,6 +307,18 @@ fn render(ui: &MainWindow, offset: i64) {
             .filter(|s| sel.is_empty() || project_label(&s.project) == sel)
             .collect();
         let total = report::merge(&sessions);
+        // Grafik: seçili projenin (yoksa tümünün) kovaları, oturum bitişine değil kova zamanına göre
+        let spend: Vec<&Spend> = d
+            .sessions
+            .iter()
+            .filter(|s| sel.is_empty() || project_label(&s.project) == sel)
+            .flat_map(|s| &s.spend)
+            .collect();
+        let legend: Vec<slint::SharedString> = chart(ui, &spend, view, from, to, offset)
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        g.set_legend(ModelRc::new(VecModel::from(legend)));
 
         let top_g = total.groups.first().map_or(1.0, |g| g.effective);
         let mut groups: Vec<GroupRow> = total
@@ -376,28 +438,31 @@ fn render(ui: &MainWindow, offset: i64) {
     });
 }
 
-/// Limit grafiği hover kutucuğu: imlece en yakın örneğin tarih-saati + oturum / hafta %.
+/// Grafik hover kutucuğu: imleçteki sütunun zamanı + model başına token.
 pub fn hover_text(frac: f32, offset: i64) -> String {
-    let (from, to) = RANGE.get();
-    DATA.with_borrow(|d| {
-        let Some(d) = d else { return String::new() };
-        let t = from + ((to - from) as f64 * frac.clamp(0.0, 1.0) as f64) as i64;
-        let Some(s) = d
-            .samples
-            .iter()
-            .filter(|s| s.ts >= from && s.ts <= to)
-            .min_by_key(|s| (s.ts - t).abs())
-        else {
+    BARS.with_borrow(|bars| {
+        let n = bars.len();
+        if n == 0 {
             return String::new();
+        }
+        let (at, step, parts) = &bars[((frac.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)];
+        let t = |s: i64| fmt_time(s as u64 * 1000, offset);
+        let when = if *step >= 86_400 {
+            t(*at)[5..10].to_string()
+        } else {
+            format!("{}–{}", &t(*at)[5..16], &t(at + step)[11..16])
         };
-        let p = |v: Option<f64>| v.map_or("—".into(), |v| format!("{v:.0} %"));
+        let body: Vec<String> = parts
+            .iter()
+            .map(|(m, v)| format!("{m} {}", format_tokens(*v, lang())))
+            .collect();
         format!(
-            "{}\n{} {}  {} {}",
-            &fmt_time(s.ts as u64 * 1000, offset)[5..16],
-            tr("oturum", "session"),
-            p(s.session_pct),
-            tr("hafta", "week"),
-            p(s.week_pct)
+            "{when}\n{}",
+            if body.is_empty() {
+                "—".into()
+            } else {
+                body.join("  ")
+            }
         )
     })
 }
@@ -407,7 +472,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_and_rate() {
+    fn names() {
         assert_eq!(model_name("claude-opus-4-5-20251101"), "opus-4-5");
         assert_eq!(model_name("claude-fable-5-2"), "fable-5-2");
         assert_eq!(model_name("gpt-x"), "gpt-x");
@@ -425,19 +490,8 @@ mod tests {
             "Claude Desktop"
         );
         assert_eq!(project_label("Widget (bulut)"), "Widget (bulut)");
-        let w = AiWindow {
-            pct: 500,
-            resets_at: 10_000,
-            level: 0,
-        };
-        assert_eq!(rate_text(&w, None, 0), "");
-        // %50 + %25/sa → 2 sa'te dolar; sıfırlanma 10 000 s sonra → dolar
-        assert!(rate_text(&w, Some(25.0), 0).contains('~'));
-        // sıfırlanma 1 sa sonra → dolmaz
-        let w = AiWindow {
-            resets_at: 3600,
-            ..w
-        };
-        assert!(!rate_text(&w, Some(25.0), 0).contains('~'));
+        assert_eq!(nice(0.0), 1.0);
+        assert_eq!(nice(1_234.0), 2_000.0);
+        assert_eq!(nice(5_000_000.0), 5_000_000.0);
     }
 }

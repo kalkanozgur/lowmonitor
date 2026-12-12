@@ -30,6 +30,8 @@ pub struct Slot {
     pub lines: Vec<Line>,
     /// Arka plan bantları: x0..x1 (0..1), çizgilerin altında.
     pub bands: Vec<(f32, f32)>,
+    /// Sütunlar: (x0, x1, y0, y1) 0..1 (y yukarı), seri rengi; yığılmış sütun için y0 = alttakinin y1'i.
+    pub bars: Vec<(f32, f32, f32, f32, usize)>,
     pub size: (u32, u32),
 }
 
@@ -48,6 +50,21 @@ pub fn render(slot: &Slot, style: &Style) -> Image {
         // En az 2 px: kısa alarm da görünsün
         if let Some(r) = tiny_skia::Rect::from_xywh(a, 0.0, (b - a).max(2.0), hf) {
             pm.fill_rect(r, &paint(style.band), Transform::identity(), None);
+        }
+    }
+    for &(x0, x1, y0, y1, color) in &slot.bars {
+        let (a, b) = (x0.clamp(0.0, 1.0) * wf, x1.clamp(0.0, 1.0) * wf);
+        let (top, bot) = (
+            (1.0 - y1.clamp(0.0, 1.0)) * hf,
+            (1.0 - y0.clamp(0.0, 1.0)) * hf,
+        );
+        if let Some(r) = tiny_skia::Rect::from_xywh(a, top, (b - a).max(1.0), bot - top) {
+            pm.fill_rect(
+                r,
+                &paint(style.series[color.min(2)]),
+                Transform::identity(),
+                None,
+            );
         }
     }
     // Izgara: %25 adımlarla 3 yatay çizgi (piksel ortasına hizalı, keskin)
@@ -153,6 +170,7 @@ mod tests {
                 fill: true,
             }],
             bands: vec![(0.9, 1.0)],
+            bars: vec![],
             size: (100, 40),
         };
         let img = render(&slot, &style);

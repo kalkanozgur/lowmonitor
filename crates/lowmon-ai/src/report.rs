@@ -94,8 +94,8 @@ fn cache_key(t: &Transcript) -> String {
         .mtime
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    // v2: özet model başına token içerir; eski satırlar eşleşmez → bir kez yeniden ayrıştırılır
-    format!("v2|{}|{ms}|{}", t.path.display(), t.size)
+    // v3: özet model başına token + 10 dk harcama kovaları içerir; eski satırlar eşleşmez → bir kez yeniden ayrıştırılır
+    format!("v3|{}|{ms}|{}", t.path.display(), t.size)
 }
 
 fn jsonl_files(dir: &Path) -> impl Iterator<Item = (PathBuf, std::fs::Metadata)> {
@@ -239,29 +239,6 @@ pub fn build(p: &Paths, max_sessions: usize, now: i64) -> Data {
     d
 }
 
-/// Yakım hızı penceresi: son 30 dk (sıfırlanmadan sonrası).
-const BURN_WINDOW: i64 = 30 * 60;
-
-/// Limit yüzdesinin artış hızı (% / saat), son örnekler üzerinden. Veri azsa (< 5 dk) `None`.
-/// Yüzde düştüyse (sıfırlanma) yalnız sonrası sayılır.
-pub fn burn_rate(
-    samples: &[Sample],
-    now: i64,
-    pick: impl Fn(&Sample) -> Option<f64>,
-) -> Option<f64> {
-    let pts: Vec<(i64, f64)> = samples
-        .iter()
-        .filter(|s| s.ts >= now - BURN_WINDOW && s.ts <= now)
-        .filter_map(|s| pick(s).map(|v| (s.ts, v)))
-        .collect();
-    let start = pts
-        .windows(2)
-        .rposition(|w| w[1].1 < w[0].1)
-        .map_or(0, |i| i + 1);
-    let (&(t0, v0), &(t1, v1)) = (pts.get(start)?, pts.last()?);
-    (t1 - t0 >= 5 * 60).then(|| ((v1 - v0) * 3600.0 / (t1 - t0) as f64).max(0.0))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     LastSession,
@@ -302,6 +279,7 @@ pub fn merge(parts: &[&Session]) -> Session {
         }
     }
     out.models = crate::breakdown::merge_models(parts.iter().flat_map(|p| &p.models));
+    out.spend = crate::breakdown::merge_spend(parts.iter().flat_map(|p| &p.spend));
     let total = out.total_effective;
     out.groups = by
         .into_iter()
@@ -365,30 +343,6 @@ pub fn chart_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn burn() {
-        let s = |ts, v| Sample {
-            ts,
-            session_pct: Some(v),
-            week_pct: None,
-        };
-        let v = [s(0, 10.0), s(600, 15.0), s(1200, 20.0)];
-        // 10 puan / 20 dk = 30 %/sa
-        assert_eq!(burn_rate(&v, 1200, |s| s.session_pct), Some(30.0));
-        // sıfırlanma: 80 → 2 sonrası (2 → 8 / 10 dk = 36 %/sa)
-        let v = [s(0, 70.0), s(300, 80.0), s(600, 2.0), s(1200, 8.0)];
-        assert_eq!(burn_rate(&v, 1200, |s| s.session_pct), Some(36.0));
-        // 5 dk'dan kısa / eski veri
-        assert_eq!(
-            burn_rate(&[s(0, 1.0), s(120, 2.0)], 120, |s| s.session_pct),
-            None
-        );
-        assert_eq!(
-            burn_rate(&[s(0, 1.0), s(600, 2.0)], 99_999, |s| s.session_pct),
-            None
-        );
-    }
 
     fn session(end: i64, total: f64, groups: &[(&str, f64)]) -> Session {
         Session {
