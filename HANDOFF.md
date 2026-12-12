@@ -12,7 +12,9 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 ## Son yapılanlar (2026-12-13) — ADR-0056, dal `feat/ui-redesign`
 - Takılı `firewall` alarmı: servis istem PID'lerini her tick'te denetler; elle kapatma (✕ / Olaylar ▸ Kapat / tray ▸ Bildirimler, komut 80). Servis düzeltmesi kurulumla gelir
 - Balon bekliyor / bitti / hata'da tıklanabilir; kart ve kutucuklarda sıcaklık; `Ctrl+1…6` / `Ctrl+F` / `Esc`; `ui-state.txt`; Canlı kartı → Geçmiş'te büyük grafik
-- Gece geliştirme tray'i başlatılmadı (firewall penceresi açabilir): balon tıklaması, elle alarm kapatma ve servis düzeltmesi canlı denenmedi
+- fmt / clippy temiz, 271 test geçti, 4 yok sayıldı. **Bu partinin hiçbiri ekranda denenmedi** (gece tray / arayüz başlatılmadı): balon tıklaması, alarm kapatma, sıcaklıklar, kısayollar, pencere hatırlama, kart → Geçmiş, servis düzeltmesi
+- Test kurulumu: `target\setup\LowMonitor-Setup-1.5.0-test.exe` (imzasız; exe'lerin iç sürümü 1.4.4)
+- `cargo test`, `lowmon_deck` test exe'si yeni adla derlenince güvenlik duvarı izni penceresi açtırabiliyor (kod değişince yeni exe adı = yeni kural)
 
 ## Önceki (2026-12-12) — ADR-0054 / ADR-0055
 - PC arayüzü yeniden: Fluent çerçeve, tiny-skia grafik; Canlı, Olaylar, Geçmiş (zoom/pan, ortak imleç), Süreçler (gruplu tablo, ayrıntı), AI (token harcaması: bugün / hafta / hız, model başına yığılmış sütun; önbellek v3)
