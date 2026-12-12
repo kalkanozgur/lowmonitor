@@ -1,0 +1,7 @@
+// Dil (tray ile aynı ayar: ai.toml `language`); metinler yerinde `Lang.t("Türkçe", "English")`.
+export global Lang {
+    in property <bool> english;
+    pure public function t(tr: string, en: string) -> string {
+        return self.english ? en : tr;
+    }
+}

@@ -10,6 +10,7 @@ slint::include_modules!();
 
 mod aitab;
 mod chart;
+mod events;
 mod history;
 mod procs;
 mod settings;
@@ -28,8 +29,6 @@ use slint::{Model, ModelRc, VecModel};
 use std::rc::Rc;
 
 const HISTORY_MS: u64 = 24 * 3_600_000;
-/// Liste üst sınırı: eski olaylar sondan atılır (bellek sabit).
-const EVENTS_MAX: usize = 1000;
 
 fn main() -> Result<(), slint::PlatformError> {
     // Tek örnek kontrolünden önce: yükseltilmiş kopya mutex'i görüp çıkmasın.
@@ -52,12 +51,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     ui.global::<Lang>()
         .set_english(lang == lowmon_ai::text::Lang::En);
-    let events = Rc::new(VecModel::<EventRow>::default());
-    ui.set_events(ModelRc::from(events.clone()));
     let offset = local_offset_s();
     ui.global::<Hover>()
         .on_text(move |kind, frac, _rev| hover_text(kind, frac, offset).into());
     charts_init(&ui);
+    events_init(&ui, offset);
     procs_init(&ui, offset);
     settings_init(&ui);
     if admin {
@@ -79,7 +77,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     match target() {
-        Some((port, token)) => start_client(&ui, events, port, token, offset),
+        Some((port, token)) => start_client(&ui, port, token, offset),
         // deck.toml'u tray ilk açılışta yazar; arayüz oluşturmaz (token tray'inkiyle aynı olmalı).
         None => ui.set_status(
             tr(
@@ -93,13 +91,7 @@ fn main() -> Result<(), slint::PlatformError> {
 }
 
 /// İstemciyi başlatır; `Rc<Client>` kancaların (küçültme, Yenile, bağlanınca geçmiş) closure'larında yaşar.
-fn start_client(
-    ui: &MainWindow,
-    events: Rc<VecModel<EventRow>>,
-    port: u16,
-    token: String,
-    offset: i64,
-) {
+fn start_client(ui: &MainWindow, port: u16, token: String, offset: i64) {
     let weak = ui.as_weak();
     let client = Rc::new(Client::start(
         Config {
@@ -139,15 +131,18 @@ fn start_client(
         });
     }
 
+    let weak = ui.as_weak();
     let query = move || {
-        events.set_vec(Vec::new());
+        EVLOG.with_borrow_mut(events::Log::clear);
+        if let Some(ui) = weak.upgrade() {
+            events_rebuild(&ui, offset);
+        }
         let now = now_ms();
         client.send(&C2S::QueryEvents {
             from_ms: now.saturating_sub(HISTORY_MS),
             to_ms: u64::MAX,
         });
     };
-    ui.on_refresh_events(query.clone());
     // Her bağlanışta geçmiş yeniden istenir: `apply` Connected'ı görünce bu kancayı çağırır.
     QUERY.with(|q| *q.borrow_mut() = Some(Box::new(query)));
 }
@@ -519,6 +514,8 @@ thread_local! {
     static PROCS: std::cell::RefCell<ProcUi> = std::cell::RefCell::new(ProcUi::default());
     static HQ: std::cell::RefCell<HistRx> = std::cell::RefCell::new(HistRx::default());
     /// Grafik yuvaları (Canlı 0–5) + tema renkleri (ADR-0054).
+    /// Olay günlüğü (son 24 sa + canlı), Olaylar sekmesi bundan kurulur.
+    static EVLOG: std::cell::RefCell<events::Log> = std::cell::RefCell::new(events::Log::default());
     static CHARTS: std::cell::RefCell<(Vec<chart::Slot>, chart::Style)> = std::cell::RefCell::new((
         (0..LIVE_SLOTS).map(|_| chart::Slot::default()).collect(),
         chart::Style::default(),
@@ -569,6 +566,7 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
             LAST_SENS.set(None);
             ui.set_ai_state(0);
             ui.set_alarms("".into());
+            events_rebuild(ui, offset);
             clear_graphs(ui);
             HQ.with(|h| h.borrow_mut().pending = 0); // yanıtlar kayboldu
             ui.set_hist_status("".into());
@@ -590,7 +588,10 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
         }
         // Top-5 Canlı'dan kalktı (ADR-0054); süreçler kendi sekmesinde
         Event::Msg(S2C::Top(_)) => {}
-        Event::Msg(S2C::Alarms(a)) => ui.set_alarms(a.join(", ").into()),
+        Event::Msg(S2C::Alarms(a)) => {
+            ui.set_alarms(a.join(", ").into());
+            events_rebuild(ui, offset);
+        }
         Event::Msg(S2C::Event(e)) => {
             // Aktif liste deck'te de tutulur; burada yalnız gösterim için güncellenir.
             let mut a: Vec<String> = ui
@@ -605,10 +606,13 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
                 _ => {}
             }
             ui.set_alarms(a.join(", ").into());
-            prepend(ui, &[e], offset);
+            EVLOG.with_borrow_mut(|l| l.add(&e));
+            events_rebuild(ui, offset);
         }
-        // Parçalar eskiden yeniye gelir; her biri başa eklenince liste yeniden eskiye sıralı kalır.
-        Event::Msg(S2C::Events(v)) => prepend(ui, &v, offset),
+        Event::Msg(S2C::Events(v)) => {
+            EVLOG.with_borrow_mut(|l| v.iter().for_each(|e| l.add(e)));
+            events_rebuild(ui, offset);
+        }
         Event::Msg(S2C::History {
             from_ms,
             step_ms,
@@ -637,42 +641,111 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
     }
 }
 
-/// Geçmiş sorgusu sürerken gelen canlı olay geçmişte de olabilir: baştaki satırlarda aynısı varsa eklenmez.
-fn prepend(ui: &MainWindow, v: &[EventItem], offset: i64) {
-    let model = ui.get_events();
-    let Some(m) = model.as_any().downcast_ref::<VecModel<EventRow>>() else {
-        return;
+/// Olaylar sekmesi kancaları (filtre, arama, yenile).
+fn events_init(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Events>();
+    g.set_rows(ModelRc::new(VecModel::<EventRow>::default()));
+    g.set_active(ModelRc::new(VecModel::<ActiveAlarm>::default()));
+    let w = ui.as_weak();
+    g.on_filter_changed(move || {
+        if let Some(ui) = w.upgrade() {
+            events_rebuild(&ui, offset);
+        }
+    });
+    g.on_refresh(|| {
+        QUERY
+            .with(|q| q.borrow().as_ref().map(|f| f()))
+            .unwrap_or_default()
+    });
+}
+
+/// Satırları ve aktif alarm kartlarını günlükten yeniden kurar (yalnız olay gelince / filtre değişince).
+fn events_rebuild(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Events>();
+    let (filter, query) = (g.get_filter(), g.get_query());
+    let now = now_ms();
+    let today = &fmt_time(now, offset)[..10];
+    // Bugünse "14:32", değilse "12-11 14:32"
+    let hm = |ms: u64| {
+        let t = fmt_time(ms, offset);
+        if &t[..10] == today {
+            t[11..16].to_string()
+        } else {
+            t[5..16].to_string()
+        }
     };
-    for e in v {
-        add(m, event_row(e, offset));
-    }
-    while m.row_count() > EVENTS_MAX {
-        m.remove(m.row_count() - 1);
-    }
-}
-
-/// Çift kontrolü için bakılan baş satır sayısı (sorgu süresince gelebilecek canlı olaylardan fazla).
-const DEDUP_ROWS: usize = 50;
-
-/// Başa ekler; aynı saniye + tür + ad baştaki satırlarda varsa (aynı olay) eklemez.
-fn add(m: &VecModel<EventRow>, row: EventRow) {
-    if !m
+    let dur = |ms: u64| events::duration(ms, tr);
+    let entries = EVLOG.with_borrow(events::Log::entries);
+    let rows: Vec<EventRow> = entries
         .iter()
-        .take(DEDUP_ROWS)
-        .any(|r| r.time == row.time && r.kind == row.kind && r.name == row.name)
-    {
-        m.insert(0, row);
-    }
-}
-
-fn event_row(e: &EventItem, offset: i64) -> EventRow {
-    EventRow {
-        time: fmt_time(e.ts_ms, offset).into(),
-        kind: e.kind as i32,
-        name: e.name.as_str().into(),
-        value: fmt_event_value(e).into(),
-        desc: event_desc(e).into(),
-    }
+        .filter_map(|e| {
+            let desc = event_desc(&e.item);
+            if !events::matches(e, filter, &desc, &query) {
+                return None;
+            }
+            let (time, span) = match (e.kind, e.start_ms, e.end_ms) {
+                (0, Some(st), _) => (
+                    hm(st),
+                    format!(
+                        "{} · {}",
+                        tr("sürüyor", "ongoing"),
+                        dur(now.saturating_sub(st))
+                    ),
+                ),
+                (1, Some(st), Some(en)) => (
+                    hm(st),
+                    format!("→ {} · {}", hm(en), dur(en.saturating_sub(st))),
+                ),
+                (1, None, Some(en)) => (hm(en), tr("temizlendi", "cleared").into()),
+                (_, st, en) => (hm(st.or(en).unwrap_or(0)), String::new()),
+            };
+            Some(EventRow {
+                time: time.into(),
+                span: span.into(),
+                kind: e.kind as i32,
+                name: e.item.name.as_str().into(),
+                desc: desc.into(),
+                value: fmt_event_value(&e.item).into(),
+            })
+        })
+        .collect();
+    // Aktif liste deck'ten (`alarms`); açılışı günlükteyse değer + başlangıç oradan
+    let active: Vec<ActiveAlarm> = ui
+        .get_alarms()
+        .split(", ")
+        .filter(|n| !n.is_empty())
+        .map(|n| {
+            let open = entries.iter().find(|e| e.kind == 0 && e.item.name == n);
+            let fallback = EventItem {
+                kind: events::RAISE,
+                name: n.into(),
+                ..Default::default()
+            };
+            let item = open.map_or(&fallback, |e| &e.item);
+            ActiveAlarm {
+                name: n.into(),
+                desc: event_desc(item).into(),
+                value: open
+                    .map(|e| fmt_event_value(&e.item))
+                    .unwrap_or_default()
+                    .into(),
+                since: open
+                    .and_then(|e| e.start_ms)
+                    .map(|st| {
+                        format!(
+                            "{} {} · {}",
+                            tr("Başlangıç", "Since"),
+                            hm(st),
+                            dur(now.saturating_sub(st))
+                        )
+                    })
+                    .unwrap_or_default()
+                    .into(),
+            }
+        })
+        .collect();
+    set_vec(g.get_rows(), rows, |v| g.set_rows(v));
+    set_vec(g.get_active(), active, |v| g.set_active(v));
 }
 
 /// Olayın okunur açıklaması. Sistem adları `lowmon-svc` `main.rs` (`sys.push` / `start_events`) ile aynı.
@@ -1441,27 +1514,6 @@ mod tests {
         // 2025-11-15 13:40:05 UTC, TSİ +3
         assert_eq!(fmt_time(1_763_214_005_000, 3 * 3600), "2025-11-15 16:40:05");
         assert_eq!(fmt_time(951_782_400_000, 0), "2000-02-29 00:00:00");
-    }
-
-    #[test]
-    fn dedup() {
-        let m = VecModel::default();
-        let e = |ts, kind| {
-            event_row(
-                &EventItem {
-                    ts_ms: ts,
-                    kind,
-                    name: "cpu".into(),
-                    value: 1,
-                },
-                0,
-            )
-        };
-        add(&m, e(1_000, 0)); // canlı
-        add(&m, e(500, 2));
-        add(&m, e(1_400, 0)); // geçmişten aynı olay (aynı saniye)
-        add(&m, e(1_000, 1)); // farklı tür
-        assert_eq!(m.row_count(), 3);
     }
 
     #[test]

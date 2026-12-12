@@ -3,22 +3,14 @@
 
 import { ListView, LineEdit, ComboBox, CheckBox, Button, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { Lang } from "lang.slint";
 import { NavItem } from "components/nav.slint";
 import { Hover, Charts } from "components/chart.slint";
 import { LivePage, Live, LiveCard } from "pages/live.slint";
+import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Hover, Charts, Live, LiveCard }
-
-
-// Dil (tray ile aynı ayar: ai.toml `language`); metinler yerinde `Lang.t("Türkçe", "English")`.
-export global Lang {
-    in property <bool> english;
-    pure public function t(tr: string, en: string) -> string {
-        return self.english ? en : tr;
-    }
-}
-
+export { Theme, Lang, Hover, Charts, Live, LiveCard, Events, EventRow, ActiveAlarm }
 
 // Ayarlar sekmesi (kullanıcı dosyaları): sayılar metin, Rust'ta doğrulanır. Monitör: 0 primary, 1 left,
 // 2 right; AI blok monitörü 0 = ortak ayar, 1–4 = primary / left / right / other; sistem 0–3 (ortak yok).
@@ -41,7 +33,6 @@ export struct SettingsForm {
     bind: string, port: string,
 }
 
-export struct EventRow { time: string, kind: int, name: string, value: string, desc: string }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
 export struct SessRow { end: string, project: string, requests: string, tokens: string, top: string }
 export struct ProcRow { pid: int, name: string, cpu: string, ws: string, protected: bool, selected: bool }
@@ -229,7 +220,6 @@ export component MainWindow inherits Window {
     in property <int> ai-session-level; // 0 normal, 1 uyarı, 2 kritik, 3 eski
     in property <int> ai-week-level;
     in property <string> ai-note;
-    in property <[EventRow]> events; // yeni → eski
     in-out property <int> tab: 0; // 0 = Canlı, 1 = Olaylar, 2 = Geçmiş, 3 = Süreçler, 4 = AI
     // AI raporu (ADR-0032 Faz 5): veri Rust'ta (lowmon-ai report), yalnız sekme açılınca / Yenile ile kurulur
     in-out property <int> ai-view: 2; // 0 = Son oturum, 1 = Bugün, 2 = Bu hafta
@@ -282,7 +272,6 @@ export component MainWindow inherits Window {
     changed chart-accent => { Charts.restyle(); }
     property <bool> link-ok: root.connected && root.lm-state != 2;
 
-    callback refresh-events();
     // Ayarlar (spek §9.6, ilk parti: kullanıcı dosyaları)
     in-out property <SettingsForm> st;
     in property <string> st-status;
@@ -368,8 +357,10 @@ export component MainWindow inherits Window {
             overflow: elide;
         }
 
-        if root.alarms != "": Rectangle {
+        // Alarm bandı: tıklayınca Olaylar; Olaylar'da aktif alarm kartları var, band gizli
+        if root.alarms != "" && root.tab != 1: Rectangle {
             background: Theme.warn-bg;
+            TouchArea { clicked => { root.tab = 1; } }
             border-radius: Theme.radius-small;
             height: 40px;
             HorizontalLayout {
@@ -771,40 +762,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.tab == 1: VerticalLayout {
-            spacing: 8px;
-            HorizontalLayout {
-                Text { text: Lang.t("SON 24 SAAT", "LAST 24 HOURS"); color: Theme.dim; font-size: 12px; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                Tab { label: Lang.t("Yenile", "Refresh"); active: true; clicked => { root.refresh-events(); } }
-            }
-            if root.events.length == 0: Text {
-                text: root.connected ? Lang.t("Olay yok", "No events") : "—";
-                color: Theme.dim;
-                font-size: 14px;
-            }
-            ListView {
-                vertical-stretch: 1;
-                for e in root.events: HorizontalLayout {
-                    spacing: 12px;
-                    padding-top: 3px;
-                    padding-bottom: 3px;
-                    Text { text: e.time; color: Theme.dim; font-size: 14px; width: 150px; }
-                    Text {
-                        text: e.kind == 0 ? "ALARM" : e.kind == 1 ? Lang.t("temizlendi", "cleared") : Lang.t("sistem", "system");
-                        color: e.kind == 0 ? Theme.warn : e.kind == 1 ? Theme.ok : Theme.dim;
-                        font-size: 14px;
-                        width: 88px;
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        Text { text: e.name; color: Theme.text; font-size: 14px; overflow: elide; }
-                        if e.desc != "": Text { text: e.desc; color: Theme.dim; font-size: 12px; overflow: elide; }
-                    }
-                    Text { text: e.value; color: Theme.dim; font-size: 14px; width: 96px; horizontal-alignment: right; }
-                }
-            }
-        }
+        if root.tab == 1: EventsPage { connected: root.connected; vertical-stretch: 1; }
     }
     }
 }
