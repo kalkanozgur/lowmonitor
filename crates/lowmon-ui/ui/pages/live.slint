@@ -9,15 +9,16 @@ export global Live {
 
 export component LivePage inherits GridLayout {
     in property <bool> live;
+    callback open(int); // karta tık → Geçmiş'te aynı metrik
     spacing: Theme.gap;
     Row {
-        MetricCard { c: Live.cards[0]; slot: 0; kind: 0; live: root.live; }
-        MetricCard { c: Live.cards[1]; slot: 1; kind: 1; live: root.live; }
-        MetricCard { c: Live.cards[2]; slot: 2; kind: 2; live: root.live; }
+        MetricCard { c: Live.cards[0]; slot: 0; kind: 0; live: root.live; clicked => { root.open(0); } }
+        MetricCard { c: Live.cards[1]; slot: 1; kind: 1; live: root.live; clicked => { root.open(1); } }
+        MetricCard { c: Live.cards[2]; slot: 2; kind: 2; live: root.live; clicked => { root.open(2); } }
     }
     Row {
-        MetricCard { c: Live.cards[3]; slot: 3; kind: 3; live: root.live; }
-        MetricCard { c: Live.cards[4]; slot: 4; kind: 4; live: root.live; }
-        MetricCard { c: Live.cards[5]; slot: 5; kind: 5; live: root.live; }
+        MetricCard { c: Live.cards[3]; slot: 3; kind: 3; live: root.live; clicked => { root.open(3); } }
+        MetricCard { c: Live.cards[4]; slot: 4; kind: 4; live: root.live; clicked => { root.open(4); } }
+        MetricCard { c: Live.cards[5]; slot: 5; kind: 5; live: root.live; clicked => { root.open(5); } }
     }
 }

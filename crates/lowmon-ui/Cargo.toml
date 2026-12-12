@@ -33,6 +33,7 @@ windows = { workspace = true, features = [
     "Wdk_System_SystemInformation",
     "Wdk_System_Threading",  # NtQueryInformationProcess: süreç komut satırı
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",  # MonitorFromPoint: kayıtlı konum ekranda mı
     "Win32_Security",
     "Win32_System_Registry",  # SHELLEXECUTEINFOW (runas --kill)
     "Win32_System_Threading",

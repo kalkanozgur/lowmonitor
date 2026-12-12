@@ -38,6 +38,8 @@ pub mod cmd {
     pub const VOL_ENABLED: usize = 40;
     pub const VOL_CFG: usize = 41;
     pub const VOL_RELOAD: usize = 42;
+    /// Aktif alarmları kapat (ADR-0056)
+    pub const ALARM_DISMISS: usize = 80;
     /// + sağlayıcı sırası (Claude, Codex, Gemini)
     pub const PROV: usize = 50;
     /// + `SYS_CELLS` sırası

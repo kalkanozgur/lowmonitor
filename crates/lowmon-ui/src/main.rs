@@ -15,6 +15,7 @@ mod history;
 mod histview;
 mod procs;
 mod settings;
+mod uistate;
 #[cfg(windows)]
 mod win;
 
@@ -73,6 +74,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = ui.as_weak();
         win::on_show_ai(move || {
             let _ = w.upgrade_in_event_loop(|ui| ui.set_tab(4));
+        });
+    }
+    if !admin {
+        uistate::restore(&ui);
+        let w = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            w.upgrade().inspect(uistate::save);
+            slint::CloseRequestResponse::HideWindow
         });
     }
     if ai {
@@ -135,7 +144,18 @@ fn topics(minimized: bool) -> lowdeck_proto::Topics {
 fn window_events(ui: &MainWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     let weak = ui.as_weak();
+    let mods = std::cell::Cell::new(slint::winit_030::winit::keyboard::ModifiersState::empty());
     ui.window().on_winit_window_event(move |_, ev| {
+        if let WindowEvent::ModifiersChanged(m) = ev {
+            mods.set(m.state());
+        }
+        if let WindowEvent::KeyboardInput { event, .. } = ev
+            && event.state.is_pressed()
+            && let Some(ui) = weak.upgrade()
+            && shortcut(&ui, &event.logical_key, mods.get())
+        {
+            return EventResult::PreventDefault;
+        }
         // Kutu / UAC / Notepad'den dönüş: tray durumu değişmiş olabilir
         if let WindowEvent::Focused(true) = ev
             && let Some(ui) = weak.upgrade()
@@ -155,6 +175,58 @@ fn window_events(ui: &MainWindow) {
         }
         EventResult::Propagate
     });
+}
+
+/// Klavye: Ctrl+1…6 sekme, Ctrl+F arama (Olaylar / Süreçler; başka sekmede Süreçler'i açar), Esc geri.
+/// `true` = tuş tüketildi.
+fn shortcut(
+    ui: &MainWindow,
+    key: &slint::winit_030::winit::keyboard::Key,
+    m: slint::winit_030::winit::keyboard::ModifiersState,
+) -> bool {
+    use slint::winit_030::winit::keyboard::{Key, NamedKey};
+    let tab = ui.get_tab();
+    match key {
+        // Alt hariç: AltGr = Ctrl+Alt, Türkçe klavyede simge yazar
+        Key::Character(c) if m.control_key() && !m.alt_key() && !m.shift_key() => {
+            match c.as_str() {
+                "1" | "2" | "3" | "4" | "5" | "6" => ui.set_tab(c.as_bytes()[0] as i32 - 49),
+                "f" | "F" => {
+                    let k = ui.global::<Keys>();
+                    if tab == 1 || tab == 3 {
+                        k.set_find(k.get_find() + 1);
+                    } else {
+                        k.set_find_on_open(true);
+                        ui.set_tab(3);
+                    }
+                }
+                _ => return false,
+            }
+            true
+        }
+        Key::Named(NamedKey::Escape) => match tab {
+            1 if !ui.global::<Events>().get_query().is_empty() => {
+                let g = ui.global::<Events>();
+                g.set_query("".into());
+                g.invoke_filter_changed();
+                true
+            }
+            2 if ui.global::<Hist>().get_focus() >= 0 => {
+                ui.global::<Hist>().set_focus(-1);
+                true
+            }
+            3 if ui.global::<Procs>().get_confirm() => {
+                ui.global::<Procs>().invoke_cancel();
+                true
+            }
+            3 if ui.global::<Procs>().get_has_detail() => {
+                ui.global::<Procs>().invoke_close();
+                true
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 // ---------------- Süreçler (LM spek §9.4, §10) ----------------
@@ -307,6 +379,15 @@ fn procs_init(ui: &MainWindow, offset: i64) {
                 },
                 ..Default::default()
             };
+        });
+        procs_render(&ui);
+    });
+    let w = ui.as_weak();
+    g.on_close(move || {
+        let Some(ui) = w.upgrade() else { return };
+        PROCS.with_borrow_mut(|p| {
+            p.selected = None;
+            p.confirm = false;
         });
         procs_render(&ui);
     });
@@ -763,6 +844,11 @@ fn events_init(ui: &MainWindow, offset: i64) {
         if let Some(ui) = w.upgrade() {
             events_rebuild(&ui, offset);
         }
+    });
+    let w = ui.as_weak();
+    g.on_dismiss(move || {
+        let id = lowmon_core::tray::cmd::ALARM_DISMISS as i32;
+        w.upgrade().inspect(|ui| ui.invoke_tray_cmd(id));
     });
     g.on_refresh(|| {
         QUERY
@@ -1231,6 +1317,7 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
             MetricData {
                 label: "CPU".into(),
                 value: pct(cpu_avg).into(),
+                temp: c(cpu_c).unwrap_or_default().into(),
                 l0: ln(avg_s, pct(cpu_avg)).into(),
                 l1: ln(max_s, pct(cpu_max)).into(),
                 ..Default::default()
@@ -1238,6 +1325,7 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
             MetricData {
                 label: "GPU".into(),
                 value: pct(gpu_avg).into(),
+                temp: c(gpu_c).unwrap_or_default().into(),
                 l0: ln(avg_s, pct(gpu_avg)).into(),
                 l1: ln(max_s, pct(gpu_max)).into(),
                 ..Default::default()
@@ -1252,6 +1340,7 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
             MetricData {
                 label: tr("Disk", "Disk").into(),
                 value: rk(sum(dr, dw)).into(),
+                temp: c(disk_c).unwrap_or_default().into(),
                 l0: ln(tr("Okuma", "Read"), rk(dr)).into(),
                 l1: ln(tr("Yazma", "Write"), rk(dw)).into(),
                 scale: rate(disk as u32).into(),
@@ -1288,7 +1377,19 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
         ])
     });
     let model = g.get_cards();
-    for (i, card) in cards.into_iter().flatten().enumerate() {
+    for (i, mut card) in cards.into_iter().flatten().enumerate() {
+        if cursor.is_some() {
+            let join = |v: &[&slint::SharedString], sep| {
+                let v: Vec<&str> = v
+                    .iter()
+                    .map(|s| s.as_str())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                v.join(sep)
+            };
+            let series: slint::SharedString = join(&[&card.l0, &card.l1, &card.l2], "  ").into();
+            card.tip = join(&[&g.get_cursor_label(), &series, &card.temp], "\n").into();
+        }
         if model.row_data(i).as_ref() != Some(&card) {
             model.set_row_data(i, card);
         }
@@ -1425,6 +1526,7 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
         MetricData {
             label: "CPU".into(),
             value: pct(m.cpu as f32 / 10_000.0).into(),
+            temp: c(sens.cpu_c).unwrap_or_default().into(),
             l0: format!("{} {}", m.cores.len(), tr("çekirdek", "cores")).into(),
             ..Default::default()
         },
@@ -1435,6 +1537,7 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
                 .map(|p| format!("{p} %"))
                 .unwrap_or_default()
                 .into(),
+            temp: c(sens.gpu_c).unwrap_or_default().into(),
             ..Default::default()
         },
         MetricData {
@@ -1446,6 +1549,7 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
         MetricData {
             label: tr("Disk", "Disk").into(),
             value: rate(m.disk_r_kbps.saturating_add(m.disk_w_kbps)).into(),
+            temp: c(sens.disk_c).unwrap_or_default().into(),
             l0: format!("{} {}", tr("Okuma", "Read"), rate(m.disk_r_kbps)).into(),
             l1: format!("{} {}", tr("Yazma", "Write"), rate(m.disk_w_kbps)).into(),
             scale: rate(disk as u32).into(),
@@ -1872,7 +1976,15 @@ fn hover_text(kind: i32, frac: f32, offset: i64) -> String {
                     .collect::<Vec<_>>()
                     .join("  "),
             };
-            format!("{}\n{v}", &fmt_time(s.ts_s * 1000, offset)[11..])
+            // Kartın kendi sıcaklığı ayrı satırda
+            let t = match kind {
+                0 => s.cpu_c,
+                1 => s.gpu_c,
+                3 => s.disk_c,
+                _ => None,
+            };
+            let t = t.map(|t| format!("\n{t} °C")).unwrap_or_default();
+            format!("{}\n{v}{t}", &fmt_time(s.ts_s * 1000, offset)[11..])
         });
     }
     String::new()

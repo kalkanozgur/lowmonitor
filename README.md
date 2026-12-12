@@ -27,7 +27,7 @@ Türkçe: [README.tr.md](README.tr.md)
 | `tools/lowmon-launch` | `LowMonitor.exe` Start menu launcher: opens the tray if it is not running (or replaces a hung one), otherwise the UI; `lowmon-net` if LAN is on; app icon in `assets/` |
 
 ## Features
-- Windows 11 style desktop UI (system theme and accent colour); the tray menu settings are also on its Settings page; mouse wheel moves through the menu
+- Windows 11 style desktop UI (system theme and accent colour); the tray menu settings are also on its Settings page; mouse wheel moves through the menu; `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size and last tab are remembered
 - AI token spend: today, this week, rate over the last hour; chart per model
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures), Top-N processes, process kill
 - Alarm rules → events, tray balloons, phone alarm band; optional UAC / firewall prompt alarms (`[events] uac = true`, ETW, notification only); tray temperature alarms (`Temp.CPU/GPU/Disk`) from `taskbar.toml` thresholds
@@ -36,7 +36,7 @@ Türkçe: [README.tr.md](README.tr.md)
 - Update from GitHub: the tray checks at startup and every 24 hours (announces only new MAJOR.MINOR releases such as v1.5 or v1.6; patch releases appear via the manual "Check for updates"; can be turned off), Update > Update from GitHub downloads, verifies the SHA-256 and starts setup after you confirm
 - Privacy/network switches in the tray menu (alarm balloons, phone server on the local network, update check); the installer asks on a fresh install, all off by default
 - Claude Code activity bubble over the AI meter (hooks installed from the tray menu)
-- Claude Code activity bubble: project, safe summary (Bash description, file name), `Claude.Input` alarm when Claude waits for you; the bubble never blocks clicks (semi-transparent); while it shows, click the AI meter to bring that session's window forward; `[ai] bubble_pt` sets its font size
+- Claude Code activity bubble: project, safe summary (Bash description, file name), `Claude.Input` alarm when Claude waits for you; click the bubble when Claude is waiting, done or failed (or the AI meter while it shows; clicks pass through while working) to bring that session's window forward; `[ai] bubble_pt` sets its font size
 - Claude state colours on the taskbar logo (working: yellow/white blink, waiting: orange, error: red, done: green); done/error bubbles fade after 30 s; clicking the AI meter opens the session (Claude desktop: `claude://code/continue`)
 - Customisable system meter: tray > Indicators > System meter cells (CPU/GPU usage and °C, memory, disk °C, network ↑/↓) and Size (8 / 9 / 10.5 / 12 pt); stored in `taskbar.toml` (`[sys] show_*`, `font_pt`)
 - Two Claude accounts: the meter follows the account of the session you last typed in. Sign in the second account once with `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`

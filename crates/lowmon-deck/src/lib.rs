@@ -134,6 +134,8 @@ struct HubInner {
     clients: Vec<Client>,
     /// LowMonitor aktif alarm listesi (pipe `Alarms` + olaylar); yeni olay abonesine ilk çerçeve.
     alarms: Vec<String>,
+    /// Kullanıcının kapattığı, kaynağında hâlâ açık alarmlar: yeniden Raise / Clear olana dek gösterilmez (ADR-0056).
+    dismissed: Vec<String>,
     /// Son AI kullanımı (tray `lowmon-ai`, ADR-0032); yeni `TOPIC_AI` abonesine ilk çerçeve.
     ai: Option<AiUsage>,
     /// Son tray sensör okuması (ADR-0033); yeni `TOPIC_SENSORS` abonesine ilk çerçeve.
@@ -305,8 +307,10 @@ impl Hub {
     }
 
     /// Pipe `Alarms`: önbellek + olay abonelerine.
-    pub fn set_alarms(&self, alarms: Vec<String>) {
+    pub fn set_alarms(&self, mut alarms: Vec<String>) {
         let mut g = self.lock();
+        g.dismissed.retain(|d| alarms.contains(d));
+        alarms.retain(|a| !g.dismissed.contains(a));
         g.alarms = alarms.clone();
         if !g.send_to(&S2C::Alarms(alarms), |c| c.events) {
             drop(g);
@@ -317,12 +321,26 @@ impl Hub {
     /// Pipe `Event`: aktif listeyi günceller + olay abonelerine.
     pub fn push_event(&self, e: EventItem) {
         let mut g = self.lock();
+        if e.kind < 2 {
+            g.dismissed.retain(|d| *d != e.name);
+        }
         match e.kind {
             0 if !g.alarms.contains(&e.name) => g.alarms.push(e.name.clone()),
             1 => g.alarms.retain(|a| *a != e.name),
             _ => {}
         }
         if !g.send_to(&S2C::Event(e), |c| c.events) {
+            drop(g);
+            self.changed();
+        }
+    }
+
+    /// Aktif alarmları kapatır (ADR-0056): arayüz + telefon listesi boşalır, olay kaydı ve kural etkilenmez.
+    pub fn dismiss_alarms(&self) {
+        let mut g = self.lock();
+        let a = std::mem::take(&mut g.alarms);
+        g.dismissed.extend(a);
+        if !g.send_to(&S2C::Alarms(Vec::new()), |c| c.events) {
             drop(g);
             self.changed();
         }
@@ -1470,6 +1488,15 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(hub.lock().alarms, ["ram"]);
+        // Kapat: servis görüntüsü geri getirmez; kapanıp yeniden açılınca görünür
+        hub.dismiss_alarms();
+        hub.set_alarms(vec!["ram".into(), "disk".into()]);
+        assert_eq!(hub.lock().alarms, ["disk"]);
+        hub.push_event(EventItem {
+            name: "ram".into(),
+            ..Default::default()
+        });
+        assert_eq!(hub.lock().alarms, ["disk", "ram"]);
     }
 
     /// Süreçler (ADR-0009): abonelik tarayıcıyı açar, görünüm sunucuda süzülür/sıralanır, Kill yanıtlanır.

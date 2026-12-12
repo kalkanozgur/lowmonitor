@@ -3,7 +3,8 @@ import { Theme } from "../theme.slint";
 import { Chart } from "chart.slint";
 
 // l0–l2: lejant (seri 0–2 renginde nokta + metin); "" = yok. scale: grafik ölçeği (disk / ağ).
-export struct MetricData { label: string, value: string, l0: string, l1: string, l2: string, scale: string }
+// temp: değerin yanında sıcaklık; "" = yok. tip: imleçteki anın kutucuğu (Geçmiş).
+export struct MetricData { label: string, value: string, temp: string, l0: string, l1: string, l2: string, scale: string, tip: string }
 
 component Legend inherits HorizontalLayout {
     in property <string> text;
@@ -26,6 +27,7 @@ export component MetricCard inherits Rectangle {
     in property <bool> live: true; // false → değer "—", gri
     in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
     in property <float> cursor: -1;
+    callback clicked();
     background: Theme.surface;
     border-radius: Theme.radius;
     border-width: 1px;
@@ -36,17 +38,30 @@ export component MetricCard inherits Rectangle {
     min-height: 150px;
     horizontal-stretch: 1;
     vertical-stretch: 1;
+    TouchArea { clicked => { root.clicked(); } }
     VerticalLayout {
         padding: 16px;
         padding-bottom: 12px;
         spacing: 4px;
         Text { text: root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
-        Text {
-            text: root.live && root.c.value != "" ? root.c.value : "—";
-            color: root.live ? Theme.text : Theme.disabled;
-            font-size: 26px;
-            font-weight: 600;
-            overflow: elide;
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.live && root.c.value != "" ? root.c.value : "—";
+                color: root.live ? Theme.text : Theme.disabled;
+                font-size: 26px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.live && root.c.temp != "": Text {
+                text: root.c.temp;
+                color: Theme.temp;
+                font-size: 18px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
         }
         HorizontalLayout {
             spacing: 12px;
@@ -62,6 +77,8 @@ export component MetricCard inherits Rectangle {
             scale: root.c.scale;
             track: root.track;
             cursor: root.cursor;
+            tip-text: root.c.tip;
+            clicked => { root.clicked(); }
             vertical-stretch: 1;
             min-height: 60px;
         }

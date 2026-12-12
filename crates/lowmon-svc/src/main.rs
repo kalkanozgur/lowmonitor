@@ -549,7 +549,7 @@ fn collect_loop(
                 }
             }
             let mut uac_changed = false;
-            while let Some((name, on)) = uac.as_ref().and_then(|u| u.rx.try_recv().ok()) {
+            for (name, on) in uac.as_mut().map(uac::Uac::poll).unwrap_or_default() {
                 let kind = if on {
                     EventKind::AlarmRaise
                 } else {

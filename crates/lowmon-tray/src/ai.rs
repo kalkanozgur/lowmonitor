@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
+use lowmon_taskbar::{AiMode, Bar, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -353,6 +353,9 @@ fn show_activity() {
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
+    // Bekliyor / bitti / hata tıklanabilir; çalışırken fare alttaki pencereye geçer (ADR-0056)
+    let click = matches!(shown, Some((k, _)) if k != Kind::Working)
+        && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
     let line = shown.map(|(kind, text)| Line {
         text,
         rgb: color(
@@ -368,6 +371,7 @@ fn show_activity() {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(edge);
+            b.bubble_clickable(click);
             b.bubble(BLOCK, line);
         }
     });
@@ -403,6 +407,7 @@ fn test_bubble() -> bool {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(None);
+            b.bubble_clickable(false);
             b.bubble(BLOCK, Some(line));
         }
     });
@@ -618,7 +623,11 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             Click::None
         }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
-        // Balon tıklama geçirgen (ADR-0053): görünürken AI bloğuna tık oturuma götürür
+        EV_BUBBLE => {
+            focus_shown();
+            Click::None
+        }
+        // Balon görünürken AI bloğuna tık da oturuma götürür (ADR-0053; çalışırken balon tıklanamaz)
         EV_LEFT
             if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible))
                 && ACTIVITY
@@ -633,7 +642,7 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
     }
 }
 
-/// Balon görünürken AI bloğuna tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
+/// Balona (ya da balon görünürken AI bloğuna) tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
 /// "hata" ise kayıt da silinir (ADR-0051). Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse
 /// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
 fn focus_shown() {

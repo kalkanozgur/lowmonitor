@@ -44,6 +44,14 @@ pub fn tray_reload(bits: usize) -> bool {
     }
 }
 
+/// Nokta bağlı bir monitörde mi (fiziksel koordinat).
+pub fn on_screen(x: i32, y: i32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    // SAFETY: saf sorgu.
+    !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid()
+}
+
 /// Tray menü komutu (ADR-0055). Tray'in açacağı pencere (Notepad, UAC, kutu) öne gelebilsin diye odak hakkı verilir.
 pub fn tray_cmd(id: usize) -> bool {
     use windows::Win32::Foundation::{LPARAM, WPARAM};

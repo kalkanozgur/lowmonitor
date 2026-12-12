@@ -28,6 +28,8 @@ export component Chart inherits Rectangle {
     in property <string> scale; // sol üst ölçek etiketi; "" = yok
     in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
     in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
+    in property <string> tip-text; // `track` kutucuğu (metin Rust'ta hazır)
+    callback clicked();
     // Boyut yerleşimden; çizilen görüntünün boyutu geri beslenmesin (kartlar eşit kalsın)
     preferred-width: 0px;
     preferred-height: 0px;
@@ -48,6 +50,7 @@ export component Chart inherits Rectangle {
         font-size: 11px;
     }
     ta := TouchArea {
+        clicked => { root.clicked(); }
         changed mouse-x => {
             if root.track && self.has-hover {
                 Charts.cursor-moved(root.slot, clamp(self.mouse-x / max(1px, root.width), 0, 1));
@@ -76,13 +79,13 @@ export component Chart inherits Rectangle {
         width: 1px;
         background: Theme.dim;
     }
-    if root.kind >= 0 && ta.has-hover: tip := Rectangle {
-        property <string> s: Hover.text(root.kind, ta.mouse-x / max(1px, root.width), Hover.rev);
+    if (root.kind >= 0 || root.track) && ta.has-hover: tip := Rectangle {
+        property <string> s: root.track ? root.tip-text : Hover.text(root.kind, ta.mouse-x / max(1px, root.width), Hover.rev);
         visible: self.s != "";
         width: t.preferred-width + 16px;
         height: t.preferred-height + 8px;
         // Sağ yarıda imlecin soluna geçer (kart dışına taşmasın)
-        x: ta.mouse-x > root.width / 2 ? ta.mouse-x - self.width - 8px : ta.mouse-x + 8px;
+        x: max(0px, min(root.width - self.width, ta.mouse-x > root.width / 2 ? ta.mouse-x - self.width - 8px : ta.mouse-x + 8px));
         y: 0;
         background: Theme.surface;
         border-color: Theme.stroke;
@@ -95,7 +98,7 @@ export component Chart inherits Rectangle {
             y: 4px;
             text: tip.s;
             color: Theme.text;
-            font-size: Theme.font-caption;
+            font-size: 13px;
         }
     }
 }

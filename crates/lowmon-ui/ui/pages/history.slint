@@ -14,6 +14,7 @@ export global Hist {
     in property <bool> at-now: true; // bitiş = şimdi (› ve Şimdi pasif)
     in property <float> cursor: -1; // ortak imleç x oranı
     in property <string> cursor-label; // imleçteki zaman aralığı
+    in-out property <int> focus: -1; // büyütülen kart; -1 = hepsi
     callback choose(int); // hazır aralık
     callback pan(int); // -1 geri, +1 ileri (bir aralık genişliği)
     callback now(); // bitişi şimdiye çek, genişlik aynı
@@ -44,25 +45,34 @@ export component HistoryPage inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         Text {
-            text: Lang.t("Grafikte tekerlek: yakınlaştır", "Wheel on chart: zoom");
+            text: Lang.t("Tekerlek: yakınlaştır · Tık: büyüt", "Wheel: zoom · Click: enlarge");
             color: Theme.dim;
             font-size: Theme.font-caption;
             vertical-alignment: center;
         }
+        if Hist.focus >= 0: Chip { label: Lang.t("Tüm grafikler", "All charts"); clicked => { Hist.focus = -1; } }
         if !Hist.at-now: Chip { label: Lang.t("Şimdi", "Now"); clicked => { Hist.now(); } }
     }
-    GridLayout {
+    if Hist.focus >= 0: MetricCard {
+        c: Hist.cards[Hist.focus];
+        slot: 6 + Hist.focus;
+        track: true;
+        cursor: Hist.cursor;
+        vertical-stretch: 1;
+        clicked => { Hist.focus = -1; }
+    }
+    if Hist.focus < 0: GridLayout {
         spacing: Theme.gap;
         vertical-stretch: 1;
         Row {
-            MetricCard { c: Hist.cards[0]; slot: 6; track: true; cursor: Hist.cursor; }
-            MetricCard { c: Hist.cards[1]; slot: 7; track: true; cursor: Hist.cursor; }
-            MetricCard { c: Hist.cards[2]; slot: 8; track: true; cursor: Hist.cursor; }
+            MetricCard { c: Hist.cards[0]; slot: 6; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 0; } }
+            MetricCard { c: Hist.cards[1]; slot: 7; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 1; } }
+            MetricCard { c: Hist.cards[2]; slot: 8; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 2; } }
         }
         Row {
-            MetricCard { c: Hist.cards[3]; slot: 9; track: true; cursor: Hist.cursor; }
-            MetricCard { c: Hist.cards[4]; slot: 10; track: true; cursor: Hist.cursor; }
-            MetricCard { c: Hist.cards[5]; slot: 11; track: true; cursor: Hist.cursor; }
+            MetricCard { c: Hist.cards[3]; slot: 9; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 3; } }
+            MetricCard { c: Hist.cards[4]; slot: 10; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 4; } }
+            MetricCard { c: Hist.cards[5]; slot: 11; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 5; } }
         }
     }
 }

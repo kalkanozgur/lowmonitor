@@ -2,8 +2,9 @@
 // Animasyon/timer yok; yalnız property değişince yeniden çizim. Çerçeve + token'lar ADR-0054.
 
 import { Theme } from "theme.slint";
-import { Lang } from "lang.slint";
+import { Lang, Keys } from "lang.slint";
 import { NavItem, WheelArea } from "components/nav.slint";
+import { IconButton } from "components/controls.slint";
 import { Hover, Charts } from "components/chart.slint";
 import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
@@ -14,7 +15,7 @@ import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.s
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Lang, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
+export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
 
 export component MainWindow inherits Window {
     // Tek örnek: ikinci kopya bu başlıkla pencereyi bulup öne getirir.
@@ -163,6 +164,11 @@ export component MainWindow inherits Window {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                // Kapat: alarm yeniden oluşana dek gizlenir (ADR-0056)
+                VerticalLayout {
+                    alignment: center;
+                    IconButton { icon: "\u{E711}"; tip: Lang.t("Alarmı kapat", "Dismiss alarm"); clicked => { root.tray-cmd(80); } }
+                }
             }
         }
 
@@ -192,7 +198,7 @@ export component MainWindow inherits Window {
                     Text { text: root.ai-note; color: Theme.dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
                 }
             }
-            LivePage { live: root.live; vertical-stretch: 1; }
+            LivePage { live: root.live; vertical-stretch: 1; open(i) => { Hist.focus = i; root.tab = 2; } }
         }
 
         // --- Geçmiş (ADR-0054): sorgu sekmeye geçişte / çip, kaydırma, tekerlekle (timer yok) ---

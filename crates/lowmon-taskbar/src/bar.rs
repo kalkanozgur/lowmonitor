@@ -1,6 +1,7 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Config, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick, scale, widget,
+    Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick,
+    scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -68,6 +69,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         // Tık taskbar'ı (explorer) öne almasın
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_LBUTTONUP if data() == BUBBLE_DATA => {
+            post(EV_BUBBLE, 0);
+            0
+        }
+        WM_RBUTTONUP if data() == BUBBLE_DATA => 0,
         WM_LBUTTONUP => {
             post(EV_LEFT, data());
             0
@@ -446,7 +452,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
     }
 }
 
-/// Konuşma balonu (ADR-0034, ADR-0053): her zaman tıklama geçirgen, ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, tek satır metin.
+/// Konuşma balonu (ADR-0034, ADR-0053, ADR-0056): ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, tek satır metin.
 /// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı.
 fn draw_bubble(line: &Line, edge: Option<u32>, dpi: u32, cfg: &Config) -> Option<Image> {
     let text: Vec<u16> = line.text.encode_utf16().collect();
@@ -642,6 +648,8 @@ pub struct Bar {
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
+    /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
+    bubble_click: bool,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
     paused: bool,
 }
@@ -694,6 +702,7 @@ impl Bar {
             bubble_hwnd: null_mut(),
             bubble_anchor: (0, 0),
             bubble_dirty: false,
+            bubble_click: false,
             paused: false,
             bubble_edge: None,
             widget: None,
@@ -760,6 +769,27 @@ impl Bar {
         self.bubble_edge = rgb;
         self.bubble_dirty = true;
         self.place_bubble();
+    }
+
+    /// Balon fareyi alır mı (ADR-0056). Kapalıyken tıklama alttaki pencereye geçer.
+    pub fn bubble_clickable(&mut self, on: bool) {
+        self.bubble_click = on;
+        self.apply_bubble_click();
+    }
+
+    fn apply_bubble_click(&self) {
+        if self.bubble_hwnd.is_null() {
+            return;
+        }
+        // SAFETY: kendi penceremiz; yalnız WS_EX_TRANSPARENT biti değişir.
+        unsafe {
+            let ex = GetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE);
+            let t = WS_EX_TRANSPARENT as isize;
+            let new = if self.bubble_click { ex & !t } else { ex | t };
+            if new != ex {
+                SetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE, new);
+            }
+        }
     }
 
     /// Balon şu an görünür mü (içerik var, solmamış); AI bloğu tıklaması oturuma gider (ADR-0053).
@@ -831,6 +861,7 @@ impl Bar {
                     return;
                 }
                 SetWindowLongPtrW(self.bubble_hwnd, GWLP_USERDATA, BUBBLE_DATA);
+                self.apply_bubble_click();
             }
             let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg) else {
                 return;

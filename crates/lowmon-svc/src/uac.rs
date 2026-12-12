@@ -22,8 +22,8 @@ const SESSION: &str = "LowMonitor-UAC";
 
 /// Çalışan oturum; düşünce oturum durur, thread biter.
 pub struct Uac {
-    /// (alarm adı, açık mı): o türden ilk istem açılınca `true`, sonuncusu kapanınca `false`.
-    pub rx: Receiver<(&'static str, bool)>,
+    rx: Receiver<Change>,
+    open: Open,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -35,10 +35,58 @@ const WATCH: [(&[u8], &str); 2] = [
     (b"\\pickerhost.exe\0", "firewall"),
 ];
 
+/// İstem süreci (PID, alarm adı, açıldı mı).
+type Change = (u32, &'static str, bool);
+
 /// Callback durumu: açık istemlerin (PID, alarm adı).
 struct State {
-    tx: Sender<(&'static str, bool)>,
+    tx: Sender<Change>,
     open: Vec<(u32, &'static str)>,
+}
+
+/// Açık istemler, servis döngüsü tarafı. ETW kapanış olayı kaybolabilir (yoğun süreç açılışında tampon taşar);
+/// ölü süreçler her tick'te ayıklanır ki alarm takılı kalmasın.
+#[derive(Default)]
+struct Open(Vec<(u32, &'static str)>);
+
+impl Open {
+    /// Yeni olayları işler; (alarm adı, açık mı) kenarlarını döner: o türden ilk açılış / son kapanış.
+    fn step(
+        &mut self,
+        new: impl Iterator<Item = Change>,
+        alive: impl Fn(u32) -> bool,
+    ) -> Vec<(&'static str, bool)> {
+        let mut edges = Vec::new();
+        for (pid, name, on) in new {
+            let had = self.has(name);
+            self.0.retain(|o| o.0 != pid);
+            if on {
+                self.0.push((pid, name));
+            }
+            if had != self.has(name) {
+                edges.push((name, on));
+            }
+        }
+        for (_, name) in WATCH {
+            let had = self.has(name);
+            self.0.retain(|o| o.1 != name || alive(o.0));
+            if had && !self.has(name) {
+                edges.push((name, false));
+            }
+        }
+        edges
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.0.iter().any(|o| o.1 == name)
+    }
+}
+
+impl Uac {
+    /// Servis döngüsünden tick başına bir kez; açık istem yokken yalnız boş kanal denetimi.
+    pub fn poll(&mut self) -> Vec<(&'static str, bool)> {
+        self.open.step(self.rx.try_iter(), alive)
+    }
 }
 
 /// `EVENT_TRACE_PROPERTIES` + oturum adı tek tamponda (u64: hizalama).
@@ -152,6 +200,7 @@ pub fn start() -> Result<Uac, u32> {
         })?;
     Ok(Uac {
         rx,
+        open: Open::default(),
         thread: Some(thread),
     })
 }
@@ -201,7 +250,7 @@ unsafe extern "system" fn on_event(e: *mut EVENT_RECORD) {
     let (name, opened) = match id {
         ID_START => match watched(data) {
             Some(n) => {
-                // Kaçan ID_STOP / yeniden kullanılan PID: eski kayıt takılı alarm bırakmasın
+                // Kaçan ID_STOP / yeniden kullanılan PID: eski kayıt birikmesin
                 st.open.retain(|o| o.0 != pid && alive(o.0));
                 st.open.push((pid, n));
                 (n, true)
@@ -214,10 +263,7 @@ unsafe extern "system" fn on_event(e: *mut EVENT_RECORD) {
         },
         _ => return,
     };
-    // Yalnız kenar: o türden ilk açılış / son kapanış.
-    if st.open.iter().filter(|o| o.1 == name).count() == usize::from(opened) {
-        let _ = st.tx.send((name, opened));
-    }
+    let _ = st.tx.send((pid, name, opened));
 }
 
 /// Başlangıç olayında izlenen görüntü adı varsa alarm adı.
@@ -282,6 +328,27 @@ mod tests {
 
     fn is_uac(d: &[u8]) -> bool {
         watched(d) == Some("uac")
+    }
+
+    #[test]
+    fn open_edges_and_lost_stop() {
+        let mut o = Open::default();
+        let (up, f, u) = (|_| true, "firewall", "uac");
+        assert_eq!(o.step([(1, f, true)].into_iter(), up), [(f, true)]);
+        assert_eq!(
+            o.step([(2, f, true), (3, u, true)].into_iter(), up),
+            [(u, true)]
+        );
+        assert_eq!(o.step([(1, f, false)].into_iter(), up), []);
+        assert_eq!(
+            o.step([(9, f, false)].into_iter(), up),
+            [],
+            "bilinmeyen PID"
+        );
+        // 2'nin kapanış olayı kayıp: süreç ölünce alarm kapanır, uac sürer
+        assert_eq!(o.step([].into_iter(), |p| p != 2), [(f, false)]);
+        assert_eq!(o.step([(3, u, false)].into_iter(), up), [(u, false)]);
+        assert!(o.0.is_empty());
     }
 
     #[test]

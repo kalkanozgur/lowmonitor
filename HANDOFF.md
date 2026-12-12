@@ -4,7 +4,17 @@
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
-## Son yapılanlar (2026-12-12) — ADR-0054 / ADR-0055, dal `feat/ui-redesign`
+## Sırada (2026-12-13)
+1. Kullanıcı sabah test kurulumunu dener (Todoist ▸ İş ▸ lowmonitor). Geri dönüş: v1.4.4 setup
+2. Testler geçerse kurulumu detaylandır (kullanıcı kararı, 2026-12-13): hazır profiller (Temel / Claude kullanıcısı / Telefonlu / Tam, altında ne kurulacağı) + sade sorular (telefondan izleyecek misin, Claude / Codex, bildirim, güncelleme denetimi); teknik bileşen listesi "Gelişmiş" altında. Kurulmayan telefon / Claude bölümleri arayüzde **pasif** (gri, "kurulu değil"). Önce ADR
+3. Güncelleme aşaması, PR #110 merge (onayla), v1.5.0 (PR #109 dahil)
+
+## Son yapılanlar (2026-12-13) — ADR-0056, dal `feat/ui-redesign`
+- Takılı `firewall` alarmı: servis istem PID'lerini her tick'te denetler; elle kapatma (✕ / Olaylar ▸ Kapat / tray ▸ Bildirimler, komut 80). Servis düzeltmesi kurulumla gelir
+- Balon bekliyor / bitti / hata'da tıklanabilir; kart ve kutucuklarda sıcaklık; `Ctrl+1…6` / `Ctrl+F` / `Esc`; `ui-state.txt`; Canlı kartı → Geçmiş'te büyük grafik
+- Gece geliştirme tray'i başlatılmadı (firewall penceresi açabilir): balon tıklaması, elle alarm kapatma ve servis düzeltmesi canlı denenmedi
+
+## Önceki (2026-12-12) — ADR-0054 / ADR-0055
 - PC arayüzü yeniden: Fluent çerçeve, tiny-skia grafik; Canlı, Olaylar, Geçmiş (zoom/pan, ortak imleç), Süreçler (gruplu tablo, ayrıntı), AI (token harcaması: bugün / hafta / hız, model başına yığılmış sütun; önbellek v3)
 - Tray: `WM_APP+13` komut, `WM_APP+14` durum dosyası (`%LOCALAPPDATA%\LowMonitor\tray-status.txt`), ID'ler `lowmon_core::tray`
 - Ayarlar sayfası bağlandı (2026-12-13), menülerde tekerlekle gezinme; ekranda doğrulandı. Denenmedi: Kaydet, hook / sessionKey / firewall / güncelleme düğmeleri, yönetici kopyası, açık tema

@@ -1,3 +1,8 @@
+// Klavye (tuşlar Rust'ta yakalanır, `main.rs` `shortcut`): Ctrl+F arama kutusunu odaklar.
+export global Keys {
+    in-out property <int> find; // artınca açık sayfanın arama kutusu odaklanır
+    in-out property <bool> find-on-open; // sayfa yeni açılıyorsa odak `init`'te
+}
 // Dil (tray ile aynı ayar: ai.toml `language`); metinler yerinde `Lang.t("Türkçe", "English")`.
 export global Lang {
     in property <bool> english;

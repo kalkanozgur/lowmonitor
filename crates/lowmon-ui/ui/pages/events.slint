@@ -2,7 +2,7 @@
 // Satırlar Rust'ta (`src/events.rs`) üretilir; yalnız olay gelince / filtre değişince yeniden kurulur.
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { Lang } from "../lang.slint";
+import { Lang, Keys } from "../lang.slint";
 import { Chip, IconButton } from "../components/controls.slint";
 
 // kind: 0 süren alarm, 1 biten alarm, 2 sistem. time: açılış; span: "→ 14:40 · 8 dk" / "sürüyor"
@@ -16,6 +16,7 @@ export global Events {
     in-out property <string> query;
     callback filter-changed();
     callback refresh();
+    callback dismiss(); // aktif alarmları kapat (ADR-0056)
 }
 
 component AlarmCard inherits Rectangle {
@@ -45,6 +46,10 @@ export component EventsPage inherits VerticalLayout {
     if Events.active.length > 0: HorizontalLayout {
         spacing: Theme.gap;
         for a in Events.active: AlarmCard { a: a; }
+        VerticalLayout {
+            alignment: center;
+            Chip { label: Lang.t("Kapat", "Dismiss"); clicked => { Events.dismiss(); } }
+        }
     }
 
     HorizontalLayout {
@@ -58,7 +63,9 @@ export component EventsPage inherits VerticalLayout {
             }
         }
         Rectangle { horizontal-stretch: 1; }
-        LineEdit {
+        search := LineEdit {
+            property <int> find: Keys.find;
+            changed find => { self.focus(); }
             width: 240px;
             placeholder-text: Lang.t("Ara: ad ya da açıklama", "Search: name or description");
             text <=> Events.query;

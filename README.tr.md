@@ -27,7 +27,7 @@ English: [README.md](README.md)
 | `tools/lowmon-launch` | `LowMonitor.exe` Başlat menüsü başlatıcısı: tray çalışmıyorsa (ya da askıdaysa) tray'i, çalışıyorsa arayüzü açar; LAN açıksa `lowmon-net`; uygulama simgesi `assets/` altında |
 
 ## Özellikler
-- Windows 11 tarzı masaüstü arayüzü (sistem teması ve vurgu rengi); tray menüsündeki ayarlar Ayarlar sayfasında da var; menüde fare tekerleğiyle gezinme
+- Windows 11 tarzı masaüstü arayüzü (sistem teması ve vurgu rengi); tray menüsündeki ayarlar Ayarlar sayfasında da var; menüde fare tekerleğiyle gezinme; `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri; pencere boyutu ve son sekme hatırlanır
 - AI token harcaması: bugün, bu hafta, son bir saatin hızı; model başına grafik
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar), Top-N süreçler, süreç sonlandırma
 - Alarm kuralları → olaylar, tray balonları, telefonda alarm bandı; opsiyonel UAC / güvenlik duvarı istemi alarmları (`[events] uac = true`, ETW, yalnız bildirim); `taskbar.toml` eşiklerinden tray sıcaklık alarmları (`Temp.CPU/GPU/Disk`)
@@ -36,7 +36,7 @@ English: [README.md](README.md)
 - GitHub'dan güncelleme: tray açılışta ve 24 saatte bir yeni sürümü denetler (yalnız v1.5 / v1.6 gibi MINOR/MAJOR sürümleri duyurur, yama sürümleri elle "Güncellemeyi denetle" ile görünür; kapatılabilir), Güncelleme > GitHub'dan güncelle onayınızla indirir, SHA-256'yı doğrular ve kurulumu başlatır
 - Tray menüsünde gizlilik/ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); kurulum temiz kurulumda sorar, hepsi varsayılan kapalı
 - AI göstergesinin üstünde Claude Code etkinlik balonu (hook'lar tray menüsünden kurulur)
-- Claude Code etkinlik balonu: proje, güvenli özet (Bash açıklaması, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı; balon tıklamayı engellemez (yarı saydam); balon görünürken AI göstergesine tıklayınca o oturumun penceresi öne gelir; `[ai] bubble_pt` yazı boyunu ayarlar
+- Claude Code etkinlik balonu: proje, güvenli özet (Bash açıklaması, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı; bekliyor / bitti / hata balonuna (ya da balon görünürken AI göstergesine) tıklayınca o oturumun penceresi öne gelir; `[ai] bubble_pt` yazı boyunu ayarlar
 - Taskbar logosunda Claude durum renkleri (işlemde sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil); bitti/hata balonu 30 sn sonra solar; AI göstergesine tık oturumu açar (Claude masaüstü: `claude://code/continue`)
 - Özelleştirilebilir sistem göstergesi: tray > Göstergeler > Sistem göstergesi hücreleri (CPU/GPU kullanımı ve °C, bellek, disk °C, ağ ↑/↓) ve Boyut (8 / 9 / 10,5 / 12 pt); `taskbar.toml`'a yazılır (`[sys] show_*`, `font_pt`)
 - İki Claude hesabı: gösterge son yazdığın oturumun hesabını izler. İkinci hesaba bir kez giriş: `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`

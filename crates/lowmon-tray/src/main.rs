@@ -120,6 +120,7 @@ const ID_LAN: usize = lowmon_core::tray::cmd::LAN;
 const ID_DIAG_REPORT: usize = lowmon_core::tray::cmd::DIAG_REPORT;
 const ID_DIAG_DIR: usize = lowmon_core::tray::cmd::DIAG_DIR;
 const ID_DIAG_ISSUE: usize = lowmon_core::tray::cmd::DIAG_ISSUE;
+const ID_ALARM_DISMISS: usize = lowmon_core::tray::cmd::ALARM_DISMISS;
 const RATE_MS: u32 = 2_000;
 const RETRY: Duration = Duration::from_secs(10);
 const MUTE_MS: u64 = 3_600_000;
@@ -517,6 +518,12 @@ fn command(hwnd: HWND, cmd: usize) {
             ID_BALLOONS => {
                 let _ = prefs::set(|p| p.balloons = !p.balloons);
             }
+            ID_ALARM_DISMISS => {
+                DECK.with_borrow(|d| d.as_ref().map(|d| d.hub.dismiss_alarms()));
+                // Servis bağlantısı yenilenirse tooltip'te yine görünür; kapanınca düşer
+                lock(&ALARMS).clear();
+                notify(hwnd, NIM_MODIFY);
+            }
             ID_LAN => lan_toggle(hwnd),
             ID_UPDATE_NOW => update_now(hwnd),
             ID_UPDATE_NOTES => {
@@ -683,6 +690,12 @@ fn notifications_menu() -> HMENU {
             MF_STRING | check_flag(muted()),
             ID_MUTE,
             wide(tr("Alarmları sessize al (1 saat)", "Mute alarms (1 hour)")).as_ptr(),
+        );
+        AppendMenuW(
+            sub,
+            MF_STRING,
+            ID_ALARM_DISMISS,
+            wide(tr("Aktif alarmları kapat", "Dismiss active alarms")).as_ptr(),
         );
         sub
     }
