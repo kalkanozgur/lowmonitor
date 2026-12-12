@@ -94,32 +94,32 @@ const UPDATE_FIRST_MS: u32 = 60_000;
 const UPDATE_EVERY_MS: u32 = 86_400_000;
 /// Monitör değişiminden sonra taskbar bloklarını bir kez daha kuran tek seferlik zamanlayıcı
 const TIMER_DISPLAY: usize = 0xA2;
-const ID_UI: usize = 1;
-const ID_MUTE: usize = 2;
-const ID_EXIT: usize = 3;
-const ID_AUTO: usize = 4;
-const ID_CFG: usize = 5;
-const ID_RELOAD: usize = 6;
-const ID_LOG: usize = 7;
-const ID_FIREWALL: usize = 8;
+const ID_UI: usize = lowmon_core::tray::cmd::UI;
+const ID_MUTE: usize = lowmon_core::tray::cmd::MUTE;
+const ID_EXIT: usize = lowmon_core::tray::cmd::EXIT;
+const ID_AUTO: usize = lowmon_core::tray::cmd::AUTO;
+const ID_CFG: usize = lowmon_core::tray::cmd::DECK_CFG;
+const ID_RELOAD: usize = lowmon_core::tray::cmd::DECK_RELOAD;
+const ID_LOG: usize = lowmon_core::tray::cmd::DECK_LOG;
+const ID_FIREWALL: usize = lowmon_core::tray::cmd::FIREWALL;
 /// Taskbar blokları (`taskbar.toml` `[sys] enabled` / `[ai] enabled`)
-const ID_TB_SYS: usize = 9;
-const ID_TB_AI: usize = 10;
+const ID_TB_SYS: usize = lowmon_core::tray::cmd::TB_SYS;
+const ID_TB_AI: usize = lowmon_core::tray::cmd::TB_AI;
 /// Sistem ızgarası hücreleri (`SYS_CELLS` sırası, 60..=67) ve yazı boyu (`SIZES`, 70..=73), ADR-0053
-const ID_CELL: usize = 60;
+const ID_CELL: usize = lowmon_core::tray::cmd::CELL;
 const ID_CELL_LAST: usize = ID_CELL + lowmon_taskbar::SYS_CELLS.len() - 1;
-const ID_SIZE: usize = 70;
+const ID_SIZE: usize = lowmon_core::tray::cmd::SIZE;
 const ID_SIZE_LAST: usize = ID_SIZE + lowmon_taskbar::SIZES.len() - 1;
 /// Güncelleme, kalıcı balon tercihi, telefon LAN anahtarı (ai: 20–27, volume: 40–42)
-const ID_UPDATE_NOW: usize = 30;
-const ID_UPDATE_NOTES: usize = 31;
-const ID_UPDATE_AUTO: usize = 32;
-const ID_BALLOONS: usize = 33;
-const ID_LAN: usize = 34;
+const ID_UPDATE_NOW: usize = lowmon_core::tray::cmd::UPDATE_NOW;
+const ID_UPDATE_NOTES: usize = lowmon_core::tray::cmd::UPDATE_NOTES;
+const ID_UPDATE_AUTO: usize = lowmon_core::tray::cmd::UPDATE_AUTO;
+const ID_BALLOONS: usize = lowmon_core::tray::cmd::BALLOONS;
+const ID_LAN: usize = lowmon_core::tray::cmd::LAN;
 /// Tanılama ▸ (ADR-0043)
-const ID_DIAG_REPORT: usize = 35;
-const ID_DIAG_DIR: usize = 36;
-const ID_DIAG_ISSUE: usize = 37;
+const ID_DIAG_REPORT: usize = lowmon_core::tray::cmd::DIAG_REPORT;
+const ID_DIAG_DIR: usize = lowmon_core::tray::cmd::DIAG_DIR;
+const ID_DIAG_ISSUE: usize = lowmon_core::tray::cmd::DIAG_ISSUE;
 const RATE_MS: u32 = 2_000;
 const RETRY: Duration = Duration::from_secs(10);
 const MUTE_MS: u64 = 3_600_000;
@@ -433,7 +433,17 @@ fn menu(hwnd: HWND) {
         );
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(m); // alt menüyü de yok eder
-        match cmd as usize {
+        command(hwnd, cmd as usize);
+    }
+}
+
+/// Menü öğesi ya da arayüzden gelen komut (ADR-0055, `WM_TRAY_CMD`): aynı kod yolu.
+fn command(hwnd: HWND, cmd: usize) {
+    // Dosyadan: toggle'lar gerçek ayarın tersini yazar
+    let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_default();
+    // SAFETY: Win32 çağrıları kendi penceremiz ve geçici dizgelerle.
+    unsafe {
+        match cmd {
             ID_EXIT => {
                 DestroyWindow(hwnd);
             }
@@ -717,6 +727,68 @@ fn update_menu() -> HMENU {
             .as_ptr(),
         );
         sub
+    }
+}
+
+/// Arayüz Ayarlar'ı için durum dosyası (ADR-0055); `WM_TRAY_STATUS` ile istenir. Token yazılmaz.
+fn write_status() {
+    let mut v: Vec<(&'static str, String)> = Vec::new();
+    let b = |x: bool| u8::from(x).to_string();
+    v.push(("autostart", b(autostart::enabled())));
+    v.push(("balloons", b(prefs::balloons())));
+    v.push(("mute", b(muted())));
+    let st = update::status();
+    v.push(("update", update::describe(&st, tr)));
+    v.push((
+        "update_busy",
+        b(matches!(
+            st,
+            update::Status::Checking | update::Status::Downloading
+        )),
+    ));
+    v.push((
+        "update_avail",
+        b(matches!(st, update::Status::Available(_))),
+    ));
+    v.push(("update_check", b(prefs::update_check())));
+    let phone = DECK.with_borrow(|d| {
+        let d = d.as_ref();
+        match d.and_then(|d| d.config()) {
+            Some(c) => {
+                let who = d
+                    .and_then(|d| d.hub.phone_name())
+                    .map_or(tr("Bekliyor", "Waiting").into(), |n| {
+                        format!("{}: {n}", tr("Bağlı", "Connected"))
+                    });
+                (format!("{} · {} · {who}", c.bind, c.port), true)
+            }
+            None => {
+                let e = DECK_ERR.with_borrow(|e| e.clone()).unwrap_or_default();
+                (
+                    format!(
+                        "{}: {}",
+                        tr("Kapalı", "Off"),
+                        e.lines().next().unwrap_or("")
+                    ),
+                    false,
+                )
+            }
+        }
+    });
+    v.push(("phone", phone.0));
+    v.push(("phone_listening", b(phone.1)));
+    v.push((
+        "lan",
+        b(lowmon_deck::lan_enabled(&lowmon_deck::config_path())),
+    ));
+    ai::ui_status(&mut v);
+    volume::ui_status(&mut v);
+    let path = lowmon_core::tray::status_path();
+    let _ = path.parent().map(std::fs::create_dir_all);
+    if let Err(e) =
+        lowmon_core::fs::write_atomic(&path, lowmon_core::tray::format_status(&v).as_bytes())
+    {
+        lowmon_deck::log::write(&format!("durum dosyası yazılamadı: {e}"));
     }
 }
 
@@ -1102,6 +1174,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 update::start_check(hwnd, WM_UPDATE, false);
             }
         }
+        // ADR-0055: arayüzden menü komutu (izin listesi) / durum isteği
+        lowmon_core::tray::WM_TRAY_CMD => {
+            if lowmon_core::tray::remote_allowed(wp) {
+                command(hwnd, wp);
+            }
+        }
+        lowmon_core::tray::WM_TRAY_STATUS => write_status(),
         WM_RELOAD => {
             if wp & 1 != 0 {
                 ai::start(hwnd);

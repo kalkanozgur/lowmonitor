@@ -38,18 +38,18 @@ const FADE_AFTER_MS: u32 = 10_000;
 /// "Bitti" / "hata" balonu bu süre sonra solar (ADR-0053; ADR-0051'de tıklanana dek kalıyordu)
 const FADE_DONE_MS: u32 = 30_000;
 const FADE_STEP_MS: u32 = 30;
-pub const ID_NOW: usize = 20;
-pub const ID_CFG: usize = 21;
-pub const ID_RELOAD: usize = 22;
-pub const ID_KEY_SAVE: usize = 23;
-pub const ID_KEY_DEL: usize = 24;
-pub const ID_REPORT: usize = 25;
-pub const ID_HOOK_SET: usize = 26;
-pub const ID_HOOK_DEL: usize = 27;
-pub const ID_VIEW_SIDE: usize = 28;
-pub const ID_VIEW_ROT: usize = 29;
+pub const ID_NOW: usize = lowmon_core::tray::cmd::AI_NOW;
+pub const ID_CFG: usize = lowmon_core::tray::cmd::AI_CFG;
+pub const ID_RELOAD: usize = lowmon_core::tray::cmd::AI_RELOAD;
+pub const ID_KEY_SAVE: usize = lowmon_core::tray::cmd::KEY_SAVE;
+pub const ID_KEY_DEL: usize = lowmon_core::tray::cmd::KEY_DEL;
+pub const ID_REPORT: usize = lowmon_core::tray::cmd::AI_REPORT;
+pub const ID_HOOK_SET: usize = lowmon_core::tray::cmd::HOOK_SET;
+pub const ID_HOOK_DEL: usize = lowmon_core::tray::cmd::HOOK_DEL;
+pub const ID_VIEW_SIDE: usize = lowmon_core::tray::cmd::VIEW_SIDE;
+pub const ID_VIEW_ROT: usize = lowmon_core::tray::cmd::VIEW_ROT;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
-pub const ID_PROV: usize = 50;
+pub const ID_PROV: usize = lowmon_core::tray::cmd::PROV;
 pub const ID_PROV_LAST: usize = ID_PROV + Provider::ALL.len() - 1;
 const TICK_MS: u32 = 30_000;
 /// AI bloğu: sistem ızgarasının (`sys::BLOCK` = 0) solunda.
@@ -998,6 +998,36 @@ pub fn status(st: &State, now: i64, cfg_err: Option<&str>) -> String {
         (now - st.fetched_at).max(0) / 60,
         tr("dk önce", "min ago")
     )
+}
+
+/// Arayüz Ayarlar'ı için durum (ADR-0055): menüdeki satırların aynısı + işaretler.
+pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
+    let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
+    let line = CFG_ERR.with_borrow(|e| status(&st, now(), e.as_deref()));
+    let acc = account();
+    out.push((
+        "ai_status",
+        if acc.is_empty() {
+            line
+        } else {
+            format!("org {}… · {line}", &acc[..8])
+        },
+    ));
+    out.push(("ai_hint", hint(&st.error).unwrap_or_default().into()));
+    out.push((
+        "ai_view_side",
+        u8::from(MODE.get() == AiMode::Side).to_string(),
+    ));
+    let provs = PROVIDERS.with_borrow(Vec::clone);
+    let on: Vec<String> = Provider::ALL
+        .iter()
+        .map(|p| u8::from(provs.contains(p)).to_string())
+        .collect();
+    out.push(("ai_providers", on.join(",")));
+    out.push(("ai_key", u8::from(session_file().exists()).to_string()));
+    let hooks =
+        std::fs::read_to_string(claude_settings()).is_ok_and(|t| lowmon_ai::hooks::installed(&t));
+    out.push(("ai_hooks", u8::from(hooks).to_string()));
 }
 
 /// "AI kullanımı ▸"; dönen menü üst menüyle birlikte yok edilir.

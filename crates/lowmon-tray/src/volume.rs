@@ -8,9 +8,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
 };
 
-pub const ID_ENABLED: usize = 40;
-pub const ID_CFG: usize = 41;
-pub const ID_RELOAD: usize = 42;
+pub const ID_ENABLED: usize = lowmon_core::tray::cmd::VOL_ENABLED;
+pub const ID_CFG: usize = lowmon_core::tray::cmd::VOL_CFG;
+pub const ID_RELOAD: usize = lowmon_core::tray::cmd::VOL_RELOAD;
 
 thread_local! {
     /// Yalnız UI thread'inde. Err = çalışmıyor (neden menüde).
@@ -61,6 +61,17 @@ pub fn toggle() {
             h.set_enabled(!h.enabled());
         }
     });
+}
+
+/// Arayüz için durum (ADR-0055): metin + etkin ("1" / "0" / "" = çalışmıyor).
+pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
+    let (status, enabled) = VOL.with_borrow(|v| match v {
+        Ok(h) if h.enabled() => (tr("Çalışıyor", "Running").to_string(), "1"),
+        Ok(_) => (tr("Devre dışı", "Disabled").to_string(), "0"),
+        Err(e) => (format!("{}: {e}", tr("Kapalı", "Off")), ""),
+    });
+    out.push(("vol_status", status));
+    out.push(("vol_enabled", enabled.into()));
 }
 
 /// "Ses ▸" alt menüsü; üst menüyle birlikte yok edilir.
