@@ -5,8 +5,6 @@ use lowdeck_proto::EventItem;
 
 /// Ham liste üst sınırı (bellek sabit); eskiler atılır.
 const MAX: usize = 1000;
-/// Çift kontrolü için bakılan son olay sayısı (sorgu sürerken gelen canlı olaylar).
-const DEDUP: usize = 50;
 
 pub const RAISE: u8 = 0;
 pub const CLEAR: u8 = 1;
@@ -38,19 +36,16 @@ pub struct Log {
 }
 
 impl Log {
-    pub fn clear(&mut self) {
-        self.items.clear();
-    }
-
-    /// Ekler (zaman sırası korunur); aynı saniye + tür + ad son `DEDUP` olayda varsa eklemez.
+    /// Ekler (zaman sırası korunur); aynı saniye + tür + ad günlükte varsa eklemez
+    /// (Olaylar ve Geçmiş sorguları çakışan aralıkları tekrar getirir, canlı olay sorguyla da gelir).
     pub fn add(&mut self, e: &EventItem) {
-        let dup = self
-            .items
+        let sec = e.ts_ms / 1000 * 1000;
+        let lo = self.items.partition_point(|x| x.ts_ms < sec);
+        let hi = self.items.partition_point(|x| x.ts_ms < sec + 1000);
+        if self.items[lo..hi]
             .iter()
-            .rev()
-            .take(DEDUP)
-            .any(|x| x.ts_ms / 1000 == e.ts_ms / 1000 && x.kind == e.kind && x.name == e.name);
-        if dup {
+            .any(|x| x.kind == e.kind && x.name == e.name)
+        {
             return;
         }
         let at = self.items.partition_point(|x| x.ts_ms <= e.ts_ms);
@@ -172,6 +167,22 @@ mod tests {
         );
         assert_eq!(v[2].kind, 2);
         assert_eq!((v[3].start_ms, v[3].kind), (None, 1));
+    }
+
+    #[test]
+    fn same_batch_twice_out_of_order() {
+        let batch = [
+            ev(10, RAISE, "cpu"),
+            ev(30, CLEAR, "cpu"),
+            ev(20, SYSTEM, "x"),
+            ev(5, RAISE, "ram"),
+        ];
+        let mut l = Log::default();
+        batch.iter().for_each(|e| l.add(e));
+        l.add(&ev(40, RAISE, "gpu")); // araya canlı olay
+        batch.iter().rev().for_each(|e| l.add(e)); // eski aralık yeniden (Geçmiş sorgusu)
+        assert_eq!(l.items.len(), 5);
+        assert!(l.items.windows(2).all(|w| w[0].ts_ms <= w[1].ts_ms));
     }
 
     #[test]

@@ -28,6 +28,9 @@ export component Chart inherits Rectangle {
     in property <string> scale; // sol üst ölçek etiketi; "" = yok
     in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
     in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
+    // Boyut yerleşimden; çizilen görüntünün boyutu geri beslenmesin (kartlar eşit kalsın)
+    preferred-width: 0px;
+    preferred-height: 0px;
     changed width => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
     changed height => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
     init => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }

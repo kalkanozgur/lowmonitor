@@ -109,12 +109,8 @@ fn start_client(ui: &MainWindow, port: u16, token: String, offset: i64) {
     client.subscribe(topics(MINIMIZED.with(|m| m.get())));
     CLIENT.with(|c| *c.borrow_mut() = Some(client.clone()));
 
-    let weak = ui.as_weak();
+    // Günlük temizlenmez (Geçmiş bantları da ondan); tekrar gelen olaylar `Log::add`'de elenir
     let query = move || {
-        EVLOG.with_borrow_mut(events::Log::clear);
-        if let Some(ui) = weak.upgrade() {
-            events_rebuild(&ui, offset);
-        }
         let now = now_ms();
         client.send(&C2S::QueryEvents {
             from_ms: now.saturating_sub(HISTORY_MS),
@@ -235,6 +231,7 @@ fn procs_init(ui: &MainWindow, offset: i64) {
             p.confirm = false;
         });
         procs_sync(&ui);
+        drop_hidden(&ui, t);
         if t == 0 {
             render_range(&ui, 0..LIVE_SLOTS); // Canlı gizliyken çizim atlanır
         }
@@ -779,7 +776,13 @@ fn events_rebuild(ui: &MainWindow, offset: i64) {
         }
     };
     let dur = |ms: u64| events::duration(ms, tr);
-    let entries = EVLOG.with_borrow(events::Log::entries);
+    // Günlükte Geçmiş sorgusundan eski olaylar da var; sekme son 24 sa + süren alarmlar
+    let since = now.saturating_sub(24 * 3_600_000);
+    let entries: Vec<events::Entry> = EVLOG
+        .with_borrow(events::Log::entries)
+        .into_iter()
+        .filter(|e| e.kind == 0 || e.end_ms.or(e.start_ms).unwrap_or(0) >= since)
+        .collect();
     let rows: Vec<EventRow> = entries
         .iter()
         .filter_map(|e| {
@@ -1518,6 +1521,20 @@ fn render_slot(ui: &MainWindow, i: usize) {
     let img = CHARTS.with_borrow(|(slots, style)| slots.get(i).map(|s| chart::render(s, style)));
     if let Some(img) = img {
         ui.global::<Charts>().get_img().set_row_data(i, img);
+    }
+}
+
+/// Görünmeyen sekmelerin grafik tamponlarını bırakır (bellek); dönüşte yeniden çizilir.
+fn drop_hidden(ui: &MainWindow, tab: i32) {
+    let keep = match tab {
+        0 => 0..LIVE_SLOTS,
+        2 => HIST_SLOT0..HIST_END,
+        3 => PROC_SLOT..SLOTS,
+        _ => 0..0,
+    };
+    let img = ui.global::<Charts>().get_img();
+    for i in (0..SLOTS).filter(|i| !keep.contains(i)) {
+        img.set_row_data(i, slint::Image::default());
     }
 }
 
