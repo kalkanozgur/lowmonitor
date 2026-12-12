@@ -781,6 +781,12 @@ fn write_status() {
         "lan",
         b(lowmon_deck::lan_enabled(&lowmon_deck::config_path())),
     ));
+    let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_default();
+    let cells: Vec<String> = lowmon_taskbar::SYS_CELLS
+        .iter()
+        .map(|&c| b(tb.sys.shows(c)))
+        .collect();
+    v.push(("cells", cells.join(",")));
     ai::ui_status(&mut v);
     volume::ui_status(&mut v);
     let path = lowmon_core::tray::status_path();

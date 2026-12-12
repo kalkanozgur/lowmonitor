@@ -46,3 +46,32 @@ export component IconButton inherits Rectangle {
         vertical-alignment: center;
     }
 }
+
+// Win11 açma/kapama anahtarı: durum dışarıdan bağlı (kendi durumu yok), tıklama yalnız `toggled` çağırır
+export component Toggle inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    width: 40px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: root.checked ? 0 : 1px;
+    border-color: root.enabled ? Theme.dim : Theme.disabled;
+    background: root.checked ? (root.enabled ? Theme.accent : Theme.disabled) : transparent;
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    Rectangle {
+        x: root.checked ? parent.width - 16px : 4px;
+        y: 4px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.checked ? Theme.on-accent : (root.enabled ? Theme.dim : Theme.disabled);
+        animate x { duration: 120ms; }
+    }
+}

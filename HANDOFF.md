@@ -1,10 +1,16 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-12 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `fix/taskbar-hang-customize` (ADR-0053, PR), v1.4.4 üstü
+**Güncelleme:** 2026-12-12 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `feat/ui-redesign` (ADR-0054, ADR-0055, PR açık, merge edilmedi)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
-## Son yapılanlar (2026-12-12) — ADR-0053
+## Son yapılanlar (2026-12-12) — ADR-0054 / ADR-0055, dal `feat/ui-redesign`
+- PC arayüzü yeniden: Fluent çerçeve, tiny-skia grafik; Canlı, Olaylar, Geçmiş (zoom/pan, ortak imleç), Süreçler (gruplu tablo, ayrıntı), AI (token harcaması: bugün / hafta / hız, model başına yığılmış sütun; önbellek v3)
+- Tray: `WM_APP+13` komut, `WM_APP+14` durum dosyası (`%LOCALAPPDATA%\LowMonitor\tray-status.txt`), ID'ler `lowmon_core::tray`
+- **Yarım:** Ayarlar sayfası `ui/pages/settings.slint` + `Toggle` yazıldı ama `main.slint`'e BAĞLI DEĞİL (eski form çalışıyor). Kalan: main.slint'te eski SettingsForm/SvcForm/Field/Section'ı sil, sayfayı import et (`SettingsPage { st <=> root.st; ... }`), kök özellikleri `st-dirty`, `st-invalid`, `tray: TrayState`, `settings-cat`, `changed st => st-edited()`, `tray-cmd(int)`; Rust: `win::tray_cmd` (AllowSetForegroundWindow + PostMessage), `win::tray_status` (SendMessageTimeout + dosya oku, `parse_status`), komuttan ~500 ms sonra durum yenile, LAN sonrası form temizse yeniden yükle; st-edited → dirty = base != st, invalid = `settings::diff` hatası
+- Ölçüm notu (b6odicaap, release-ui 60 s): yeni ~1–6 ms/s, ~7,2 MiB vs eski ~1,8–2,6 ms/s, ~5,4 MiB; exe 9 921 536 B; `docs/olcumler/`'e yazılmadı, yeniden ölç
+
+## Önceki (2026-12-12) — ADR-0053
 - Uyku / çözünürlük değişiminde explorer kilitlenmesi (`AppHangXProcB1`, P6 = lowmon-tray) ve tray çökmesi (0xc0000409, `RefCell` yeniden girişi): gönderilmiş mesajlar kuyruğa, `Bar::pause` + `WM_POWERBROADCAST`, `WS_EX_NOPARENTNOTIFY`, panik → `deck.log`
 - Askıdaki tray devri (`lowmon-tray/src/single.rs`), başlatıcı: tray yok / askıda → yalnız tray, sağlıklı → arayüz
 - Balon hep tıklama geçirgen, ~%55 opak, bitti/hata 30 s solma; oturuma git = balon görünürken AI bloğuna tık
@@ -88,7 +94,9 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - [ ] Kod imzalama
 
 ## Sıradaki adımlar
-1. ADR-0053 PR'ı merge → v1.4.5 (CHANGELOG [Unreleased] → sürüm)
+1. Ayarlar sayfasını bağla (yukarıdaki "Yarım" maddesi), ekran görüntüsüyle doğrula
+2. Ölçüm dokümanı + README EN/TR, CHANGELOG, devlog, spek §9 → `feat/ui-redesign` PR'ını tamamla, merge onayı
+3. ADR-0053 PR'ı merge → v1.4.5
 2. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
 3. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
 
