@@ -170,6 +170,11 @@ struct ProcUi {
     open: bool,
     status: String,
     timer: slint::Timer,
+    /// Açık gruplar (ad).
+    expanded: std::collections::HashSet<String>,
+    /// Seçili sürecin CPU geçmişi (0..1) + bir kez okunan ayrıntılar.
+    cpu_hist: std::collections::VecDeque<f32>,
+    detail: ProcDetail,
 }
 
 impl Default for ProcUi {
@@ -186,6 +191,9 @@ impl Default for ProcUi {
             open: false,
             status: String::new(),
             timer: slint::Timer::default(),
+            expanded: Default::default(),
+            cpu_hist: Default::default(),
+            detail: ProcDetail::default(),
         }
     }
 }
@@ -216,7 +224,8 @@ fn kill_now(pid: u32, ctime: i64) -> i32 {
 }
 
 fn procs_init(ui: &MainWindow, offset: i64) {
-    ui.set_procs(ModelRc::new(VecModel::<ProcRow>::default()));
+    let g = ui.global::<Procs>();
+    g.set_rows(ModelRc::new(VecModel::<ProcRow>::default()));
     let w = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = w.upgrade() else { return };
@@ -240,51 +249,71 @@ fn procs_init(ui: &MainWindow, offset: i64) {
         }
     });
     let w = ui.as_weak();
-    ui.on_proc_sort_changed(move |i| {
+    g.on_sort_changed(move || {
+        w.upgrade().inspect(procs_render);
+    });
+    let w = ui.as_weak();
+    g.on_filter_changed(move |f| {
         let Some(ui) = w.upgrade() else { return };
-        PROCS.with(|p| {
-            let mut p = p.borrow_mut();
-            p.sort = if i == 1 {
-                procs::SortBy::Ram
-            } else {
-                procs::SortBy::Cpu
-            };
-            let sort = p.sort;
-            procs::sort_rows(&mut p.rows, sort);
+        PROCS.with_borrow_mut(|p| p.filter = f.to_lowercase());
+        procs_render(&ui);
+    });
+    let w = ui.as_weak();
+    g.on_toggle(move |name| {
+        let Some(ui) = w.upgrade() else { return };
+        PROCS.with_borrow_mut(|p| {
+            if !p.expanded.remove(name.as_str()) {
+                p.expanded.insert(name.into());
+            }
         });
         procs_render(&ui);
     });
     let w = ui.as_weak();
-    ui.on_proc_filter_changed(move |f| {
+    // Liste süzülüp gruplanabildiği için satır indeksi değil PID gelir.
+    g.on_select(move |pid| {
         let Some(ui) = w.upgrade() else { return };
-        PROCS.with(|p| p.borrow_mut().filter = f.to_lowercase());
-        procs_render(&ui);
-    });
-    let w = ui.as_weak();
-    // Liste filtrelenebildiği için satır indeksi değil PID gelir.
-    ui.on_proc_select(move |pid| {
-        let Some(ui) = w.upgrade() else { return };
-        PROCS.with(|p| {
-            let mut p = p.borrow_mut();
+        PROCS.with_borrow_mut(|p| {
             let Some(r) = p.rows.iter().find(|r| r.pid as i32 == pid).cloned() else {
                 return;
             };
             p.selected = Some((r.pid, r.ctime));
             p.confirm = false;
-            let lock = if procs::protected(r.pid, &r.name) {
-                tr("  ·  korumalı", "  ·  protected")
-            } else {
-                ""
+            p.status.clear();
+            p.cpu_hist.clear();
+            p.cpu_hist.push_back(r.cpu as f32 / 10_000.0);
+            #[cfg(windows)]
+            let (path, cmd) = win::proc_details(r.pid);
+            #[cfg(not(windows))]
+            let (path, cmd): (Option<String>, Option<String>) = (None, None);
+            // FILETIME (100 ns, 1601) → Unix ms
+            let started = (r.ctime / 10_000 - 11_644_473_600_000).max(0) as u64;
+            p.detail = ProcDetail {
+                name: r.name.as_str().into(),
+                pid: r.pid.to_string().into(),
+                path: path.unwrap_or_default().into(),
+                cmd: cmd.unwrap_or_default().into(),
+                started: if r.ctime > 0 {
+                    fmt_time(started, offset)[..16].into()
+                } else {
+                    "".into()
+                },
+                ..Default::default()
             };
-            p.status = format!("{}  ·  PID {}{lock}", r.name, r.pid);
         });
         procs_render(&ui);
     });
     let w = ui.as_weak();
-    ui.on_proc_kill(move || {
-        if let Some(ui) = w.upgrade() {
-            proc_kill(&ui);
-        }
+    g.on_kill(move || {
+        w.upgrade().inspect(proc_kill);
+    });
+    let w = ui.as_weak();
+    g.on_cancel(move || {
+        let Some(ui) = w.upgrade() else { return };
+        PROCS.with_borrow_mut(|p| {
+            p.confirm = false;
+            p.status.clear();
+        });
+        procs_render(&ui);
     });
 }
 
@@ -318,7 +347,7 @@ fn procs_sync(ui: &MainWindow) {
 fn procs_refresh(ui: &MainWindow) {
     // Fare liste üzerindeyken ya da onay beklerken liste dondurulur: seçilecek satır kaymasın.
     // Tarama da atlanır; sonraki taramada CPU deltası daha uzun aralıktan hesaplanır (doğru).
-    if ui.get_proc_hover() || PROCS.with(|p| p.borrow().confirm) {
+    if ui.global::<Procs>().get_hover() || PROCS.with(|p| p.borrow().confirm) {
         return;
     }
     let ncpu = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
@@ -327,52 +356,147 @@ fn procs_refresh(ui: &MainWindow) {
         let raw = scan(&mut p.buf);
         let sort = p.sort;
         p.rows = p.tracker.update(now_ms(), ncpu, raw, sort);
-        // Seçili süreç öldüyse seçim düşer
-        if let Some(sel) = p.selected
-            && !p.rows.iter().any(|r| (r.pid, r.ctime) == sel)
-        {
-            p.selected = None;
-            p.confirm = false;
+        // Seçili süreç öldüyse seçim düşer; yaşıyorsa CPU geçmişine eklenir
+        if let Some(sel) = p.selected {
+            match p
+                .rows
+                .iter()
+                .find(|r| (r.pid, r.ctime) == sel)
+                .map(|r| r.cpu)
+            {
+                Some(cpu) => {
+                    p.cpu_hist.push_back(cpu as f32 / 10_000.0);
+                    if p.cpu_hist.len() > PROC_HIST {
+                        p.cpu_hist.pop_front();
+                    }
+                }
+                None => {
+                    p.selected = None;
+                    p.confirm = false;
+                }
+            }
         }
     });
     procs_render(ui);
 }
 
 fn procs_render(ui: &MainWindow) {
-    PROCS.with(|p| {
-        let p = p.borrow();
-        let rows: Vec<ProcRow> = p
-            .rows
-            .iter()
-            .filter(|r| procs::matches(r, &p.filter))
-            .map(|r| ProcRow {
-                pid: r.pid as i32,
-                name: r.name.as_str().into(),
-                cpu: procs::fmt_cpu(r.cpu).into(),
-                ws: format!("{} MB", r.ws_mb).into(),
-                protected: procs::protected(r.pid, &r.name),
-                selected: p.selected == Some((r.pid, r.ctime)),
-            })
-            .collect();
-        let rows_len = rows.len();
-        set_vec(ui.get_procs(), rows, |v| ui.set_procs(v));
+    let g = ui.global::<Procs>();
+    let (key, desc) = (g.get_sort_key(), g.get_sort_desc());
+    PROCS.with_borrow(|p| {
+        let groups = procs::group(&p.rows, &p.filter, key, desc);
+        // Çubuklar listedeki en büyük grup/sürece göre
+        let max_cpu = groups.iter().map(|g| g.cpu).max().unwrap_or(0).max(1) as f32;
+        let max_ws = groups.iter().map(|g| g.ws_mb).max().unwrap_or(0).max(1) as f32;
+        let row = |r: &procs::Row, count| ProcRow {
+            pid: r.pid as i32,
+            name: r.name.as_str().into(),
+            count,
+            expanded: false,
+            cpu: procs::fmt_cpu(r.cpu).into(),
+            cpu_frac: r.cpu as f32 / max_cpu,
+            ws: format!("{} MB", r.ws_mb).into(),
+            ws_frac: r.ws_mb as f32 / max_ws,
+            protected: procs::protected(r.pid, &r.name),
+            selected: p.selected == Some((r.pid, r.ctime)),
+        };
+        let mut rows = Vec::new();
+        let mut shown = 0;
+        for grp in &groups {
+            shown += grp.rows.len();
+            if let [only] = grp.rows[..] {
+                rows.push(row(only, 1));
+                continue;
+            }
+            let open = p.expanded.contains(grp.name) || !p.filter.is_empty();
+            rows.push(ProcRow {
+                name: grp.name.into(),
+                count: grp.rows.len() as i32,
+                expanded: open,
+                cpu: procs::fmt_cpu(grp.cpu.min(u16::MAX as u32) as u16).into(),
+                cpu_frac: grp.cpu as f32 / max_cpu,
+                ws: format!("{} MB", grp.ws_mb).into(),
+                ws_frac: grp.ws_mb as f32 / max_ws,
+                protected: grp.rows.iter().all(|r| procs::protected(r.pid, &r.name)),
+                // Kapalı grupta seçili üye varsa başlık vurgulanır
+                selected: !open
+                    && grp
+                        .rows
+                        .iter()
+                        .any(|r| p.selected == Some((r.pid, r.ctime))),
+                ..Default::default()
+            });
+            if open {
+                rows.extend(grp.rows.iter().map(|r| row(r, 0)));
+            }
+        }
+        sync_model(&g.get_rows(), rows);
         let sel = p
             .selected
             .and_then(|s| p.rows.iter().find(|r| (r.pid, r.ctime) == s));
-        ui.set_proc_can_kill(!p.busy && sel.is_some_and(|r| !procs::protected(r.pid, &r.name)));
-        ui.set_proc_confirm(p.confirm);
+        g.set_has_detail(sel.is_some());
+        if let Some(r) = sel {
+            let peak = p.cpu_hist.iter().copied().fold(0.0, f32::max);
+            // Ölçek: %1, 2, 5, 10, 20, 50, 100 (düşük CPU'lu süreç de okunur)
+            let scale = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+                .into_iter()
+                .find(|s| peak <= *s)
+                .unwrap_or(1.0);
+            g.set_detail(ProcDetail {
+                cpu: procs::fmt_cpu(r.cpu).into(),
+                ws: format!("{} MB", r.ws_mb).into(),
+                scale: format!("{:.0} %", scale * 100.0).into(),
+                ..p.detail.clone()
+            });
+            let n = p.cpu_hist.len();
+            let pts = p
+                .cpu_hist
+                .iter()
+                .enumerate()
+                .map(|(i, v)| Some((1.0 - (n - 1 - i) as f32 / (PROC_HIST - 1) as f32, v / scale)))
+                .collect();
+            CHARTS.with_borrow_mut(|(slots, _)| {
+                slots[PROC_SLOT].lines = vec![chart::Line {
+                    pts,
+                    color: 0,
+                    fill: true,
+                }];
+            });
+            render_slot(ui, PROC_SLOT);
+        }
+        g.set_can_kill(!p.busy && sel.is_some_and(|r| !procs::protected(r.pid, &r.name)));
+        g.set_confirm(p.confirm);
+        g.set_busy(p.busy);
+        let total = p.rows.len();
         let status = match (p.status.is_empty(), p.filter.is_empty()) {
             (false, _) => p.status.clone(),
-            (true, true) => format!("{} {}", p.rows.len(), tr("süreç", "processes")),
-            (true, false) => format!(
-                "{} / {} {}",
-                rows_len,
-                p.rows.len(),
-                tr("süreç", "processes")
+            (true, true) => format!(
+                "{total} {}  ·  {} {}",
+                tr("süreç", "processes"),
+                groups.len(),
+                tr("uygulama", "apps")
             ),
+            (true, false) => format!("{shown} / {total} {}", tr("süreç", "processes")),
         };
-        ui.set_proc_status(status.into());
+        g.set_status(status.into());
     });
+}
+
+/// Modeli yerinde günceller: yalnız değişen satır yazılır, fazlası silinir / eksik eklenir (liste yeniden kurulmaz).
+fn sync_model<T: Clone + PartialEq + 'static>(m: &ModelRc<T>, v: Vec<T>) {
+    let Some(vm) = m.as_any().downcast_ref::<VecModel<T>>() else {
+        return;
+    };
+    for (i, x) in v.iter().enumerate() {
+        match vm.row_data(i) {
+            Some(old) if old == *x => {}
+            Some(_) => vm.set_row_data(i, x.clone()),
+            None => vm.push(x.clone()),
+        }
+    }
+    while vm.row_count() > v.len() {
+        vm.remove(vm.row_count() - 1);
+    }
 }
 
 /// İki aşama: ilk tık onay ister, ikincisi sonlandırır. Erişim reddinde yükseltilmiş kopya (UAC) ayrı thread'de beklenir.
@@ -795,7 +919,12 @@ fn fmt_event_value(e: &EventItem) -> String {
 
 /// Geçmiş görünümü (ADR-0054): yuva 6–11, aralık `histview::View`.
 const HIST_SLOT0: usize = LIVE_SLOTS;
-const SLOTS: usize = LIVE_SLOTS + 6;
+const HIST_END: usize = HIST_SLOT0 + 6;
+/// Süreç ayrıntısı CPU grafiği.
+const PROC_SLOT: usize = HIST_END;
+const SLOTS: usize = PROC_SLOT + 1;
+/// Ayrıntı grafiği: son 60 tarama (2 dk).
+const PROC_HIST: usize = 60;
 
 thread_local! {
     static HVIEW: std::cell::Cell<Option<histview::View>> = const { std::cell::Cell::new(None) };
@@ -986,7 +1115,7 @@ fn hist_draw(ui: &MainWindow, offset: i64) {
             (5, 2, false, t(&|r| r.disk.avg.map(|v| v / 100.0))),
         ];
         CHARTS.with_borrow_mut(|(slots, _)| {
-            for s in &mut slots[HIST_SLOT0..SLOTS] {
+            for s in &mut slots[HIST_SLOT0..HIST_END] {
                 s.lines.clear();
                 s.bands.clone_from(&bands);
             }
@@ -1001,7 +1130,7 @@ fn hist_draw(ui: &MainWindow, offset: i64) {
     });
     let cursor = ui.global::<Hist>().get_cursor();
     hist_cards(ui, (cursor >= 0.0).then_some(cursor), offset);
-    render_range(ui, HIST_SLOT0..SLOTS);
+    render_range(ui, HIST_SLOT0..HIST_END);
 }
 
 /// Alarm aralıkları (olay günlüğünden) görünüm içinde x0..x1.

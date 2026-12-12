@@ -87,6 +87,57 @@ impl Drop for Owned {
     }
 }
 
+/// Süreç ayrıntısı (Süreçler paneli, seçimde bir kez): tam yol + komut satırı. Erişim yoksa `None`.
+pub fn proc_details(pid: u32) -> (Option<String>, Option<String>) {
+    use windows::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows::Win32::Foundation::UNICODE_STRING;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+    // SAFETY: yalnız sorgu hakkıyla açılır, Owned kapatır.
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return (None, None);
+    };
+    let h = Owned(h);
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    // SAFETY: buf n karakter, API n'yi yazılan uzunlukla günceller.
+    let path = unsafe {
+        QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n)
+    }
+    .ok()
+    .map(|_| String::from_utf16_lossy(&buf[..n as usize]));
+    // Yanıt: UNICODE_STRING başlığı + hemen ardından metin (aynı tamponda); u64 → hizalı
+    let mut out = vec![0u64; 4096];
+    let mut len = 0u32;
+    // SAFETY: tampon boyutu bayt olarak verilir; başarıda Buffer tamponun içini gösterir ve Length bayttır.
+    let cmd = unsafe {
+        let st = NtQueryInformationProcess(
+            h.0,
+            ProcessCommandLineInformation,
+            out.as_mut_ptr().cast(),
+            (out.len() * 8) as u32,
+            &mut len,
+        );
+        if st.is_ok() {
+            let u = &*(out.as_ptr() as *const UNICODE_STRING);
+            (!u.Buffer.is_null()).then(|| {
+                String::from_utf16_lossy(std::slice::from_raw_parts(
+                    u.Buffer.0,
+                    u.Length as usize / 2,
+                ))
+            })
+        } else {
+            None
+        }
+    };
+    (path, cmd)
+}
+
 /// Yükseltilmiş kopya: `lowmon-ui.exe --kill <pid> <ctime>` (UAC). Aynı kontroller orada tekrar yapılır.
 /// Bloklar (UAC + çıkış beklenir): çağıran ayrı thread'de çalıştırır.
 pub fn kill_elevated(pid: u32, ctime: i64) -> i32 {
@@ -160,5 +211,15 @@ pub fn reload_service() -> Result<(), String> {
         ServerMsg::Ack => Ok(()),
         ServerMsg::Error { code } => Err(format!("{code:?}")),
         _ => Err("?".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn own_details() {
+        let (path, cmd) = super::proc_details(std::process::id());
+        assert!(path.is_some_and(|p| p.ends_with(".exe")));
+        assert!(cmd.is_some_and(|c| c.contains("lowmon_ui")));
     }
 }

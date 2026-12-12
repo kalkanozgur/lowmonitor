@@ -31,6 +31,7 @@ slint = { workspace = true, features = ["std", "compat-1-2", "backend-winit", "r
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Wdk_System_SystemInformation",
+    "Wdk_System_Threading",  # NtQueryInformationProcess: süreç komut satırı
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Registry",  # SHELLEXECUTEINFOW (runas --kill)
