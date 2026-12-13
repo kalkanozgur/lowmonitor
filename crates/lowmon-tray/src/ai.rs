@@ -527,10 +527,11 @@ pub fn render() {
                 return;
             }
             let light = lowmon_taskbar::light_theme();
-            let shown = shown_account();
+            // Hesap bilinmiyorsa ilk blok (balon da oradan, `bubble_block`)
+            let shown = shown_account().unwrap_or(0);
             let grid = |(p, i): (Provider, usize)| match p {
                 Provider::Claude if LABELS.with_borrow(|l| !l.is_empty()) => {
-                    let act = if shown == Some(i) {
+                    let act = if shown == i {
                         activity_rgb(light)
                     } else {
                         None

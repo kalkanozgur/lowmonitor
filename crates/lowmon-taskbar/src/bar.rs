@@ -458,7 +458,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
             let g = Gp(g, GdipDeleteGraphics);
             GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
             let mut small = null_mut();
-            GdipCreateFont(fam.0, px * 0.62, FontStyleBold, UnitPixel, &mut small);
+            GdipCreateFont(fam.0, px * 0.85, FontStyleBold, UnitPixel, &mut small);
             let small = Gp(small, GdipDeleteFont);
             let mut brush: *mut GpSolidFill = null_mut();
             GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);

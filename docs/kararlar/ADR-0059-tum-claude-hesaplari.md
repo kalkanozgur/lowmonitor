@@ -9,13 +9,15 @@ ADR-0052 ile gösterge yalnız aktif hesabı (son yazılan oturumun org'u) göst
 ## Karar
 1. `ai.toml` `all_accounts` (varsayılan `false`). Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster".
 2. Açıkken ve ≥ 2 Claude Code girişi (`.claude` + `.claude-<ad>`, ADR-0052 §2) varsa işçi her turda diğer girişleri de sorgular. Gösterilen (aktif) hesap yeniden sorgulanmaz. Hangi girişin hangi hesap olduğu org eşlemesiyle (`oauth/profile`, önbellekli) bulunur.
-3. Taskbar Claude bloğu: her giriş bir sütun, sıra dosya sırası (`.claude` solda, ek girişler ada göre). Simge ve etkinlik rengi tek.
+3. Taskbar: her giriş ayrı Claude bloğu (yan yana görünümde; dönüşümlüde her hesap bir yuva). İlk giriş (`.claude`) bildirim alanına en yakın. Simgenin sağ altında görünen adın baş harfi (rozet). Etkinlik rengi ve balon, balondaki oturumun hesabının bloğunda; hesap bilinmiyorsa ilk blokta.
+3a. Görünen ad: `ai.toml` `[account_names] <giriş> = "<ad>"`; Claude sekmesindeki kalem düğmesiyle yazılır, boş ad girişin adına döner.
 4. Tray menüsü ve Ayarlar durum satırı hesap başına `ad · S x% · W y%` satırı gösterir.
-5. AI sekmesi: tray her hook olayında oturum → org eşlemesini `ai/session-org.txt`'ye bir kez yazar; Fetcher öğrendiği org → giriş adını `ai/accounts.txt`'ye. Ayar açık ve ≥ 2 hesabın oturumu varsa "Tüm hesaplar / claude / work" çipleri; kartlar, grafik ve listeler seçili hesaba göre. Eşlemesi olmayan (özellikten önceki) oturumlar "bilinmiyor".
+5. Claude sekmesi (eski adı AI; ileride her sağlayıcının kendi sekmesi): tray her hook olayında oturum → org eşlemesini `ai/session-org.txt`'ye bir kez yazar; Fetcher öğrendiği org → giriş adını `ai/accounts.txt`'ye. Ayar açık ve ≥ 2 hesabın oturumu varsa üstte belirgin hesap seçici (Tümü / görünen adlar / Bilinmiyor); kartlar, grafik ve listeler seçili hesaba göre. Eşlemesi olmayan (özellikten önceki) oturumlar "bilinmiyor".
 6. Telefon (`AiUsage`), Canlı AI bandı ve CSV değişmez: aktif hesap (ADR-0052). Protokol değişmez.
 
 ## Sonuçlar
 - Açıkken her turda ek hesap başına bir usage isteği.
-- Sütunlarda hesap adı yazmıyor; ayırt etmek için sıra sabit, adlar menüde ve Ayarlar'da görünür.
+- Blokta yalnız baş harf; tam adlar menüde, Ayarlar'da ve Claude sekmesinde. İki hesabın adı aynı harfle başlıyorsa yeniden adlandırma gerekir.
 - Ek girişin token'ı tray tarafından yenilenir (ADR-0052 §4); aynı girişi kullanan CLI varsa oturumdan düşebilir (aynı risk).
-- Aktif org'un girişi yoksa gösterge hatası (ADR-0052 §3) sütunlarda görünmez, menüde görünür.
+- Aktif org'un girişi yoksa gösterge hatası (ADR-0052 §3) bloklarda görünmez, menüde görünür.
+- Hook `org` alanı boş gelen oturum varsayılan girişe (`.claude`) sayılır.
