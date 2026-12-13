@@ -1,0 +1,83 @@
+// Geçmiş sekmesi (ADR-0054): aralık çipleri + ‹ › kaydırma, tekerlekle yakınlaştırma, 3 + 2 kart (yuva 5–9),
+// ortak imleç (tüm kartlarda aynı an), alarm aralıkları grafikte bant. Sorgu yalnız kullanıcı eylemiyle (timer yok).
+import { Theme } from "../theme.slint";
+import { Lang } from "../lang.slint";
+import { MetricCard, MetricData } from "../components/card.slint";
+import { Chip, IconButton } from "../components/controls.slint";
+
+export global Hist {
+    in property <[MetricData]> cards: [{}, {}, {}, {}, {}];
+    // Seçili hazır aralık (0..6 = 1 sa, 6 sa, 24 sa, 7 g, 30 g, Bugün, Dün); -1 = özel (zoom / kaydırma)
+    in property <int> preset: 0;
+    in property <string> range; // "12-12 14:00 – şimdi"
+    in property <string> axis-from; // grafik altı: başlangıç, genişlik ("8 sa 20 dk"), bitiş
+    in property <string> axis-span;
+    in property <string> axis-to;
+    in property <string> status; // "Yükleniyor…" / hata; "" = yok
+    in property <bool> at-now: true; // bitiş = şimdi (› ve Şimdi pasif)
+    in property <float> cursor: -1; // ortak imleç x oranı
+    in property <string> cursor-label; // imleçteki zaman aralığı
+    in-out property <int> focus: -1; // büyütülen kart; -1 = hepsi
+    callback choose(int); // hazır aralık
+    callback pan(int); // -1 geri, +1 ileri (bir aralık genişliği)
+    callback now(); // bitişi şimdiye çek, genişlik aynı
+}
+
+export component HistoryPage inherits VerticalLayout {
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: Theme.gap;
+        for l[i] in [Lang.t("1 sa", "1 h"), Lang.t("6 sa", "6 h"), Lang.t("24 sa", "24 h"), Lang.t("7 g", "7 d"), Lang.t("30 g", "30 d"), Lang.t("Bugün", "Today"), Lang.t("Dün", "Yesterday")]: Chip {
+            label: l;
+            active: Hist.preset == i;
+            clicked => { Hist.choose(i); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        height: 32px;
+        IconButton { icon: "\u{E76B}"; tip: Lang.t("Geri", "Back"); clicked => { Hist.pan(-1); } }
+        IconButton { icon: "\u{E76C}"; tip: Lang.t("İleri", "Forward"); opacity: Hist.at-now ? 0.35 : 1; clicked => { if !Hist.at-now { Hist.pan(1); } } }
+        Text {
+            text: Hist.cursor >= 0 && Hist.cursor-label != "" ? Hist.cursor-label : Hist.status != "" ? Hist.status : Hist.range;
+            color: Hist.status != "" && Hist.cursor < 0 ? Theme.warn : Theme.text;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: Lang.t("Tekerlek: yakınlaştır · Tık: büyüt", "Wheel: zoom · Click: enlarge");
+            color: Theme.dim;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+        if Hist.focus >= 0: Chip { label: Lang.t("Tüm grafikler", "All charts"); clicked => { Hist.focus = -1; } }
+        if !Hist.at-now: Chip { label: Lang.t("Şimdi", "Now"); clicked => { Hist.now(); } }
+    }
+    if Hist.focus >= 0: MetricCard {
+        c: Hist.cards[Hist.focus];
+        slot: 5 + Hist.focus;
+        track: true;
+        cursor: Hist.cursor;
+        axis-from: Hist.axis-from;
+        axis-span: Hist.axis-span;
+        axis-to: Hist.axis-to;
+        vertical-stretch: 1;
+        clicked => { Hist.focus = -1; }
+    }
+    if Hist.focus < 0: GridLayout {
+        spacing: Theme.gap;
+        vertical-stretch: 1;
+        Row {
+            MetricCard { colspan: 2; c: Hist.cards[0]; slot: 5; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 0; } }
+            MetricCard { colspan: 2; c: Hist.cards[1]; slot: 6; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 1; } }
+            MetricCard { colspan: 2; c: Hist.cards[2]; slot: 7; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 2; } }
+        }
+        Row {
+            MetricCard { colspan: 3; c: Hist.cards[3]; slot: 8; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 3; } }
+            MetricCard { colspan: 3; c: Hist.cards[4]; slot: 9; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 4; } }
+        }
+    }
+}

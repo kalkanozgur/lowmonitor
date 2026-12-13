@@ -1,0 +1,326 @@
+// Süreçler sekmesi (ADR-0054): ada göre gruplu tablo, başlıkla sıralama, sağda ayrıntı paneli.
+// Davranış aynı: tarama yalnız sekme açıkken (2 s), fare listedeyken liste durur, sonlandırma iki aşamalı.
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Lang, Keys } from "../lang.slint";
+import { IconButton } from "../components/controls.slint";
+import { Chart } from "../components/chart.slint";
+
+// count: 0 = grup altı satır, 1 = tek süreç, >1 = grup başlığı (ad ×N, toplam)
+export struct ProcRow {
+    pid: int,
+    name: string,
+    count: int,
+    expanded: bool,
+    cpu: string,
+    cpu-frac: float,
+    ws: string,
+    ws-frac: float,
+    protected: bool, // sonlandırılamaz
+    selected: bool,
+    confirm: bool, // ilk tık yapıldı, onay bekliyor
+}
+
+export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, scale: string }
+
+export global Procs {
+    in property <[ProcRow]> rows;
+    in property <string> status;
+    in property <bool> has-detail;
+    in property <ProcDetail> detail;
+    in property <bool> can-kill;
+    in property <bool> confirm; // bir sonlandırma onay bekliyor
+    in property <bool> detail-confirm; // ayrıntıdaki süreç için
+    in property <bool> busy; // UAC bekleniyor
+    // Sıralama: 0 ad, 1 PID, 2 CPU, 3 bellek; desc = büyükten küçüğe
+    in-out property <int> sort-key: 2;
+    in-out property <bool> sort-desc: true;
+    in-out property <bool> hover; // fare listede → liste sabit
+    callback sort-changed();
+    callback filter-changed(string);
+    callback select(int); // PID
+    callback toggle(string); // grup aç/kapat (ad)
+    callback end(string, int); // ad, PID (0 = grubun hepsi); 1. tık onay ister, 2. tık sonlandırır
+    callback cancel();
+    callback close(); // ayrıntı panelini kapat
+}
+
+component Header inherits Rectangle {
+    in property <string> label;
+    in property <int> key;
+    in property <TextHorizontalAlignment> align: right;
+    height: 32px;
+    Text {
+        width: 100%;
+        text: root.label + (Procs.sort-key == root.key ? (Procs.sort-desc ? "  ↓" : "  ↑") : "");
+        color: Procs.sort-key == root.key ? Theme.text : Theme.dim;
+        font-size: Theme.font-caption;
+        font-weight: Procs.sort-key == root.key ? 600 : 400;
+        horizontal-alignment: root.align;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        clicked => {
+            if Procs.sort-key == root.key {
+                Procs.sort-desc = !Procs.sort-desc;
+            } else {
+                Procs.sort-key = root.key;
+                Procs.sort-desc = root.key >= 2; // sayılar büyükten, ad / PID küçükten
+            }
+            Procs.sort-changed();
+        }
+    }
+}
+
+// Sayı + altında oran çubuğu (listedeki en büyüğe göre)
+component Meter inherits Rectangle {
+    in property <string> text;
+    in property <float> frac;
+    in property <brush> bar;
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        Text { text: root.text; color: Theme.text; font-size: Theme.font-body; horizontal-alignment: right; }
+        Rectangle {
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.subtle;
+            Rectangle {
+                x: parent.width - self.width;
+                width: parent.width * clamp(root.frac, 0, 1);
+                border-radius: 1.5px;
+                background: root.bar;
+            }
+        }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> wrap;
+    spacing: 2px;
+    Text { text: root.label; color: Theme.dim; font-size: Theme.font-caption; }
+    Text {
+        text: root.value != "" ? root.value : "—";
+        color: Theme.text;
+        font-size: Theme.font-caption;
+        wrap: root.wrap ? word-wrap : no-wrap;
+        overflow: elide;
+    }
+}
+
+// Satır sonu düğmeleri: bilgi (yalnız süreç) + sonlandır; onayda "Vazgeç" + kırmızı "Sonlandır"
+component RowActions inherits HorizontalLayout {
+    in property <ProcRow> p;
+    in property <bool> shown; // fare satırda
+    width: 148px;
+    spacing: 4px;
+    alignment: end;
+    if !root.p.confirm && root.p.count <= 1 && (root.shown || root.p.selected): VerticalLayout {
+        alignment: center;
+        IconButton { icon: "\u{E946}"; tip: Lang.t("Ayrıntı", "Details"); clicked => { Procs.select(root.p.pid); } }
+    }
+    if !root.p.confirm && !root.p.protected && !Procs.busy && (root.shown || root.p.selected): VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: "\u{E711}";
+            tip: root.p.count > 1 ? Lang.t("Hepsini sonlandır", "End all") : Lang.t("Sonlandır", "End process");
+            clicked => { Procs.end(root.p.name, root.p.count > 1 ? 0 : root.p.pid); }
+        }
+    }
+    if root.p.confirm: VerticalLayout {
+        alignment: center;
+        IconButton { icon: "\u{E7A7}"; tip: Lang.t("Vazgeç", "Cancel"); clicked => { Procs.cancel(); } }
+    }
+    if root.p.confirm: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 108px;
+            height: 28px;
+            border-radius: Theme.radius-small;
+            background: Theme.critical;
+            accessible-role: button;
+            accessible-label: sure.text;
+            sure := Text {
+                text: root.p.count > 1 ? Lang.t("Hepsini kapat", "End all") + " (" + root.p.count + ")" : Lang.t("Sonlandır", "End it");
+                color: #ffffff;
+                font-size: Theme.font-caption;
+                font-weight: 600;
+            }
+            TouchArea { clicked => { Procs.end(root.p.name, root.p.count > 1 ? 0 : root.p.pid); } }
+        }
+    }
+}
+
+export component ProcessesPage inherits HorizontalLayout {
+    spacing: Theme.gap;
+    VerticalLayout {
+        spacing: 8px;
+        horizontal-stretch: 1;
+        search := LineEdit {
+            property <int> find: Keys.find;
+            changed find => { self.focus(); }
+            init => {
+                if Keys.find-on-open {
+                    Keys.find-on-open = false;
+                    self.focus();
+                }
+            }
+            placeholder-text: Lang.t("Ara: ad ya da PID", "Search: name or PID");
+            edited(t) => { Procs.filter-changed(t); }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            clip: true;
+            VerticalLayout {
+                padding: 4px;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Header { label: Lang.t("Ad", "Name"); key: 0; align: left; horizontal-stretch: 1; }
+                    Header { label: "PID"; key: 1; width: 56px; }
+                    Header { label: "CPU"; key: 2; width: 64px; }
+                    Header { label: Lang.t("Bellek", "Memory"); key: 3; width: 80px; }
+                    Rectangle { width: 148px; }
+                }
+                Rectangle { height: 1px; background: Theme.stroke; }
+                // Üst TouchArea yalnız hover için (tıklamalar satırlara iner)
+                TouchArea {
+                    vertical-stretch: 1;
+                    changed has-hover => { Procs.hover = self.has-hover; }
+                    ListView {
+                        for p in Procs.rows: Rectangle {
+                            height: 36px;
+                            border-radius: Theme.radius-small;
+                            background: p.selected ? Theme.subtle : row-ta.has-hover || p.confirm ? Theme.surface-hover : transparent;
+                            if p.selected: Rectangle {
+                                x: 0;
+                                width: 3px;
+                                height: 16px;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                            }
+                            // İçerik TouchArea'nın çocuğu: fare satırdaki düğmeye geçince satır hover'ı düşmez
+                            row-ta := TouchArea {
+                                clicked => {
+                                    if p.count > 1 {
+                                        Procs.toggle(p.name);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: p.count == 0 ? 36px : 12px;
+                                    padding-right: 12px;
+                                    spacing: 8px;
+                                    Text {
+                                        width: 12px;
+                                        text: p.count > 1 ? (p.expanded ? "\u{E70D}" : "\u{E76C}") : "";
+                                        font-family: Theme.icon-font;
+                                        font-size: 10px;
+                                        color: Theme.dim;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: p.count > 1 ? p.name + "  (" + p.count + ")" : p.name;
+                                        color: p.protected ? Theme.dim : Theme.text;
+                                        font-size: Theme.font-body;
+                                        font-weight: p.count > 1 ? 600 : 400;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: p.count > 1 ? "" : p.pid;
+                                        color: Theme.dim;
+                                        font-size: Theme.font-caption;
+                                        width: 56px;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    Meter { text: p.cpu; frac: p.cpu-frac; bar: Theme.series0; width: 64px; }
+                                    Meter { text: p.ws; frac: p.ws-frac; bar: Theme.series1; width: 80px; }
+                                    RowActions { p: p; shown: row-ta.has-hover; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            text: (Procs.hover ? Lang.t("⏸ sabit  ·  ", "⏸ paused  ·  ") : "") + Procs.status;
+            color: Theme.dim;
+            font-size: Theme.font-caption;
+            overflow: elide;
+        }
+    }
+    // Ayrıntı paneli: yalnız süreç seçiliyken
+    if Procs.has-detail: Rectangle {
+        width: 300px;
+        background: Theme.surface;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text { text: Procs.detail.name; color: Theme.text; font-size: 20px; font-weight: 600; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                IconButton { icon: "\u{E711}"; tip: Lang.t("Kapat (Esc)", "Close (Esc)"); clicked => { Procs.close(); } }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                Field { label: "PID"; value: Procs.detail.pid; }
+                Field { label: "CPU"; value: Procs.detail.cpu; }
+                Field { label: Lang.t("Bellek", "Memory"); value: Procs.detail.ws; }
+            }
+            Chart { slot: 10; height: 72px; scale: Procs.detail.scale; }
+            Text { text: Lang.t("CPU · son 2 dk", "CPU · last 2 min"); color: Theme.dim; font-size: Theme.font-caption; }
+            Field { label: Lang.t("Başlangıç", "Started"); value: Procs.detail.started; }
+            Field { label: Lang.t("Yol", "Path"); value: Procs.detail.path; wrap: true; }
+            Field { label: Lang.t("Komut satırı", "Command line"); value: Procs.detail.cmd; wrap: true; }
+            Rectangle { vertical-stretch: 1; }
+            if Procs.detail-confirm: Text {
+                text: Lang.t("Kaydedilmemiş veriler kaybolabilir.", "Unsaved data may be lost.");
+                color: Theme.warn;
+                font-size: Theme.font-caption;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                if Procs.detail-confirm: Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: Theme.radius-small;
+                    background: cancel-ta.has-hover ? Theme.subtle : transparent;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    Text { text: Lang.t("Vazgeç", "Cancel"); color: Theme.text; font-size: Theme.font-body; }
+                    cancel-ta := TouchArea { clicked => { Procs.cancel(); } }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: Theme.radius-small;
+                    opacity: Procs.can-kill ? 1 : 0.4;
+                    background: Procs.detail-confirm ? Theme.critical : kill-ta.has-hover ? Theme.subtle : transparent;
+                    border-width: 1px;
+                    border-color: Procs.detail-confirm ? Theme.critical : Theme.stroke;
+                    Text {
+                        text: Procs.busy ? Lang.t("Onay bekleniyor…", "Waiting…") : Procs.detail-confirm ? Lang.t("Evet, sonlandır", "Yes, end it") : Lang.t("Sonlandır", "End process");
+                        color: Procs.detail-confirm ? #ffffff : Theme.text;
+                        font-size: Theme.font-body;
+                    }
+                    kill-ta := TouchArea {
+                        enabled: Procs.can-kill;
+                        clicked => { Procs.end(Procs.detail.name, Procs.detail.pid.to-float()); }
+                    }
+                }
+            }
+        }
+    }
+}

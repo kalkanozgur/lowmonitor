@@ -1,21 +1,32 @@
-//! AI sekmesi (ADR-0032 Faz 5): limit çizgisi, token dökümü, oturum tablosu.
-//! Veri `lowmon_ai::report` (dosyalardan, arka iş parçacığında); görünüm değişimi yalnız yeniden çizer.
-use crate::{GroupRow, MainWindow, SessRow, fmt_time, unix_now};
+//! AI sekmesi (ADR-0032 Faz 5, ADR-0054): token harcaması (bugün / hafta / hız), zamana göre sütun grafiği, model / araç grubu /
+//! proje özeti, oturum tablosu. Rapor `lowmon_ai::report` (dosyalardan, arka iş parçacığında);
+//! görünüm / proje değişimi yalnız yeniden çizer.
+use crate::{
+    AI_SLOT, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, SessRow, fmt_time,
+    render_slot, unix_now,
+};
+use lowmon_ai::breakdown::{Session, Spend, group_label};
 use lowmon_ai::report::{self, Data, View, format_tokens};
 use lowmon_ai::text::{Lang, lang, tr};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 
+/// Sütun: başlangıç (Unix s), genişlik (s), model başına efektif token.
+type Column = (i64, i64, Vec<(String, f64)>);
+
 thread_local! {
     static DATA: RefCell<Option<Data>> = const { RefCell::new(None) };
+    /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
+    static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// Son çizilen grafik aralığı (unix s); hover bunu kullanır.
     static RANGE: Cell<(i64, i64)> = const { Cell::new((0, 0)) };
 }
 
 pub fn init(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Ai>();
     let w = ui.as_weak();
-    ui.on_ai_report(move |rebuild| {
+    g.on_report(move |rebuild| {
         let Some(ui) = w.upgrade() else { return };
         if rebuild {
             refresh(&ui, offset);
@@ -30,7 +41,8 @@ pub fn refresh(ui: &MainWindow, offset: i64) {
     if BUSY.replace(true) {
         return;
     }
-    ui.set_ai_rep_status(tr("Yükleniyor…", "Loading…").into());
+    ui.global::<Ai>()
+        .set_status(tr("Yükleniyor…", "Loading…").into());
     let w = ui.as_weak();
     std::thread::spawn(move || {
         // ai.toml bozuksa tray zaten hata gösterir; rapor varsayılanla çıkar.
@@ -58,54 +70,312 @@ fn pct1(share: f64) -> String {
     }
 }
 
+/// Claude proje klasörü adı (yol, ayraçlar "-") → okunur ad: worktree'ler ana projeye katılır,
+/// "...-Projects-" öncesi atılır. "E--Documents-Projects-agema--claude-worktrees-x" → "agema".
+fn project_label(dir: &str) -> &str {
+    let base = dir.split("--claude-worktrees-").next().unwrap_or(dir);
+    // Claude masaüstünün kendi klasörleri (yan oturum notları vb.) tek satır
+    if base.contains("-Claude-Data-") {
+        return "Claude Desktop";
+    }
+    match base.rfind("-Projects-") {
+        Some(i) => &base[i + "-Projects-".len()..],
+        // Sürücü öneki ("C--") atılır
+        None => base.split_once("--").map_or(base, |(_, rest)| rest),
+    }
+}
+
+/// "claude-opus-4-5-20251101" → "opus-4-5"
+fn model_name(m: &str) -> &str {
+    let m = m.strip_prefix("claude-").unwrap_or(m);
+    match m.rsplit_once('-') {
+        Some((head, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => m,
+    }
+}
+
+/// Model başına toplam, büyükten küçüğe.
+fn by_model<'a>(spend: impl Iterator<Item = &'a Spend>) -> Vec<(String, f64)> {
+    let mut by: Vec<(String, f64)> = Vec::new();
+    for b in spend {
+        let name = model_name(&b.model);
+        match by.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) => *v += b.effective,
+            None => by.push((name.to_string(), b.effective)),
+        }
+    }
+    by.sort_by(|a, b| b.1.total_cmp(&a.1));
+    by
+}
+
+/// Üst kartlar: bugün / bu hafta / son 1 sa hızı (tüm projeler, efektif token).
+fn stats(ui: &MainWindow, d: &Data, offset: i64) {
+    let spend: Vec<&Spend> = d.sessions.iter().flat_map(|s| &s.spend).collect();
+    let sum = |from: i64| {
+        spend
+            .iter()
+            .filter(|b| b.at >= from)
+            .map(|b| b.effective)
+            .sum::<f64>()
+    };
+    let lead = |from: i64| {
+        by_model(spend.iter().copied().filter(|b| b.at >= from))
+            .first()
+            .map(|(m, _)| format!("{} {m}", tr("En çok:", "Top:")))
+            .unwrap_or_default()
+    };
+    let today = report::range_from(View::Today, d.now, offset);
+    let week = d.now - 7 * 86_400;
+    // 10 dk kovalar: içinde bulunulan + önceki 6 ≈ son 1 sa
+    let hour = sum(d.now - d.now.rem_euclid(lowmon_ai::breakdown::BUCKET_SEC) - 3600);
+    let t = |v: f64| format_tokens(v, lang());
+    let stats = vec![
+        AiStat {
+            label: tr("Bugün", "Today").into(),
+            value: t(sum(today)).into(),
+            note: lead(today).into(),
+        },
+        AiStat {
+            label: tr("Bu hafta", "This week").into(),
+            value: t(sum(week)).into(),
+            note: lead(week).into(),
+        },
+        AiStat {
+            label: tr("Hız (son 1 sa)", "Rate (last 1 h)").into(),
+            value: format!("{}/{}", t(hour / 60.0), tr("dk", "min")).into(),
+            note: format!("{} {}", t(hour), tr("token / sa", "tokens / h")).into(),
+        },
+    ];
+    ui.global::<Ai>()
+        .set_stats(ModelRc::new(VecModel::from(stats)));
+}
+
+/// 1·2·5×10^k yukarı yuvarlar (ölçek etiketi düzgün).
+fn nice(v: f64) -> f64 {
+    let p = 10f64.powf(v.max(1.0).log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * p)
+        .find(|x| *x >= v)
+        .unwrap_or(10.0 * p)
+}
+
+/// Token grafiği (yuva `AI_SLOT`): yığılmış sütun; en çok kullanılan 2 model seri 0–1, kalanı seri 2.
+/// Son oturum 10 dk, Bugün 1 sa, Hafta 1 gün (yerel) sütun. Dönüş: lejant (seri sırasıyla).
+fn chart(
+    ui: &MainWindow,
+    spend: &[&Spend],
+    view: View,
+    from: i64,
+    to: i64,
+    offset: i64,
+) -> Vec<String> {
+    let step = match view {
+        View::LastSession => lowmon_ai::breakdown::BUCKET_SEC,
+        View::Today => 3600,
+        View::Week => 86_400,
+    };
+    let start = if step == 86_400 {
+        (from + offset).div_euclid(step) * step - offset
+    } else {
+        from - from.rem_euclid(step)
+    };
+    let n = (to - start).div_euclid(step) as usize + 1;
+    let inside: Vec<&Spend> = spend
+        .iter()
+        .copied()
+        .filter(|b| b.at >= start && b.at < to)
+        .collect();
+    let order = by_model(inside.iter().copied());
+    let series = |m: &str| order.iter().position(|(n, _)| n == m).unwrap_or(2).min(2);
+    let mut cols: Vec<Vec<(String, f64)>> = vec![Vec::new(); n];
+    for b in &inside {
+        let Some(c) = cols.get_mut(((b.at - start) / step) as usize) else {
+            continue;
+        };
+        let name = model_name(&b.model);
+        match c.iter_mut().find(|(m, _)| m == name) {
+            Some((_, v)) => *v += b.effective,
+            None => c.push((name.to_string(), b.effective)),
+        }
+    }
+    let peak = cols
+        .iter()
+        .map(|c| c.iter().map(|(_, v)| v).sum::<f64>())
+        .fold(0.0, f64::max);
+    let scale = nice(peak);
+    let w = 1.0 / n as f32;
+    let mut bars = Vec::new();
+    for (i, c) in cols.iter_mut().enumerate() {
+        c.sort_by_key(|(m, _)| series(m));
+        let mut y = 0.0f32;
+        for (m, v) in c.iter() {
+            let h = (v / scale) as f32;
+            // Sütunlar arası %20 boşluk
+            bars.push((
+                (i as f32 + 0.1) * w,
+                (i as f32 + 0.9) * w,
+                y,
+                y + h,
+                series(m),
+            ));
+            y += h;
+        }
+    }
+    BARS.set(
+        cols.into_iter()
+            .enumerate()
+            .map(|(i, c)| (start + i as i64 * step, step, c))
+            .collect(),
+    );
+    CHARTS.with_borrow_mut(|(slots, _)| {
+        slots[AI_SLOT].lines.clear();
+        slots[AI_SLOT].bars = bars;
+    });
+    ui.global::<Ai>().set_scale(
+        if peak > 0.0 {
+            format_tokens(scale, lang())
+        } else {
+            String::new()
+        }
+        .into(),
+    );
+    render_slot(ui, AI_SLOT);
+    let mut legend: Vec<String> = order.iter().take(2).map(|(m, _)| m.clone()).collect();
+    if order.len() > 2 {
+        legend.push(tr("diğer", "other").into());
+    }
+    legend
+}
+
 fn render(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Ai>();
     DATA.with_borrow(|d| {
         let Some(d) = d else { return };
-        let view =
-            [View::LastSession, View::Today, View::Week][ui.get_ai_view().clamp(0, 2) as usize];
+        let view = [View::LastSession, View::Today, View::Week][g.get_view().clamp(0, 2) as usize];
         let from = report::range_from(view, d.now, offset);
         let to = d.now.max(from + 60);
         RANGE.set((from, to));
-        // viewbox genişliği report::CHART_W = main.slint'teki vb: 1000
-        ui.set_ai_chart_s(report::chart_path(&d.samples, from, to, |s| s.session_pct).into());
-        ui.set_ai_chart_w(report::chart_path(&d.samples, from, to, |s| s.week_pct).into());
+        stats(ui, d, offset);
 
-        let sessions = report::sessions_in(&d.sessions, view, from);
+        let in_view = report::sessions_in(&d.sessions, view, from);
+        // Projeler: görünümdeki tüm oturumlar; seçili proje diğer kartları süzer
+        let all = report::merge(&in_view);
+        let mut projects: Vec<(&str, Vec<&Session>)> = Vec::new();
+        for s in &in_view {
+            let p = project_label(&s.project);
+            match projects.iter_mut().find(|(q, _)| *q == p) {
+                Some((_, v)) => v.push(s),
+                None => projects.push((p, vec![s])),
+            }
+        }
+        let mut projects: Vec<(&str, Session, usize)> = projects
+            .into_iter()
+            .map(|(p, v)| (p, report::merge(&v), v.len()))
+            .collect();
+        projects.sort_by(|a, b| b.1.total_effective.total_cmp(&a.1.total_effective));
+        let mut sel = g.get_project().to_string();
+        if !sel.is_empty() && !projects.iter().any(|(p, ..)| *p == sel) {
+            sel.clear(); // görünüm değişti, proje bu aralıkta yok
+            g.set_project("".into());
+        }
+        let top_p = projects
+            .first()
+            .map_or(1.0, |p| p.1.total_effective)
+            .max(1.0);
+        let proj_rows: Vec<ProjRow> = projects
+            .iter()
+            .map(|(p, s, n)| ProjRow {
+                name: if p.is_empty() { "—" } else { p }.into(),
+                sessions: n.to_string().into(),
+                requests: s.request_count.to_string().into(),
+                tokens: format_tokens(s.total_effective, lang()).into(),
+                pct: pct1(if all.total_effective > 0.0 {
+                    s.total_effective / all.total_effective
+                } else {
+                    0.0
+                })
+                .into(),
+                fill: (s.total_effective / top_p) as f32,
+                selected: *p == sel,
+            })
+            .collect();
+
+        let sessions: Vec<&Session> = in_view
+            .iter()
+            .copied()
+            .filter(|s| sel.is_empty() || project_label(&s.project) == sel)
+            .collect();
         let total = report::merge(&sessions);
-        let top = total.groups.first().map_or(1.0, |g| g.effective);
-        let row = |name: &str, active: bool| GroupRow {
-            name: lowmon_ai::breakdown::group_label(lang(), name).into(),
-            pct: String::new().into(),
-            tokens: String::new().into(),
-            fill: 0.0,
-            active,
-        };
+        // Grafik: seçili projenin (yoksa tümünün) kovaları, oturum bitişine değil kova zamanına göre
+        let spend: Vec<&Spend> = d
+            .sessions
+            .iter()
+            .filter(|s| sel.is_empty() || project_label(&s.project) == sel)
+            .flat_map(|s| &s.spend)
+            .collect();
+        let legend: Vec<slint::SharedString> = chart(ui, &spend, view, from, to, offset)
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        g.set_legend(ModelRc::new(VecModel::from(legend)));
+
+        let top_g = total.groups.first().map_or(1.0, |g| g.effective);
         let mut groups: Vec<GroupRow> = total
             .groups
             .iter()
             .filter(|g| g.effective > 0.0)
             .map(|g| GroupRow {
+                name: group_label(lang(), &g.name).into(),
                 pct: pct1(g.share).into(),
                 tokens: format_tokens(g.effective, lang()).into(),
-                fill: (g.effective / top) as f32,
-                ..row(&g.name, true)
+                fill: (g.effective / top_g) as f32,
+                active: true,
             })
             .collect();
-        // Bu görünümde kullanılmayan ama yüklü raporda geçen gruplar: kaybolmasın, gri kalsın
-        let mut idle: Vec<&str> = d
-            .sessions
+        // İlk 8 + "Diğer (N)": uzun bağlayıcı listesi sayfayı uzatmasın
+        const GROUPS_SHOWN: usize = 8;
+        if groups.len() > GROUPS_SHOWN {
+            let rest = &total.groups[GROUPS_SHOWN..];
+            let (eff, share) = rest
+                .iter()
+                .fold((0.0, 0.0), |(e, s), g| (e + g.effective, s + g.share));
+            groups.truncate(GROUPS_SHOWN);
+            groups.push(GroupRow {
+                name: format!("{} ({})", tr("Diğer", "Other"), rest.len()).into(),
+                pct: pct1(share).into(),
+                tokens: format_tokens(eff, lang()).into(),
+                fill: (eff / top_g) as f32,
+                active: true,
+            });
+        }
+
+        let raw: f64 = total.models.iter().map(|m| m.total()).sum();
+        let top_m = total.models.first().map_or(1.0, |m| m.total()).max(1.0);
+        let t = |v: f64| format_tokens(v, lang());
+        let models: Vec<ModelRow> = total
+            .models
             .iter()
-            .flat_map(|s| s.groups.iter().map(|g| g.name.as_str()))
-            .filter(|n| {
-                !total
-                    .groups
-                    .iter()
-                    .any(|g| g.name == *n && g.effective > 0.0)
+            .map(|m| ModelRow {
+                name: model_name(&m.model).into(),
+                requests: format!("{} {}", m.requests, tr("istek", "req.")).into(),
+                tokens: t(m.total()).into(),
+                detail: format!(
+                    "{} {} · {} {} · {} {} · {} {}",
+                    tr("girdi", "in"),
+                    t(m.input),
+                    tr("önb. okuma", "cache read"),
+                    t(m.cache_read),
+                    tr("önb. yazma", "cache write"),
+                    t(m.cache_write),
+                    tr("çıktı", "out"),
+                    t(m.output)
+                )
+                .into(),
+                fill: (m.total() / top_m) as f32,
             })
             .collect();
-        idle.sort_unstable();
-        idle.dedup();
-        groups.extend(idle.into_iter().map(|n| row(n, false)));
+
         let rows: Vec<SessRow> = sessions
             .iter()
             .map(|s| SessRow {
@@ -116,10 +386,9 @@ fn render(ui: &MainWindow, offset: i64) {
                         fmt_time(e as u64 * 1000, offset)[5..16].to_string()
                     })
                     .into(),
-                project: if s.project.is_empty() {
-                    "—"
-                } else {
-                    &s.project
+                project: match project_label(&s.project) {
+                    "" => "—",
+                    p => p,
                 }
                 .into(),
                 requests: s.request_count.to_string().into(),
@@ -128,63 +397,101 @@ fn render(ui: &MainWindow, offset: i64) {
                     .groups
                     .first()
                     .map_or("—".into(), |g| {
-                        format!(
-                            "{} {}",
-                            lowmon_ai::breakdown::group_label(lang(), &g.name),
-                            pct1(g.share)
-                        )
+                        format!("{} {}", group_label(lang(), &g.name), pct1(g.share))
                     })
                     .into(),
             })
             .collect();
-        ui.set_ai_rep_sub(
+
+        g.set_total(
+            if raw > 0.0 {
+                format!("{} {} token", tr("Toplam", "Total"), t(raw))
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+        g.set_sub(
             format!(
                 "{} {} · {} {} · {} {}",
                 sessions.len(),
                 tr("oturum", "sessions"),
                 total.request_count,
                 tr("istek", "requests"),
-                tr("toplam", "total"),
+                tr("efektif", "effective"),
                 format_tokens(total.total_effective, lang())
             )
             .into(),
         );
-        ui.set_ai_rep_status(
-            if sessions.is_empty() && d.samples.is_empty() {
+        g.set_status(
+            if in_view.is_empty() && d.samples.is_empty() {
                 tr("Veri yok", "No data")
             } else {
                 ""
             }
             .into(),
         );
-        ui.set_ai_groups(ModelRc::new(VecModel::from(groups)));
-        ui.set_ai_sessions(ModelRc::new(VecModel::from(rows)));
+        g.set_models(ModelRc::new(VecModel::from(models)));
+        g.set_groups(ModelRc::new(VecModel::from(groups)));
+        g.set_projects(ModelRc::new(VecModel::from(proj_rows)));
+        g.set_sessions(ModelRc::new(VecModel::from(rows)));
     });
 }
 
-/// Limit grafiği hover kutucuğu: imlece en yakın örneğin tarih-saati + oturum / hafta %.
+/// Grafik hover kutucuğu: imleçteki sütunun zamanı + model başına token.
 pub fn hover_text(frac: f32, offset: i64) -> String {
-    let (from, to) = RANGE.get();
-    DATA.with_borrow(|d| {
-        let Some(d) = d else { return String::new() };
-        let t = from + ((to - from) as f64 * frac.clamp(0.0, 1.0) as f64) as i64;
-        let Some(s) = d
-            .samples
-            .iter()
-            .filter(|s| s.ts >= from && s.ts <= to)
-            .min_by_key(|s| (s.ts - t).abs())
-        else {
+    BARS.with_borrow(|bars| {
+        let n = bars.len();
+        if n == 0 {
             return String::new();
+        }
+        let (at, step, parts) = &bars[((frac.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)];
+        let t = |s: i64| fmt_time(s as u64 * 1000, offset);
+        let when = if *step >= 86_400 {
+            t(*at)[5..10].to_string()
+        } else {
+            format!("{}–{}", &t(*at)[5..16], &t(at + step)[11..16])
         };
-        let p = |v: Option<f64>| v.map_or("—".into(), |v| format!("{v:.0} %"));
+        let body: Vec<String> = parts
+            .iter()
+            .map(|(m, v)| format!("{m} {}", format_tokens(*v, lang())))
+            .collect();
         format!(
-            "{}
-{} {}  {} {}",
-            &fmt_time(s.ts as u64 * 1000, offset)[5..16],
-            tr("oturum", "session"),
-            p(s.session_pct),
-            tr("hafta", "week"),
-            p(s.week_pct)
+            "{when}\n{}",
+            if body.is_empty() {
+                "—".into()
+            } else {
+                body.join("  ")
+            }
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(model_name("claude-opus-4-5-20251101"), "opus-4-5");
+        assert_eq!(model_name("claude-fable-5-2"), "fable-5-2");
+        assert_eq!(model_name("gpt-x"), "gpt-x");
+        assert_eq!(
+            project_label("E--Documents-Projects-software-lowmonitor"),
+            "software-lowmonitor"
+        );
+        assert_eq!(
+            project_label("E--Documents-Projects-agema--claude-worktrees-fix-x"),
+            "agema"
+        );
+        assert_eq!(project_label("C--Users-x-notes"), "Users-x-notes");
+        assert_eq!(
+            project_label("C--Users-x-AppData-Local-Claude-Data-claude-ab-notes"),
+            "Claude Desktop"
+        );
+        assert_eq!(project_label("Widget (bulut)"), "Widget (bulut)");
+        assert_eq!(nice(0.0), 1.0);
+        assert_eq!(nice(1_234.0), 2_000.0);
+        assert_eq!(nice(5_000_000.0), 5_000_000.0);
+    }
 }

@@ -1,0 +1,133 @@
+// Olaylar sekmesi (ADR-0054): aktif alarm kartları, filtre çipleri + arama, alarm açılış–kapanış tek satır.
+// Satırlar Rust'ta (`src/events.rs`) üretilir; yalnız olay gelince / filtre değişince yeniden kurulur.
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Lang, Keys } from "../lang.slint";
+import { Chip, IconButton } from "../components/controls.slint";
+
+// kind: 0 süren alarm, 1 biten alarm, 2 sistem. time: açılış; span: "→ 14:40 · 8 dk" / "sürüyor"
+export struct EventRow { time: string, span: string, kind: int, name: string, desc: string, value: string }
+export struct ActiveAlarm { name: string, desc: string, value: string, since: string }
+
+export global Events {
+    in property <[EventRow]> rows;
+    in property <[ActiveAlarm]> active;
+    in-out property <int> filter; // 0 tümü, 1 alarmlar, 2 sistem
+    in-out property <string> query;
+    callback filter-changed();
+    callback refresh();
+    callback dismiss(); // aktif alarmları kapat (ADR-0056)
+}
+
+component AlarmCard inherits Rectangle {
+    in property <ActiveAlarm> a;
+    background: Theme.warn-bg;
+    border-radius: Theme.radius;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        Text { text: "\u{E7BA}"; font-family: Theme.icon-font; font-size: 20px; color: Theme.warn; vertical-alignment: top; }
+        VerticalLayout {
+            spacing: 2px;
+            Text { text: root.a.desc != "" ? root.a.desc : root.a.name; color: Theme.text; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+            Text { text: root.a.name + (root.a.value != "" ? "  ·  " + root.a.value : ""); color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+            Text { text: root.a.since; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+        }
+    }
+}
+
+export component EventsPage inherits VerticalLayout {
+    in property <bool> connected;
+    spacing: 12px;
+
+    if Events.active.length > 0: HorizontalLayout {
+        spacing: Theme.gap;
+        for a in Events.active: AlarmCard { a: a; }
+        VerticalLayout {
+            alignment: center;
+            Chip { label: Lang.t("Kapat", "Dismiss"); clicked => { Events.dismiss(); } }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        for l[i] in [Lang.t("Tümü", "All"), Lang.t("Alarmlar", "Alarms"), Lang.t("Sistem", "System")]: Chip {
+            label: l;
+            active: Events.filter == i;
+            clicked => {
+                Events.filter = i;
+                Events.filter-changed();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        search := LineEdit {
+            property <int> find: Keys.find;
+            changed find => { self.focus(); }
+            width: 240px;
+            placeholder-text: Lang.t("Ara: ad ya da açıklama", "Search: name or description");
+            text <=> Events.query;
+            edited => { Events.filter-changed(); }
+        }
+        IconButton {
+            icon: "\u{E72C}";
+            tip: Lang.t("Son 24 saati yeniden yükle", "Reload last 24 hours");
+            clicked => { Events.refresh(); }
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.surface;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        if Events.rows.length == 0: Text {
+            text: !root.connected ? Lang.t("Tray'e bağlı değil", "Not connected to tray")
+                : Events.query != "" || Events.filter != 0 ? Lang.t("Eşleşen olay yok", "No matching events")
+                : Lang.t("Son 24 saatte olay yok", "No events in the last 24 hours");
+            color: Theme.dim;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ListView {
+            for e in Events.rows: Rectangle {
+                height: 52px;
+                background: ta.has-hover ? Theme.subtle : transparent;
+                ta := TouchArea { }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 14px;
+                    Text {
+                        width: 20px;
+                        text: e.kind == 0 ? "\u{E7BA}" : e.kind == 1 ? "\u{E73E}" : "\u{E946}";
+                        font-family: Theme.icon-font;
+                        font-size: 16px;
+                        color: e.kind == 0 ? Theme.warn : e.kind == 1 ? Theme.ok : Theme.dim;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                    VerticalLayout {
+                        width: 170px;
+                        alignment: center;
+                        Text { text: e.time; color: Theme.text; font-size: Theme.font-body; }
+                        if e.span != "": Text { text: e.span; color: e.kind == 0 ? Theme.warn : Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { text: e.desc != "" ? e.desc : e.name; color: Theme.text; font-size: Theme.font-body; overflow: elide; }
+                        if e.desc != "": Text { text: e.name; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+                    }
+                    Text { text: e.value; color: Theme.dim; font-size: Theme.font-body; width: 80px; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                // Ayırıcı
+                Rectangle { y: parent.height - 1px; height: 1px; x: 16px; width: parent.width - 32px; background: Theme.stroke; }
+            }
+        }
+    }
+}

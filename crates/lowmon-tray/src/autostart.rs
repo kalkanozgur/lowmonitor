@@ -4,7 +4,8 @@ use std::{io, ptr};
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR},
     System::Registry::{
-        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
     },
 };
 
@@ -17,6 +18,26 @@ fn check(e: WIN32_ERROR) -> io::Result<()> {
     } else {
         Err(io::Error::from_raw_os_error(e as i32))
     }
+}
+
+/// Kurulumda seçilen bölüm (`Phone`, `Claude`; ADR-0058): `HKLM\Software\LowMonitor` değeri 0 değilse kurulu.
+/// Değer yoksa (eski kurulum, geliştirme) kurulu sayılır.
+pub fn installed(feature: &str) -> bool {
+    let (key, name) = (wide(r"Software\LowMonitor"), wide(feature));
+    let (mut v, mut size) = (1u32, 4u32);
+    // SAFETY: 4 baytlık tampon ve boyutu eşleşiyor; tür DWORD ile sınırlı.
+    let e = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            ptr::null_mut(),
+            (&raw mut v).cast(),
+            &mut size,
+        )
+    };
+    e != 0 || v != 0
 }
 
 /// Kayıtlı komut satırı; değer yoksa None.

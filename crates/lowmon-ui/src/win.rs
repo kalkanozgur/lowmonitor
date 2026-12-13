@@ -44,6 +44,65 @@ pub fn tray_reload(bits: usize) -> bool {
     }
 }
 
+/// Nokta bağlı bir monitörde mi (fiziksel koordinat).
+pub fn on_screen(x: i32, y: i32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    // SAFETY: saf sorgu.
+    !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid()
+}
+
+/// Tray menü komutu (ADR-0055). Tray'in açacağı pencere (Notepad, UAC, kutu) öne gelebilsin diye odak hakkı verilir.
+pub fn tray_cmd(id: usize) -> bool {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, GetWindowThreadProcessId,
+    };
+    // SAFETY: sınıf adı sabit; pencere bulunmazsa çağrı yapılmaz, pid yerel çıkış parametresi.
+    unsafe {
+        let Ok(h) = FindWindowW(w!("LowMonitorTray"), None) else {
+            return false;
+        };
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(
+            Some(h),
+            lowmon_core::tray::WM_TRAY_CMD,
+            WPARAM(id),
+            LPARAM(0),
+        )
+        .is_ok()
+    }
+}
+
+/// Tray'den durum ister (ADR-0055). Tray kapalı, askıda ya da eski sürümse `None`.
+/// 2 s'ye kadar bloklar: çağıran ayrı thread'de çalıştırır.
+pub fn tray_status() -> Option<std::collections::HashMap<String, String>> {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    let path = lowmon_core::tray::status_path();
+    let _ = std::fs::remove_file(&path); // önceki isteğin dosyası yanıt sanılmasın
+    // SAFETY: sınıf adı sabit; pencere bulunmazsa çağrı yapılmaz, mesaj işaretçi taşımaz.
+    let sent = unsafe {
+        let h = FindWindowW(w!("LowMonitorTray"), None).ok()?;
+        SendMessageTimeoutW(
+            h,
+            lowmon_core::tray::WM_TRAY_STATUS,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            2000,
+            None,
+        )
+    };
+    if sent.0 == 0 {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(lowmon_core::tray::parse_status(&text))
+}
+
 pub fn single_instance(ai: bool) -> bool {
     // SAFETY: isimli mutex süreç ömrü boyunca açık kalır (handle bilerek kapatılmaz); dizgeler sabit.
     unsafe {
@@ -87,10 +146,62 @@ impl Drop for Owned {
     }
 }
 
-/// Yükseltilmiş kopya: `lowmon-ui.exe --kill <pid> <ctime>` (UAC). Aynı kontroller orada tekrar yapılır.
+/// Süreç ayrıntısı (Süreçler paneli, seçimde bir kez): tam yol + komut satırı. Erişim yoksa `None`.
+pub fn proc_details(pid: u32) -> (Option<String>, Option<String>) {
+    use windows::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows::Win32::Foundation::UNICODE_STRING;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+    // SAFETY: yalnız sorgu hakkıyla açılır, Owned kapatır.
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return (None, None);
+    };
+    let h = Owned(h);
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    // SAFETY: buf n karakter, API n'yi yazılan uzunlukla günceller.
+    let path = unsafe {
+        QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n)
+    }
+    .ok()
+    .map(|_| String::from_utf16_lossy(&buf[..n as usize]));
+    // Yanıt: UNICODE_STRING başlığı + hemen ardından metin (aynı tamponda); u64 → hizalı
+    let mut out = vec![0u64; 4096];
+    let mut len = 0u32;
+    // SAFETY: tampon boyutu bayt olarak verilir; başarıda Buffer tamponun içini gösterir ve Length bayttır.
+    let cmd = unsafe {
+        let st = NtQueryInformationProcess(
+            h.0,
+            ProcessCommandLineInformation,
+            out.as_mut_ptr().cast(),
+            (out.len() * 8) as u32,
+            &mut len,
+        );
+        if st.is_ok() {
+            let u = &*(out.as_ptr() as *const UNICODE_STRING);
+            (!u.Buffer.is_null()).then(|| {
+                String::from_utf16_lossy(std::slice::from_raw_parts(
+                    u.Buffer.0,
+                    u.Length as usize / 2,
+                ))
+            })
+        } else {
+            None
+        }
+    };
+    (path, cmd)
+}
+
+/// Yükseltilmiş kopya: `lowmon-ui.exe --kill <pid> <ctime> …` (tek UAC). Aynı kontroller orada tekrar yapılır.
 /// Bloklar (UAC + çıkış beklenir): çağıran ayrı thread'de çalıştırır.
-pub fn kill_elevated(pid: u32, ctime: i64) -> i32 {
-    runas(&format!("--kill {pid} {ctime}"), SW_HIDE, true)
+pub fn kill_elevated(list: &[(u32, i64)]) -> i32 {
+    let args: String = list.iter().map(|(p, c)| format!(" {p} {c}")).collect();
+    runas(&format!("--kill{args}"), SW_HIDE, true)
 }
 
 /// Yükseltilmiş kopya: `lowmon-ui.exe --service-settings` (UAC, ADR-0030 eki); çıkışı beklenmez.
@@ -160,5 +271,15 @@ pub fn reload_service() -> Result<(), String> {
         ServerMsg::Ack => Ok(()),
         ServerMsg::Error { code } => Err(format!("{code:?}")),
         _ => Err("?".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn own_details() {
+        let (path, cmd) = super::proc_details(std::process::id());
+        assert!(path.is_some_and(|p| p.ends_with(".exe")));
+        assert!(cmd.is_some_and(|c| c.contains("lowmon_ui")));
     }
 }

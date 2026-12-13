@@ -25,6 +25,8 @@ pub const EV_LEFT: usize = 1;
 pub const EV_RIGHT: usize = 2;
 /// Taskbar / bildirim alanı yer değiştirdi → `Bar::layout`
 pub const EV_MOVED: usize = 3;
+/// Tıklanabilir balona sol tık (`Bar::bubble_clickable`)
+pub const EV_BUBBLE: usize = 4;
 
 /// Bir hücre: metin + renk.
 #[derive(Clone, Debug, PartialEq, Eq)]

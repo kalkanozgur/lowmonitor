@@ -2,12 +2,31 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.4.5] - 2026-12-13
+Yeni PC arayüzü (ADR-0054, ADR-0055), kurulum profilleri (ADR-0058), toplu sonlandırma (ADR-0057), alarm kapatma (ADR-0056).
 ### Eklendi
+- Kurulum sade sorularla (ADR-0058): Temel / Claude kullanıcısı / Telefonlu / Tam profili, telefon / Claude / bildirim / sürüm haberi soruları; bileşen listesi "Gelişmiş" altında. Güncellemede mevcut seçimler işaretli gelir. Kurulmayan telefon / AI bölümü tray menüsünde ve arayüzde gri
+- PC arayüzü baştan yapıldı (ADR-0054): sol menü (dar pencerede simge rayı), sistem teması ve vurgu rengi, kart düzeni; Olaylar'da filtre + arama, Geçmiş'te tekerlekle yakınlaştırma + kaydırma, Süreçler'de ada göre gruplama + ayrıntı paneli
+- AI sekmesinde token harcaması: bugün / bu hafta / son 1 saatin hızı, model başına yığılmış sütun
+- Ayarlar sayfası (ADR-0055): tray menüsündeki ayar ve eylemler arayüzden de yönetilir (Windows ile başlat, bildirimler, gösterge hücreleri, AI sağlayıcıları / hook'lar, telefon, ses tekerleği, güncelleme, tanılama); anında doğrulama, kaydedilmemiş değişiklik çubuğu
+- Sol menü ve ayar kategorileri üzerinde fare tekerleğiyle gezinme
+- Klavye: `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri / panel kapat
+- Pencere boyutu, konumu ve son sekme hatırlanır
+- Canlı açılınca ve küçültmeden dönünce son 5 dakika servis kaydından gelir
+- Canlı ve Geçmiş'te ortak imleç: bir grafikte gezerken tüm kartlarda o anın değeri ve sıcaklığı
+- Grafiklerin altında zaman ekseni; Geçmiş'te bakılan aralığın süresi ("8 sa 20 dk")
+- CPU / GPU / disk kartlarında sıcaklık (ayrı sıcaklık kartı yok); Canlı ve Geçmiş grafiklerinde imleçteki anın sıcaklığı; karta tık metriği Geçmiş'te büyük açar
+- Süreçler: satırdan doğrudan sonlandırma, grup başlığından hepsini sonlandırma (tek UAC), ayrıntı için ayrı bilgi düğmesi; kritik sistem süreçleri ve `svchost.exe` grubu korunur (ADR-0057)
+- Aktif alarmları elle kapatma: alarm bandında ✕, Olaylar ▸ Kapat, tray ▸ Bildirimler (ADR-0056)
 - Taskbar sistem göstergesi özelleştirme (ADR-0053): tray > Göstergeler > "Sistem göstergesi hücreleri" (CPU %, CPU °C, GPU %, GPU °C, bellek, disk °C, ağ ↑ / ↓) ve "Boyut" (8 / 9 / 10,5 / 12 pt); `taskbar.toml` `[sys] show_*`, `font_pt`
 ### Değişti
-- Claude balonu her zaman tıklama geçirgen ve daha saydam; bitti / hata balonu 30 sn sonra solar. Oturuma gitmek: balon görünürken AI göstergesine tık (ADR-0053)
+- Claude balonu daha saydam; bekliyor / bitti / hata durumunda tıklanınca oturumu açar, çalışırken tıklama arkaya geçer; bitti / hata 30 sn sonra solar (ADR-0053, ADR-0056)
 - Başlat menüsü kısayolu: tray kapalı ya da askıdaysa yalnız tray'i açar; tray çalışıyorsa arayüzü açar
 ### Düzeltildi
+- Tray'den eklenen telefon güvenlik duvarı kuralı, kurulumda ağ kapalı seçilmişse güncellemede siliniyordu
+- Güncelleme ve diğer tray iletileri pencerelerin arkasında kalıyordu: en üstte, arayüzün bulunduğu ekranda açılır
+- `firewall` / `uac` alarmı pencere kapandıktan sonra takılı kalabiliyordu: istem süreci her örneklemede denetlenir (ADR-0056)
 - Uykudan dönüşte / çözünürlük değişiminde (tam ekran oyun) Windows taskbar'ının donup kapanması (explorer `AppHangXProcB1`, lowmon-tray'i bekliyordu): gösterge uykuda ve ekran değişiminde taskbar'dan sökülür, durulunca geri kurulur; gönderilmiş mesajlar artık göstergeye doğrudan dokunmuyor
 - Tray'in ara sıra çökmesi (0xc0000409): Claude Code hook mesajı gösterge çizimi sürerken gelince `RefCell` paniği; panikler artık `deck.log`'a yazılır
 - Askıdaki tray yeni kopyayı engelliyordu: yeni kopya askıdakini sonlandırıp devralır, çalışan kopyaya ikon / göstergeyi yeniden kurdurur

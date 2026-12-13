@@ -1,0 +1,106 @@
+// Grafik (ADR-0054): görüntü Rust'ta tiny-skia ile çizilir (`src/chart.rs`), fiziksel piksel boyutunda.
+// Hover çizgisi + kutucuk burada; görüntü yeniden çizilmez.
+import { Theme } from "../theme.slint";
+
+// Grafik üstünde fare (spek §9): metin Rust'ta (`hover_text`); `rev` yeni veriyle artar,
+// fare durağanken de kutucuk güncellenir. Yeniden çizim yalnız fare hareketinde / yeni veride.
+export global Hover {
+    in property <int> rev;
+    pure callback text(int, float, int) -> string;
+}
+
+export global Charts {
+    // Yuva başına son görüntü (Rust yalnız değişen satırı yazar)
+    in property <[image]> img;
+    // Yuva boyutu değişti: fiziksel piksel (DPI dahil) → Rust aynı veriyle yeniden çizer
+    callback resize(int, int, int);
+    // Tema / vurgu rengi değişti → tüm yuvalar yeniden çizilir
+    callback restyle();
+    // Ortak imleç (Geçmiş): fare yuvada x oranında; -1 = çıktı
+    callback cursor-moved(int, float);
+    // Tekerlek: yuva, x oranı, dikey adım (+ yukarı) → aralık yakınlaştırma
+    callback wheel(int, float, float);
+}
+
+export component Chart inherits Rectangle {
+    in property <int> slot;
+    in property <int> kind: -1; // hover sorgusu; -1 = hover yok
+    in property <string> scale; // sol üst ölçek etiketi; "" = yok
+    in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
+    in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
+    in property <string> tip-text; // `track` kutucuğu (metin Rust'ta hazır)
+    callback clicked();
+    // Boyut yerleşimden; çizilen görüntünün boyutu geri beslenmesin (kartlar eşit kalsın)
+    preferred-width: 0px;
+    preferred-height: 0px;
+    changed width => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
+    changed height => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
+    init => { Charts.resize(self.slot, self.width / 1phx, self.height / 1phx); }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Charts.img[root.slot];
+        image-fit: fill;
+    }
+    if root.scale != "": Text {
+        x: 0;
+        y: 0;
+        text: root.scale;
+        color: Theme.dim;
+        font-size: 11px;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        changed mouse-x => {
+            if root.track && self.has-hover {
+                Charts.cursor-moved(root.slot, clamp(self.mouse-x / max(1px, root.width), 0, 1));
+            }
+        }
+        changed has-hover => {
+            if root.track && !self.has-hover {
+                Charts.cursor-moved(root.slot, -1);
+            }
+        }
+        scroll-event(e) => {
+            if !root.track || e.delta-y == 0 {
+                return reject;
+            }
+            Charts.wheel(root.slot, clamp(self.mouse-x / max(1px, root.width), 0, 1), e.delta-y / 1px);
+            accept
+        }
+    }
+    if root.cursor >= 0: Rectangle {
+        x: clamp(root.cursor * root.width, 0, root.width - 1px);
+        width: 1px;
+        background: Theme.dim;
+    }
+    if root.kind >= 0 && ta.has-hover: Rectangle {
+        x: clamp(ta.mouse-x, 0, root.width - 1px);
+        width: 1px;
+        background: Theme.dim;
+    }
+    // Ortak imleçte kutucuk tüm kartlarda aynı anda
+    if (root.track && root.cursor >= 0) || (root.kind >= 0 && ta.has-hover): tip := Rectangle {
+        property <length> at: root.track ? root.cursor * root.width : ta.mouse-x;
+        property <string> s: root.track ? root.tip-text : Hover.text(root.kind, ta.mouse-x / max(1px, root.width), Hover.rev);
+        visible: self.s != "";
+        width: t.preferred-width + 16px;
+        height: t.preferred-height + 8px;
+        // Sağ yarıda imlecin soluna geçer (kart dışına taşmasın)
+        x: max(0px, min(root.width - self.width, self.at > root.width / 2 ? self.at - self.width - 8px : self.at + 8px));
+        y: 0;
+        background: Theme.surface;
+        border-color: Theme.stroke;
+        border-width: 1px;
+        border-radius: Theme.radius-small;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000040;
+        t := Text {
+            x: 8px;
+            y: 4px;
+            text: tip.s;
+            color: Theme.text;
+            font-size: 13px;
+        }
+    }
+}

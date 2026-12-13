@@ -11,9 +11,82 @@ pub fn fmt_cpu(cpu: u16) -> String {
     }
 }
 
-/// Yükseltilmiş kopyanın çıkış kodları (`--kill`), sonuç metni ana kopyada.
+/// Toplu sonlandırılabilir mi: `svchost.exe` ayrı ayrı sistem servisleridir, hepsini kapatmak Windows'u bozar.
+pub fn group_endable(name: &str) -> bool {
+    !name.eq_ignore_ascii_case("svchost.exe")
+}
+
+/// `--kill` argümanları: `<pid> <ctime>` çiftleri; biri bozuksa `None` (hiçbiri uygulanmaz).
+pub fn parse_targets(a: &[String]) -> Option<Vec<(u32, i64)>> {
+    let (pairs, rest) = a.as_chunks::<2>();
+    if pairs.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|[p, c]| Some((p.parse().ok()?, c.parse().ok()?)))
+        .collect()
+}
+
+/// Ada göre grup (ADR-0054): `rows` sıralı; tek üyeli grup tek satır gösterilir.
+pub struct Group<'a> {
+    pub name: &'a str,
+    pub rows: Vec<&'a Row>,
+    pub cpu: u32,
+    pub ws_mb: u32,
+}
+
+/// Süzgeçten geçenleri ada göre gruplar, gruplar ve üyeleri `key` (0 ad, 1 PID, 2 CPU, 3 bellek) ile sıralanır.
+pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Group<'a>> {
+    let mut map: std::collections::HashMap<&str, Group> = std::collections::HashMap::new();
+    for r in rows.iter().filter(|r| matches(r, filter)) {
+        let g = map.entry(&r.name).or_insert_with(|| Group {
+            name: &r.name,
+            rows: Vec::new(),
+            cpu: 0,
+            ws_mb: 0,
+        });
+        g.cpu += r.cpu as u32;
+        g.ws_mb += r.ws_mb;
+        g.rows.push(r);
+    }
+    let ord = |o: std::cmp::Ordering| if desc { o.reverse() } else { o };
+    let mut out: Vec<Group> = map.into_values().collect();
+    for g in &mut out {
+        g.rows.sort_by(|a, b| {
+            ord(match key {
+                0 | 1 => a.pid.cmp(&b.pid),
+                3 => a.ws_mb.cmp(&b.ws_mb),
+                _ => a.cpu.cmp(&b.cpu),
+            })
+        });
+    }
+    out.sort_by(|a, b| {
+        ord(match key {
+            0 => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            1 => a.rows[0].pid.cmp(&b.rows[0].pid),
+            3 => a.ws_mb.cmp(&b.ws_mb),
+            _ => a.cpu.cmp(&b.cpu),
+        })
+        .then_with(|| a.name.cmp(b.name))
+    });
+    out
+}
+
 pub mod exit {
     pub use lowmon_deck::procs::exit::*;
+
+    /// Birden çok sonuç → tek kod: ilk gerçek hata; yoksa `OK` (tek süreçte kendi kodu).
+    pub fn combine(codes: &[i32]) -> i32 {
+        match codes {
+            [c] => *c,
+            _ => codes
+                .iter()
+                .copied()
+                .find(|c| *c != OK && *c != GONE)
+                .unwrap_or(OK),
+        }
+    }
 
     pub fn text(code: i32, name: &str) -> String {
         use lowmon_ai::text::tr;
@@ -63,5 +136,53 @@ mod tests {
         assert_eq!(fmt_cpu(4), "");
         assert_eq!(fmt_cpu(5), "0.1%");
         assert_eq!(fmt_cpu(1234), "12.3%");
+    }
+
+    #[test]
+    fn end_many() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_targets(&a(&["1", "2", "3", "4"])),
+            Some(vec![(1, 2), (3, 4)])
+        );
+        assert_eq!(parse_targets(&a(&["1", "2", "3"])), None);
+        assert_eq!(parse_targets(&a(&["1", "2", "x", "4"])), None);
+        assert_eq!(parse_targets(&[]), None);
+        assert_eq!(exit::combine(&[exit::GONE]), exit::GONE);
+        assert_eq!(exit::combine(&[exit::OK, exit::GONE]), exit::OK);
+        assert_eq!(
+            exit::combine(&[exit::OK, exit::PROTECTED, exit::DENIED]),
+            exit::PROTECTED
+        );
+        assert!(!group_endable("SvcHost.exe") && group_endable("chrome.exe"));
+    }
+
+    #[test]
+    fn grouping() {
+        let r = |pid, name: &str, cpu, ws_mb| Row {
+            pid,
+            ctime: 0,
+            name: name.into(),
+            cpu,
+            ws_mb,
+        };
+        let rows = [
+            r(10, "chrome.exe", 100, 50),
+            r(11, "chrome.exe", 300, 20),
+            r(5, "a.exe", 350, 900),
+        ];
+        let g = group(&rows, "", 2, true);
+        assert_eq!(
+            g.iter()
+                .map(|g| (g.name, g.cpu, g.rows.len()))
+                .collect::<Vec<_>>(),
+            [("chrome.exe", 400, 2), ("a.exe", 350, 1)]
+        );
+        assert_eq!(g[0].rows[0].pid, 11); // üyeler de CPU'ya göre
+        let g = group(&rows, "", 3, true);
+        assert_eq!(g[0].name, "a.exe");
+        let g = group(&rows, "", 0, false);
+        assert_eq!(g[0].name, "a.exe");
+        assert_eq!(group(&rows, "11", 2, true)[0].rows.len(), 1); // PID süzgeci
     }
 }

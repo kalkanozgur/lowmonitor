@@ -14,7 +14,7 @@ const DAY: i64 = 86_400;
 /// Bir hafta + pay
 const LOOKBACK: Duration = Duration::from_secs(8 * 86_400);
 /// Daha uzun boşluk (sorgu kapalı) çizgiyi koparır.
-const GAP_SEC: i64 = 20 * 60;
+pub const GAP_SEC: i64 = 20 * 60;
 /// Grafik viewbox genişliği
 pub const CHART_W: f64 = 1000.0;
 
@@ -94,7 +94,8 @@ fn cache_key(t: &Transcript) -> String {
         .mtime
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    format!("{}|{ms}|{}", t.path.display(), t.size)
+    // v3: özet model başına token + 10 dk harcama kovaları içerir; eski satırlar eşleşmez → bir kez yeniden ayrıştırılır
+    format!("v3|{}|{ms}|{}", t.path.display(), t.size)
 }
 
 fn jsonl_files(dir: &Path) -> impl Iterator<Item = (PathBuf, std::fs::Metadata)> {
@@ -277,6 +278,8 @@ pub fn merge(parts: &[&Session]) -> Session {
             *by.entry(&g.name).or_default() += g.effective;
         }
     }
+    out.models = crate::breakdown::merge_models(parts.iter().flat_map(|p| &p.models));
+    out.spend = crate::breakdown::merge_spend(parts.iter().flat_map(|p| &p.spend));
     let total = out.total_effective;
     out.groups = by
         .into_iter()

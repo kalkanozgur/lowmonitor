@@ -1,0 +1,93 @@
+// Metrik kartı (ADR-0054): başlık, büyük değer, lejant, grafik. Canlı ve Geçmiş ortak.
+import { Theme } from "../theme.slint";
+import { Chart } from "chart.slint";
+
+// l0–l2: lejant (seri 0–2 renginde nokta + metin); "" = yok. scale: grafik ölçeği (disk / ağ).
+// temp: değerin yanında sıcaklık; "" = yok. tip: imleçteki anın kutucuğu.
+export struct MetricData { label: string, value: string, temp: string, l0: string, l1: string, l2: string, scale: string, tip: string }
+
+component Legend inherits HorizontalLayout {
+    in property <string> text;
+    in property <brush> color;
+    spacing: 6px;
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 4px;
+        background: root.color;
+    }
+    Text { text: root.text; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
+}
+
+export component MetricCard inherits Rectangle {
+    in property <MetricData> c;
+    in property <int> slot; // grafik yuvası
+    in property <bool> live: true; // false → değer "—", gri
+    in property <bool> track; // ortak imleç (+ Geçmiş'te tekerlek)
+    in property <float> cursor: -1;
+    in property <string> axis-from; // grafiğin altında: sol uç, genişlik, sağ uç
+    in property <string> axis-span;
+    in property <string> axis-to;
+    callback clicked();
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    // Eşit genişlik: metin uzunluğu kartı büyütmesin
+    preferred-width: 0px;
+    min-width: 0px;
+    min-height: 150px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        padding: 16px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        Text { text: root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.live && root.c.value != "" ? root.c.value : "—";
+                color: root.live ? Theme.text : Theme.disabled;
+                font-size: 26px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.live && root.c.temp != "": Text {
+                text: root.c.temp;
+                color: Theme.temp;
+                font-size: 18px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            height: 18px;
+            if root.c.l0 != "": Legend { text: root.c.l0; color: Theme.series0; }
+            if root.c.l1 != "": Legend { text: root.c.l1; color: Theme.series1; }
+            if root.c.l2 != "": Legend { text: root.c.l2; color: Theme.series2; }
+        }
+        Chart {
+            slot: root.slot;
+            scale: root.c.scale;
+            track: root.track;
+            cursor: root.cursor;
+            tip-text: root.c.tip;
+            clicked => { root.clicked(); }
+            vertical-stretch: 1;
+            min-height: 60px;
+        }
+        HorizontalLayout {
+            height: 14px;
+            Text { text: root.axis-from; color: Theme.dim; font-size: 11px; width: 33%; overflow: elide; }
+            Text { text: root.axis-span; color: Theme.dim; font-size: 11px; horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Text { text: root.axis-to; color: Theme.dim; font-size: 11px; width: 33%; horizontal-alignment: right; overflow: elide; }
+        }
+    }
+}

@@ -1,0 +1,107 @@
+// Ortak küçük kontroller (ADR-0054).
+import { Theme } from "../theme.slint";
+
+// Filtre çipi: seçiliyken vurgu zeminli hap
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 30px;
+    min-width: t.preferred-width + 28px;
+    horizontal-stretch: 0;
+    border-radius: 15px;
+    border-width: root.active ? 0 : 1px;
+    border-color: Theme.stroke;
+    background: root.active ? Theme.accent : ta.has-hover ? Theme.subtle : Theme.surface;
+    accessible-role: button;
+    accessible-label: root.label;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    t := Text {
+        text: root.label;
+        color: root.active ? Theme.on-accent : Theme.text;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Kurulumda seçilmemiş bölüm (ADR-0058): uyarı şeridi + gri, tıklanamaz içerik
+export component Installable inherits VerticalLayout {
+    in property <bool> missing;
+    in property <string> note;
+    spacing: 8px;
+    if root.missing: Rectangle {
+        height: 40px;
+        vertical-stretch: 0;
+        border-radius: Theme.radius-small;
+        background: Theme.subtle;
+        Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: root.note;
+            color: Theme.text;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        body := VerticalLayout {
+            opacity: root.missing ? 0.4 : 1;
+            @children
+        }
+        if root.missing: TouchArea { }
+    }
+}
+
+// Yalnız simgeli düğme (Segoe Fluent Icons)
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.radius-small;
+    background: ta.pressed ? Theme.surface-hover : ta.has-hover ? Theme.subtle : transparent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        text: root.icon;
+        font-family: Theme.icon-font;
+        font-size: 16px;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Win11 açma/kapama anahtarı: durum dışarıdan bağlı (kendi durumu yok), tıklama yalnız `toggled` çağırır
+export component Toggle inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    width: 40px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: root.checked ? 0 : 1px;
+    border-color: root.enabled ? Theme.dim : Theme.disabled;
+    background: root.checked ? (root.enabled ? Theme.accent : Theme.disabled) : transparent;
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+    Rectangle {
+        x: root.checked ? parent.width - 16px : 4px;
+        y: 4px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.checked ? Theme.on-accent : (root.enabled ? Theme.dim : Theme.disabled);
+        animate x { duration: 120ms; }
+    }
+}

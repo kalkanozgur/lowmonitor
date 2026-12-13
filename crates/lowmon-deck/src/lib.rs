@@ -29,6 +29,7 @@ pub mod tomlw;
 /// Tray AI yayını için (ADR-0032).
 pub use lowdeck_proto::{AI_TEXT_MAX, AiUsage, AiWindow, EventItem, Sensors};
 mod lowmon;
+pub use lowmon::MINUTE_ABOVE_MS;
 #[cfg(windows)]
 mod power;
 #[cfg(windows)]
@@ -134,6 +135,8 @@ struct HubInner {
     clients: Vec<Client>,
     /// LowMonitor aktif alarm listesi (pipe `Alarms` + olaylar); yeni olay abonesine ilk çerçeve.
     alarms: Vec<String>,
+    /// Kullanıcının kapattığı, kaynağında hâlâ açık alarmlar: yeniden Raise / Clear olana dek gösterilmez (ADR-0056).
+    dismissed: Vec<String>,
     /// Son AI kullanımı (tray `lowmon-ai`, ADR-0032); yeni `TOPIC_AI` abonesine ilk çerçeve.
     ai: Option<AiUsage>,
     /// Son tray sensör okuması (ADR-0033); yeni `TOPIC_SENSORS` abonesine ilk çerçeve.
@@ -305,8 +308,10 @@ impl Hub {
     }
 
     /// Pipe `Alarms`: önbellek + olay abonelerine.
-    pub fn set_alarms(&self, alarms: Vec<String>) {
+    pub fn set_alarms(&self, mut alarms: Vec<String>) {
         let mut g = self.lock();
+        g.dismissed.retain(|d| alarms.contains(d));
+        alarms.retain(|a| !g.dismissed.contains(a));
         g.alarms = alarms.clone();
         if !g.send_to(&S2C::Alarms(alarms), |c| c.events) {
             drop(g);
@@ -317,12 +322,26 @@ impl Hub {
     /// Pipe `Event`: aktif listeyi günceller + olay abonelerine.
     pub fn push_event(&self, e: EventItem) {
         let mut g = self.lock();
+        if e.kind < 2 {
+            g.dismissed.retain(|d| *d != e.name);
+        }
         match e.kind {
             0 if !g.alarms.contains(&e.name) => g.alarms.push(e.name.clone()),
             1 => g.alarms.retain(|a| *a != e.name),
             _ => {}
         }
         if !g.send_to(&S2C::Event(e), |c| c.events) {
+            drop(g);
+            self.changed();
+        }
+    }
+
+    /// Aktif alarmları kapatır (ADR-0056): arayüz + telefon listesi boşalır, olay kaydı ve kural etkilenmez.
+    pub fn dismiss_alarms(&self) {
+        let mut g = self.lock();
+        let a = std::mem::take(&mut g.alarms);
+        g.dismissed.extend(a);
+        if !g.send_to(&S2C::Alarms(Vec::new()), |c| c.events) {
             drop(g);
             self.changed();
         }
@@ -813,13 +832,17 @@ pub fn load_or_create(path: &std::path::Path, legacy: &std::path::Path) -> std::
     Ok(c)
 }
 
-/// Yeni kurulum, "telefon sunucusu (LAN)" kapalı: `deck.toml` yoksa `bind = "127.0.0.1"` ile oluşturur
-/// (yalnız loopback dinlenir, keşif ve güvenlik duvarı kuralı yok; PC arayüzü çalışır). Varsa dokunmaz.
-pub fn create_loopback(path: &std::path::Path, legacy: &std::path::Path) -> std::io::Result<()> {
-    if path.exists() {
+/// Kurulumdaki telefon yanıtı (ADR-0058): kapalı → `bind = "127.0.0.1"` (yalnız loopback, keşif yok; PC
+/// arayüzü çalışır), açık → LAN IP'si. Dosya zaten o durumdaysa dokunmaz (elle yazılmış `bind` kalır).
+pub fn setup_lan(
+    path: &std::path::Path,
+    legacy: &std::path::Path,
+    on: bool,
+) -> std::io::Result<()> {
+    if path.exists() && lan_enabled(path) == on {
         return Ok(());
     }
-    set_lan(path, legacy, false)
+    set_lan(path, legacy, on)
 }
 
 /// `deck.toml`'da `bind`'i yazar (yorumlar korunur; dosya yoksa önce oluşturulur). `on` → bu PC'nin
@@ -852,14 +875,14 @@ mod loopback_tests {
     use super::*;
 
     #[test]
-    fn loopback_setup_creates_once() {
+    fn setup_lan_creates_and_keeps() {
         let d = std::env::temp_dir().join(format!("lowmon-deck-lb-{}", std::process::id()));
         let (p, legacy) = (d.join("deck.toml"), d.join("none.cfg"));
-        create_loopback(&p, &legacy).unwrap();
+        setup_lan(&p, &legacy, false).unwrap();
         let c = load(&p).unwrap();
         assert_eq!(c.bind, "127.0.0.1");
         assert!(!lan_enabled(&p));
-        create_loopback(&p, &legacy).unwrap(); // var olana dokunmaz
+        setup_lan(&p, &legacy, false).unwrap(); // aynı durumdaki dosyaya dokunmaz
         assert_eq!(load(&p).unwrap().token, c.token);
         // anahtar: LAN aç → loopback dışı, kapat → loopback; token ve yorumlar korunur
         set_lan(&p, &legacy, true).unwrap();
@@ -868,6 +891,13 @@ mod loopback_tests {
         assert!(std::fs::read_to_string(&p).unwrap().starts_with("# bind"));
         set_lan(&p, &legacy, false).unwrap();
         assert!(!lan_enabled(&p));
+        // elle yazılmış LAN adresi "açık" yanıtında korunur, "kapalı" yanıtında loopback olur
+        let t = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, t.replace("127.0.0.1", "10.1.2.3")).unwrap();
+        setup_lan(&p, &legacy, true).unwrap();
+        assert_eq!(load(&p).unwrap().bind, "10.1.2.3");
+        setup_lan(&p, &legacy, false).unwrap();
+        assert_eq!(load(&p).unwrap().bind, "127.0.0.1");
         let _ = std::fs::remove_dir_all(d);
     }
 }
@@ -1470,6 +1500,15 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(hub.lock().alarms, ["ram"]);
+        // Kapat: servis görüntüsü geri getirmez; kapanıp yeniden açılınca görünür
+        hub.dismiss_alarms();
+        hub.set_alarms(vec!["ram".into(), "disk".into()]);
+        assert_eq!(hub.lock().alarms, ["disk"]);
+        hub.push_event(EventItem {
+            name: "ram".into(),
+            ..Default::default()
+        });
+        assert_eq!(hub.lock().alarms, ["disk", "ram"]);
     }
 
     /// Süreçler (ADR-0009): abonelik tarayıcıyı açar, görünüm sunucuda süzülür/sıralanır, Kill yanıtlanır.

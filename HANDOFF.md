@@ -1,10 +1,31 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-12 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `fix/taskbar-hang-customize` (ADR-0053, PR), v1.4.4 üstü
+**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `feat/ui-redesign` (ADR-0054…0058, PR #110, v1.4.5)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
-## Son yapılanlar (2026-12-12) — ADR-0053
+## Sırada (2026-12-13)
+1. v1.4.5 yayını (PR #110, kullanıcı onayı 2026-12-13 11:03; kurulum denenmeden onaylandı). Elle denenecek: 1.4.4 / test sürümü üstüne güncelleme, temiz kurulum, Spotify gibi ana-alt süreçli grubu kapatma, tray menüsünde gri bölümler, güncelleme iletisi, balon, açık tema + uyku. Geri dönüş: v1.4.4 setup
+2. Sorun çıkarsa düzeltme v1.4.6. Yama sürümü otomatik duyurulmaz, elle "GitHub'dan güncelle" ile gelir
+
+## Son yapılanlar (2026-12-13) — ADR-0056, dal `feat/ui-redesign`
+- Takılı `firewall` alarmı: servis istem PID'lerini her tick'te denetler; elle kapatma (✕ / Olaylar ▸ Kapat / tray ▸ Bildirimler, komut 80). Servis düzeltmesi kurulumla gelir
+- Balon bekliyor / bitti / hata'da tıklanabilir; kart ve kutucuklarda sıcaklık; `Ctrl+1…6` / `Ctrl+F` / `Esc`; `ui-state.txt`; Canlı kartı → Geçmiş'te büyük grafik
+- fmt / clippy temiz, 271 test geçti, 4 yok sayıldı. Gece ekranda denenmedi; kullanıcı 2026-12-13 sabah `1.5.0-test` ile denedi, geri bildirim aşağıda. O parti: balon tıklaması, alarm kapatma, sıcaklıklar, kısayollar, pencere hatırlama, kart → Geçmiş, servis düzeltmesi
+- Geri bildirim düzeltmeleri (ekranda denenmedi): Geçmiş 6–10 sa aralığında parçalanan çizgi (kova < 1 dk), en geniş 30 gün; ADR-0057 sonlandırma düğmeleri; tray iletileri en üstte
+- Canlı: 5 kart, sıcaklık kartlarda, ortak imleç, açılışta 5 dk dolgu (`live_fill`); menü 140 px, "Bağlı" yazısı yok; Canlı örneği tüm yuvaların çizgisini siliyordu (Geçmiş kartı büyüyünce boşalma) düzeltildi. Geçmiş'teki sıcaklık kartı da kalktı
+- Süreçler'de titreyen / tıklanamayan düğmeler: satır içeriği `TouchArea`'nın kardeşiydi, fare düğmeye geçince satır hover'ı düşüp düğme kayboluyordu → içerik `TouchArea`'nın çocuğu
+- Pencere açmadan arayüz testi: `Headless` (`lowmon-ui/src/main.rs`), gerçek fare olayları; `LOWMON_SHOTS=<klasör> cargo test -p lowmon-ui` ekran görüntüsü (PPM) yazar
+- Test kurulumu: `target\setup\LowMonitor-Setup-1.4.5-test.exe` (imzasız)
+- `cargo test`, `lowmon_deck` test exe'si yeni adla derlenince güvenlik duvarı izni penceresi açtırabiliyor (kod değişince yeni exe adı = yeni kural)
+
+## Önceki (2026-12-12) — ADR-0054 / ADR-0055
+- PC arayüzü yeniden: Fluent çerçeve, tiny-skia grafik; Canlı, Olaylar, Geçmiş (zoom/pan, ortak imleç), Süreçler (gruplu tablo, ayrıntı), AI (token harcaması: bugün / hafta / hız, model başına yığılmış sütun; önbellek v3)
+- Tray: `WM_APP+13` komut, `WM_APP+14` durum dosyası (`%LOCALAPPDATA%\LowMonitor\tray-status.txt`), ID'ler `lowmon_core::tray`
+- Ayarlar sayfası bağlandı (2026-12-13), menülerde tekerlekle gezinme; ekranda doğrulandı. Denenmedi: Kaydet, hook / sessionKey / firewall / güncelleme düğmeleri, yönetici kopyası, açık tema
+- Ölçüm: CPU v1.4.4 ile aynı (medyan 2,34 ms/s), private ~7 MiB (eski ~5,4), exe 11,1 MB (`docs/olcumler/2026-12-13_lowmon-ui-yeniden-yapim.md`)
+
+## Önceki (2026-12-12) — ADR-0053
 - Uyku / çözünürlük değişiminde explorer kilitlenmesi (`AppHangXProcB1`, P6 = lowmon-tray) ve tray çökmesi (0xc0000409, `RefCell` yeniden girişi): gönderilmiş mesajlar kuyruğa, `Bar::pause` + `WM_POWERBROADCAST`, `WS_EX_NOPARENTNOTIFY`, panik → `deck.log`
 - Askıdaki tray devri (`lowmon-tray/src/single.rs`), başlatıcı: tray yok / askıda → yalnız tray, sağlıklı → arayüz
 - Balon hep tıklama geçirgen, ~%55 opak, bitti/hata 30 s solma; oturuma git = balon görünürken AI bloğuna tık
@@ -88,9 +109,9 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 - [ ] Kod imzalama
 
 ## Sıradaki adımlar
-1. ADR-0053 PR'ı merge → v1.4.5 (CHANGELOG [Unreleased] → sürüm)
-2. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri → v1.5.x ya da v1.6.0
-3. Soak / bellek ölçümü (kurulu v1.4.3, `docs/olcumler/`)
+1. Elle test → `feat/ui-redesign` PR #110 merge onayı
+2. v1.5 hazırlığı (kullanıcı, 2026-12-13): güncelleme aşaması + kurucu ayrıntılandırma, kullanım iyileştirmeleri → v1.5.0 (CHANGELOG [Unreleased], #109 dahil)
+3. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri; soak / bellek ölçümü
 
 ## Not (kullanıcı)
 - UAC / güvenlik duvarı penceresi açabilecek her adımdan önce chatte haber ver (deck testleri LAN'a bağlanır → firewall istemi). Bu pencerelere asla kendin tıklama.

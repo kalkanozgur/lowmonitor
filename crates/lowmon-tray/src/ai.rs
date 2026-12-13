@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
+use lowmon_taskbar::{AiMode, Bar, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -38,18 +38,18 @@ const FADE_AFTER_MS: u32 = 10_000;
 /// "Bitti" / "hata" balonu bu süre sonra solar (ADR-0053; ADR-0051'de tıklanana dek kalıyordu)
 const FADE_DONE_MS: u32 = 30_000;
 const FADE_STEP_MS: u32 = 30;
-pub const ID_NOW: usize = 20;
-pub const ID_CFG: usize = 21;
-pub const ID_RELOAD: usize = 22;
-pub const ID_KEY_SAVE: usize = 23;
-pub const ID_KEY_DEL: usize = 24;
-pub const ID_REPORT: usize = 25;
-pub const ID_HOOK_SET: usize = 26;
-pub const ID_HOOK_DEL: usize = 27;
-pub const ID_VIEW_SIDE: usize = 28;
-pub const ID_VIEW_ROT: usize = 29;
+pub const ID_NOW: usize = lowmon_core::tray::cmd::AI_NOW;
+pub const ID_CFG: usize = lowmon_core::tray::cmd::AI_CFG;
+pub const ID_RELOAD: usize = lowmon_core::tray::cmd::AI_RELOAD;
+pub const ID_KEY_SAVE: usize = lowmon_core::tray::cmd::KEY_SAVE;
+pub const ID_KEY_DEL: usize = lowmon_core::tray::cmd::KEY_DEL;
+pub const ID_REPORT: usize = lowmon_core::tray::cmd::AI_REPORT;
+pub const ID_HOOK_SET: usize = lowmon_core::tray::cmd::HOOK_SET;
+pub const ID_HOOK_DEL: usize = lowmon_core::tray::cmd::HOOK_DEL;
+pub const ID_VIEW_SIDE: usize = lowmon_core::tray::cmd::VIEW_SIDE;
+pub const ID_VIEW_ROT: usize = lowmon_core::tray::cmd::VIEW_ROT;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
-pub const ID_PROV: usize = 50;
+pub const ID_PROV: usize = lowmon_core::tray::cmd::PROV;
 pub const ID_PROV_LAST: usize = ID_PROV + Provider::ALL.len() - 1;
 const TICK_MS: u32 = 30_000;
 /// AI bloğu: sistem ızgarasının (`sys::BLOCK` = 0) solunda.
@@ -106,7 +106,7 @@ pub fn start(hwnd: HWND) {
         errs.push(e);
         Config::default()
     });
-    let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_else(|e| {
+    let mut tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_else(|e| {
         errs.push(format!("taskbar.toml: {e}"));
         lowmon_taskbar::Config::default()
     });
@@ -120,8 +120,13 @@ pub fn start(hwnd: HWND) {
     let on_change = Box::new(move |_: &State| unsafe {
         PostMessageW(owner as HWND, WM_AI, 0, 0);
     });
-    let run = lowmon_ai::start(cfg.clone(), on_change, log);
-    AI.set(Some((cfg, run)));
+    // Kurulumda Claude / Codex seçilmediyse (ADR-0058) sorgu ve gösterge yok
+    if crate::autostart::installed("Claude") {
+        let run = lowmon_ai::start(cfg.clone(), on_change, log);
+        AI.set(Some((cfg, run)));
+    } else {
+        tb.ai.enabled = false;
+    }
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
     OWNER.set(hwnd as usize);
@@ -353,6 +358,9 @@ fn show_activity() {
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
+    // Bekliyor / bitti / hata tıklanabilir; çalışırken fare alttaki pencereye geçer (ADR-0056)
+    let click = matches!(shown, Some((k, _)) if k != Kind::Working)
+        && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
     let line = shown.map(|(kind, text)| Line {
         text,
         rgb: color(
@@ -368,6 +376,7 @@ fn show_activity() {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(edge);
+            b.bubble_clickable(click);
             b.bubble(BLOCK, line);
         }
     });
@@ -403,6 +412,7 @@ fn test_bubble() -> bool {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(None);
+            b.bubble_clickable(false);
             b.bubble(BLOCK, Some(line));
         }
     });
@@ -618,7 +628,11 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             Click::None
         }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
-        // Balon tıklama geçirgen (ADR-0053): görünürken AI bloğuna tık oturuma götürür
+        EV_BUBBLE => {
+            focus_shown();
+            Click::None
+        }
+        // Balon görünürken AI bloğuna tık da oturuma götürür (ADR-0053; çalışırken balon tıklanamaz)
         EV_LEFT
             if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible))
                 && ACTIVITY
@@ -633,7 +647,7 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
     }
 }
 
-/// Balon görünürken AI bloğuna tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
+/// Balona (ya da balon görünürken AI bloğuna) tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
 /// "hata" ise kayıt da silinir (ADR-0051). Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse
 /// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
 fn focus_shown() {
@@ -998,6 +1012,36 @@ pub fn status(st: &State, now: i64, cfg_err: Option<&str>) -> String {
         (now - st.fetched_at).max(0) / 60,
         tr("dk önce", "min ago")
     )
+}
+
+/// Arayüz Ayarlar'ı için durum (ADR-0055): menüdeki satırların aynısı + işaretler.
+pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
+    let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
+    let line = CFG_ERR.with_borrow(|e| status(&st, now(), e.as_deref()));
+    let acc = account();
+    out.push((
+        "ai_status",
+        if acc.is_empty() {
+            line
+        } else {
+            format!("org {}… · {line}", &acc[..8])
+        },
+    ));
+    out.push(("ai_hint", hint(&st.error).unwrap_or_default().into()));
+    out.push((
+        "ai_view_side",
+        u8::from(MODE.get() == AiMode::Side).to_string(),
+    ));
+    let provs = PROVIDERS.with_borrow(Vec::clone);
+    let on: Vec<String> = Provider::ALL
+        .iter()
+        .map(|p| u8::from(provs.contains(p)).to_string())
+        .collect();
+    out.push(("ai_providers", on.join(",")));
+    out.push(("ai_key", u8::from(session_file().exists()).to_string()));
+    let hooks =
+        std::fs::read_to_string(claude_settings()).is_ok_and(|t| lowmon_ai::hooks::installed(&t));
+    out.push(("ai_hooks", u8::from(hooks).to_string()));
 }
 
 /// "AI kullanımı ▸"; dönen menü üst menüyle birlikte yok edilir.

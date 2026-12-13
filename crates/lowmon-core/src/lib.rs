@@ -8,5 +8,6 @@ pub mod fmt;
 pub mod fs;
 pub mod procs;
 pub mod time;
+pub mod tray;
 // Eski yollar (lowmon_core::metrics / ::proto) korunur
 pub use lowmon_proto::{metrics, proto};

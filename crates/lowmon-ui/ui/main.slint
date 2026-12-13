@@ -1,286 +1,37 @@
 // LowMonitor PC arayüzü (ADR-0031): Canlı, Olaylar, Geçmiş, Süreçler, AI (ADR-0032). Veri tray'deki deck'ten loopback.
-// Animasyon/timer yok; yalnız property değişince yeniden çizim.
+// Animasyon/timer yok; yalnız property değişince yeniden çizim. Çerçeve + token'lar ADR-0054.
 
-import { ListView, LineEdit, ComboBox, CheckBox, Button, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Lang, Keys } from "lang.slint";
+import { NavItem, WheelArea } from "components/nav.slint";
+import { Installable, IconButton } from "components/controls.slint";
+import { Hover, Charts } from "components/chart.slint";
+import { MetricData } from "components/card.slint";
+import { LivePage, Live } from "pages/live.slint";
+import { HistoryPage, Hist } from "pages/history.slint";
+import { ProcessesPage, Procs, ProcRow, ProcDetail } from "pages/processes.slint";
+import { AiPage, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow } from "pages/ai.slint";
+import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.slint";
+import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
-global Theme {
-    out property <color> bg: #101010;
-    out property <color> surface: #1c1c1c;
-    out property <color> text: #e6e6e6;
-    out property <color> dim: #8a8a8a;
-    out property <color> accent: #4fc3f7;
-    out property <color> accent2: #ba68c8;
-    out property <color> warn: #ff7043;
-    // Sıcaklık çizgileri (uyarı turuncusundan ayrı)
-    out property <color> temp: #ffb74d;
-    out property <color> ok: #66bb6a;
-    out property <color> disabled: #3a3a3a;
-}
-
-// Dil (tray ile aynı ayar: ai.toml `language`); metinler yerinde `Lang.t("Türkçe", "English")`.
-export global Lang {
-    in property <bool> english;
-    pure public function t(tr: string, en: string) -> string {
-        return self.english ? en : tr;
-    }
-}
-
-// Grafik üstünde fare (ADR yok, spek §9): metin Rust'ta (`hover_text`); `rev` yeni veriyle artar,
-// fare durağanken de kutucuk güncellenir. Yeniden çizim yalnız fare hareketinde / yeni veride.
-export global Hover {
-    in property <int> rev;
-    pure callback text(int, float, int) -> string;
-}
-
-// Ayarlar sekmesi (kullanıcı dosyaları): sayılar metin, Rust'ta doğrulanır. Monitör: 0 primary, 1 left,
-// 2 right; AI blok monitörü 0 = ortak ayar, 1–4 = primary / left / right / other; sistem 0–3 (ortak yok).
-// Servis config.toml alanları (yalnız yükseltilmiş kopya, ADR-0030 eki)
-export struct SvcForm {
-    interval: string,
-    topn-every: string,
-    topn-count: string,
-    raw-days: string,
-    total-days: string,
-    uac: bool,
-}
-
-export struct SettingsForm {
-    lang: int, refresh: string, auth: int, csv: bool, report: string,
-    monitor: int, font-pt: string,
-    ai-on: bool, ai-mon: int, bubble: bool,
-    sys-on: bool, sys-mon: int, cpu-temp: bool,
-    warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
-    bind: string, port: string,
-}
-
-export struct TopRow { name: string, cpu: string, ws: string }
-export struct EventRow { time: string, kind: int, name: string, value: string, desc: string }
-export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
-export struct SessRow { end: string, project: string, requests: string, tokens: string, top: string }
-export struct ProcRow { pid: int, name: string, cpu: string, ws: string, protected: bool, selected: bool }
-
-component Tab inherits Rectangle {
-    in property <string> label;
-    in property <bool> active;
-    callback clicked();
-    height: 32px;
-    width: 96px;
-    border-radius: 6px;
-    background: root.active ? Theme.surface : transparent;
-    TouchArea { clicked => { root.clicked(); } }
-    Text {
-        text: root.label;
-        color: root.active ? Theme.accent : Theme.dim;
-        font-size: 14px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-}
-
-// 5 dk çizgisi (LM spek §9.1): path'ler Rust'ta üretilir (viewbox 300 s × 100), yalnız yeni örnekte değişir.
-component Spark inherits Rectangle {
-    in property <string> a;
-    in property <string> b; // "" = tek çizgi
-    in property <string> c; // sıcaklık çizgisi (Geçmiş CPU)
-    in property <color> ca;
-    in property <color> cb;
-    in property <color> cc: Theme.temp;
-    in property <string> scale; // "" = sabit 0..%100 ölçek, etiket yok
-    in property <float> vb: 300; // viewbox genişliği: Canlı 300 s, Geçmiş kova sayısı
-    in property <int> kind: -1; // hover sorgusu (`hover_text`); -1 = hover yok
-    if root.a != "": Path {
-        width: 100%;
-        height: 100%;
-        commands: root.a;
-        viewbox-width: root.vb;
-        viewbox-height: 100;
-        fit: fill; // varsayılan contain en-boy oranını korur → grafik kartı doldurmaz
-        stroke: root.ca;
-        stroke-width: 1.5px;
-    }
-    if root.b != "": Path {
-        width: 100%;
-        height: 100%;
-        commands: root.b;
-        viewbox-width: root.vb;
-        viewbox-height: 100;
-        fit: fill; // varsayılan contain en-boy oranını korur → grafik kartı doldurmaz
-        stroke: root.cb;
-        stroke-width: 1.5px;
-    }
-    if root.c != "": Path {
-        width: 100%;
-        height: 100%;
-        commands: root.c;
-        viewbox-width: root.vb;
-        viewbox-height: 100;
-        fit: fill;
-        stroke: root.cc;
-        stroke-width: 1.5px;
-    }
-    if root.scale != "": Text {
-        // Sol üst: yeni veri sağ kenarda çizilir, etiket çizgiyi örtmesin.
-        x: 0;
-        y: 0;
-        text: root.scale;
-        color: Theme.dim;
-        font-size: 10px;
-    }
-    ta := TouchArea { }
-    if root.kind >= 0 && ta.has-hover: Rectangle {
-        x: clamp(ta.mouse-x, 0, root.width - 1px);
-        width: 1px;
-        background: Theme.dim;
-    }
-    if root.kind >= 0 && ta.has-hover: tip := Rectangle {
-        property <string> s: Hover.text(root.kind, ta.mouse-x / max(1px, root.width), Hover.rev);
-        visible: self.s != "";
-        width: t.preferred-width + 12px;
-        height: t.preferred-height + 6px;
-        // Sağ yarıda imlecin soluna geçer (kart dışına taşmasın)
-        x: ta.mouse-x > root.width / 2 ? ta.mouse-x - self.width - 6px : ta.mouse-x + 6px;
-        y: 0;
-        background: Theme.bg;
-        border-color: Theme.disabled;
-        border-width: 1px;
-        border-radius: 4px;
-        t := Text {
-            x: 6px;
-            y: 3px;
-            text: tip.s;
-            color: Theme.text;
-            font-size: 11px;
-        }
-    }
-}
-
-// Geçmiş kartı: etiket + büyük grafik (Spark, kova sayısı viewbox).
-component HistCard inherits Rectangle {
-    in property <string> label;
-    in property <string> a;
-    in property <string> b;
-    in property <color> ca: Theme.accent;
-    in property <color> cb: Theme.accent2;
-    in property <string> c;
-    in property <string> scale;
-    in property <float> vb;
-    in property <int> kind: -1;
-    background: Theme.surface;
-    border-radius: 8px;
-    // Eşit 2×2: tercih/min genişlik içerikten bağımsız (0), yer yalnız stretch ile bölünür.
-    // Pencere genişliğine bağlamak binding loop'tu (Slint 1.18 uyarısı, ileride panic).
-    preferred-width: 0px;
-    min-width: 0px;
-    horizontal-stretch: 1;
-    vertical-stretch: 1;
-    min-height: 110px;
-    VerticalLayout {
-        padding: 10px;
-        spacing: 4px;
-        Text { text: root.label; color: Theme.dim; font-size: 12px; overflow: elide; }
-        Spark {
-            vertical-stretch: 1;
-            min-height: 60px;
-            a: root.a;
-            b: root.b;
-            c: root.c;
-            ca: root.ca;
-            cb: root.cb;
-            scale: root.scale;
-            vb: root.vb;
-            kind: root.kind;
-        }
-    }
-}
-
-component Stat inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <bool> live;
-    in property <string> path-a;
-    in property <string> path-b;
-    in property <color> color-a: Theme.accent;
-    in property <color> color-b: Theme.accent2;
-    in property <string> scale;
-    in property <int> kind: -1;
-    background: Theme.surface;
-    border-radius: 8px;
-    min-height: 124px;
-    // Eşit genişlik: değer metni uzunluğu kartı büyütmesin (her saniye kayıyordu); HistCard ile aynı.
-    preferred-width: 0px;
-    min-width: 0px;
-    horizontal-stretch: 1;
-    VerticalLayout {
-        padding: 10px;
-        spacing: 2px;
-        Text { text: root.label; color: Theme.dim; font-size: 12px; }
-        Text {
-            text: root.live ? root.value : "—";
-            color: root.live ? Theme.text : Theme.disabled;
-            font-size: 22px;
-            overflow: elide;
-        }
-        Spark {
-            height: 56px;
-            a: root.path-a;
-            b: root.path-b;
-            ca: root.live ? root.color-a : Theme.disabled;
-            cb: root.live ? root.color-b : Theme.disabled;
-            scale: root.scale;
-            kind: root.kind;
-        }
-    }
-}
-
-component Field inherits HorizontalLayout {
-    in property <string> label;
-    spacing: 12px;
-    alignment: start;
-    Text { text: root.label; color: Theme.dim; font-size: 13px; width: 220px; vertical-alignment: center; overflow: elide; }
-    @children
-}
-
-component Section inherits Text {
-    color: Theme.accent;
-    font-size: 14px;
-}
+// Rust erişimi için
+export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
 
 export component MainWindow inherits Window {
     // Tek örnek: ikinci kopya bu başlıkla pencereyi bulup öne getirir.
     // Yükseltilmiş kopya (`--service-settings`) farklı başlık taşır: tek örnek onu bulmaz.
     title: root.admin ? Lang.t("LowMonitor (Yönetici)", "LowMonitor (Administrator)") : "LowMonitor";
     background: Theme.bg;
-    preferred-width: 760px;
-    preferred-height: 580px;
-    min-width: 520px;
+    // Win11 yazı tipi; yoksa (Win10 / Linux) sistem varsayılanına düşer
+    default-font-family: "Segoe UI Variable Text";
+    preferred-width: 1000px;
+    preferred-height: 640px;
+    min-width: 560px;
     min-height: 360px;
 
     in property <string> status: Lang.t("Bağlanıyor…", "Connecting…");
     in property <bool> connected: false;
     in property <int> lm-state: 0; // 0 = veri yok, 1 = canlı, 2 = LowMonitor servisi yok
-    in property <string> lm-cpu;
-    in property <string> lm-ram;
-    in property <string> lm-disk;
-    in property <string> lm-net;
-    // Tray sensörleri (`TOPIC_SENSORS`); "" = yok
-    in property <string> lm-gpu;
-    in property <string> lm-cpu-c;
-    in property <string> lm-gpu-c;
-    in property <string> lm-disk-c;
-    in property <string> lm-cpu-c-path;
-    in property <string> lm-gpu-path;
-    in property <string> lm-gpu-c-path;
-    in property <[float]> lm-cores; // 0..1
-    // 5 dk grafikleri (SVG path); disk/ağ ölçeği iki çizginin ortak max'ı
-    in property <string> lm-cpu-path;
-    in property <string> lm-ram-path;
-    in property <string> lm-disk-r-path;
-    in property <string> lm-disk-w-path;
-    in property <string> lm-net-rx-path;
-    in property <string> lm-net-tx-path;
-    in property <string> lm-disk-scale;
-    in property <string> lm-net-scale;
-    in property <[TopRow]> lm-top;
     in property <string> alarms; // "" = aktif alarm yok
     // AI (Claude) kullanımı (ADR-0032): tray'deki deck değişince push eder
     in property <int> ai-state: 0; // 0 = bekleniyor, 1 = veri var, 2 = tray'de veri yok
@@ -289,60 +40,29 @@ export component MainWindow inherits Window {
     in property <int> ai-session-level; // 0 normal, 1 uyarı, 2 kritik, 3 eski
     in property <int> ai-week-level;
     in property <string> ai-note;
-    in property <[EventRow]> events; // yeni → eski
     in-out property <int> tab: 0; // 0 = Canlı, 1 = Olaylar, 2 = Geçmiş, 3 = Süreçler, 4 = AI
-    // AI raporu (ADR-0032 Faz 5): veri Rust'ta (lowmon-ai report), yalnız sekme açılınca / Yenile ile kurulur
-    in-out property <int> ai-view: 2; // 0 = Son oturum, 1 = Bugün, 2 = Bu hafta
-    in property <string> ai-rep-status;
-    in property <string> ai-rep-sub;
-    in property <string> ai-chart-s; // limit çizgileri, viewbox 1000 × 100
-    in property <string> ai-chart-w;
-    in property <[GroupRow]> ai-groups;
-    in property <[SessRow]> ai-sessions;
-    callback ai-report(bool); // true = dosyalardan yeniden kur, false = yalnız görünüm değişti
-    // Geçmiş (ADR-0005): aralık 0..3 = 1 sa / 6 sa / 24 sa / 7 g; path'ler Rust'ta (viewbox hist-n × 100)
-    in-out property <int> hist-span: 0;
-    in property <string> hist-status;
-    in property <string> hist-range;
-    in property <float> hist-n: 600;
-    in property <string> hist-cpu-avg;
-    in property <string> hist-cpu-max;
-    in property <string> hist-ram;
-    in property <string> hist-disk-r;
-    in property <string> hist-disk-w;
-    in property <string> hist-net-rx;
-    in property <string> hist-net-tx;
-    // Sıcaklık geçmişi (ADR-0035): °C 0..100 eksende
-    in property <string> hist-cpu-c;
-    in property <string> hist-gpu;
-    in property <string> hist-gpu-c;
-    in property <string> hist-disk-c;
-    in property <string> hist-ram-scale;
-    in property <string> hist-disk-scale;
-    in property <string> hist-net-scale;
-    callback query-history(int);
     // Süreçler (LM spek §9.4): tarama Rust'ta, yalnız bu sekme görünürken 2 s'de bir
-    in property <[ProcRow]> procs;
-    in property <string> proc-status;
-    in property <bool> proc-can-kill;
-    in property <bool> proc-confirm; // iki aşamalı onay: ilk tık "Emin misin?"
-    in-out property <int> proc-sort: 0; // 0 = CPU, 1 = RAM
-    callback proc-select(int); // PID
-    callback proc-filter-changed(string);
-    // Fare liste üzerinde → Rust taramayı atlar, liste kaymaz.
-    in-out property <bool> proc-hover;
-    callback proc-kill();
-    callback proc-sort-changed(int);
     callback tab-changed(int);
     changed tab => { root.tab-changed(self.tab); }
     property <bool> live: root.connected && root.lm-state == 1;
+    property <bool> chart-dark: Theme.dark;
+    property <brush> chart-accent: Theme.accent;
+    changed chart-dark => { Charts.restyle(); }
+    changed chart-accent => { Charts.restyle(); }
     property <bool> link-ok: root.connected && root.lm-state != 2;
 
-    callback refresh-events();
     // Ayarlar (spek §9.6, ilk parti: kullanıcı dosyaları)
     in-out property <SettingsForm> st;
     in property <string> st-status;
     in property <bool> st-error;
+    in property <bool> st-dirty;
+    in property <string> st-invalid; // "" = geçerli
+    callback st-edited();
+    changed st => { root.st-edited(); }
+    in-out property <int> settings-cat;
+    // Tray durumu + menü komutları (ADR-0055)
+    in property <TrayState> tray;
+    callback tray-cmd(int);
     in-out property <SvcForm> svc;
     in property <string> svc-status;
     in property <bool> svc-error;
@@ -353,68 +73,93 @@ export component MainWindow inherits Window {
     callback settings-load();
     callback settings-save();
 
-    VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
+    // Menü genişliği pencere genişliğinden (≥ 900 px etiketli, altında simge rayı).
+    property <bool> wide: root.width >= 900px;
+    property <string> page-title: root.tab == 0 ? Lang.t("Canlı", "Live")
+        : root.tab == 1 ? Lang.t("Olaylar", "Events")
+        : root.tab == 2 ? Lang.t("Geçmiş", "History")
+        : root.tab == 3 ? Lang.t("Süreçler", "Processes")
+        : root.tab == 4 ? "AI"
+        : Lang.t("Ayarlar", "Settings");
 
-        HorizontalLayout {
-            spacing: 8px;
-            Tab { label: Lang.t("Canlı", "Live"); active: root.tab == 0; clicked => { root.tab = 0; } }
-            Tab { label: Lang.t("Olaylar", "Events"); active: root.tab == 1; clicked => { root.tab = 1; } }
-            Tab { label: Lang.t("Geçmiş", "History"); active: root.tab == 2; clicked => { root.tab = 2; root.query-history(root.hist-span); } }
-            Tab { label: Lang.t("Süreçler", "Processes"); active: root.tab == 3; clicked => { root.tab = 3; } }
-            Tab { label: "AI"; width: 64px; active: root.tab == 4; clicked => { root.tab = 4; } }
-            Rectangle { horizontal-stretch: 1; }
-            // Bağlantı: sorunsuzken yalnız yeşil nokta (üzerine gelince metin), sorunda turuncu nokta + metin
-            Text {
-                visible: !root.link-ok || dot.has-hover;
-                text: !root.connected ? root.status : root.lm-state == 2 ? Lang.t("LowMonitor servisi yok", "LowMonitor service not running") : root.status;
-                color: root.link-ok ? Theme.dim : Theme.warn;
-                font-size: 13px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+    // x / y: layout pencere boyutunu belirlemez (wide → nav.width → layout → pencere döngüsü olmasın)
+    HorizontalLayout {
+    x: 0;
+    y: 0;
+    width: root.width;
+    height: root.height;
+    nav := Rectangle {
+        width: root.wide ? 140px : 48px;
+        WheelArea { index <=> root.tab; count: 6; }
+        VerticalLayout {
+            padding: 4px;
+            padding-top: 8px;
+            spacing: 4px;
+            NavItem { icon: "\u{E9D9}"; label: Lang.t("Canlı", "Live"); compact: !root.wide; active: root.tab == 0; clicked => { root.tab = 0; } }
+            NavItem { icon: "\u{E7E7}"; label: Lang.t("Olaylar", "Events"); compact: !root.wide; active: root.tab == 1; clicked => { root.tab = 1; } }
+            NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
+            NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 3; clicked => { root.tab = 3; } }
+            NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 4; clicked => { root.tab = 4; } }
+            Rectangle { vertical-stretch: 1; }
+            // Bağlantı: yeşil nokta; sorunda turuncu + metin başlığın altında
             Rectangle {
-                width: 18px;
+                height: 32px;
                 dot := TouchArea { }
                 Rectangle {
+                    x: 19px;
                     width: 10px;
                     height: 10px;
                     border-radius: 5px;
                     background: root.link-ok ? Theme.ok : Theme.warn;
                 }
             }
-            // Ayarlar: sağ üstte dişli (Material "settings" ikonu, Apache-2.0)
-            Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 6px;
-                background: root.tab == 5 ? Theme.surface : gear.has-hover ? Theme.surface.with-alpha(0.5) : transparent;
-                gear := TouchArea { clicked => { root.tab = 5; } }
-                Path {
-                    width: 20px;
-                    height: 20px;
-                    viewbox-width: 24;
-                    viewbox-height: 24;
-                    fill-rule: evenodd;
-                    fill: root.tab == 5 ? Theme.accent : Theme.dim;
-                    commands: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z";
-                }
-            }
+            NavItem { icon: "\u{E713}"; label: Lang.t("Ayarlar", "Settings"); compact: !root.wide; active: root.tab == 5; clicked => { root.tab = 5; } }
+        }
+    }
+
+    VerticalLayout {
+        padding: Theme.page-pad;
+        padding-top: 12px;
+        spacing: 12px;
+
+        Text {
+            text: root.page-title;
+            font-size: Theme.font-title;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        // Bağlantı sorunu
+        if !root.link-ok: Text {
+            text: !root.connected ? root.status : Lang.t("LowMonitor servisi yok", "LowMonitor service not running");
+            color: Theme.warn;
+            font-size: Theme.font-caption;
+            overflow: elide;
         }
 
-        if root.alarms != "": Rectangle {
-            background: #3a1d14;
-            border-radius: 6px;
-            height: 32px;
-            Text {
-                x: 12px;
-                text: Lang.t("⚠ Aktif alarm: ", "⚠ Active alarm: ") + root.alarms;
-                color: Theme.warn;
-                font-size: 14px;
-                vertical-alignment: center;
-                height: parent.height;
-                overflow: elide;
+        // Alarm bandı: tıklayınca Olaylar; Olaylar'da aktif alarm kartları var, band gizli
+        if root.alarms != "" && root.tab != 1: Rectangle {
+            background: Theme.warn-bg;
+            TouchArea { clicked => { root.tab = 1; } }
+            border-radius: Theme.radius-small;
+            height: 40px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Text { text: "\u{E7BA}"; font-family: Theme.icon-font; font-size: 16px; color: Theme.warn; vertical-alignment: center; }
+                Text {
+                    text: Lang.t("Aktif alarm: ", "Active alarm: ") + root.alarms;
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                // Kapat: alarm yeniden oluşana dek gizlenir (ADR-0056)
+                VerticalLayout {
+                    alignment: center;
+                    IconButton { icon: "\u{E711}"; tip: Lang.t("Alarmı kapat", "Dismiss alarm"); clicked => { root.tray-cmd(80); } }
+                }
             }
         }
 
@@ -436,7 +181,7 @@ export component MainWindow inherits Window {
                         { text: root.ai-week, level: root.ai-week-level },
                     ]: Text {
                         text: row.text;
-                        color: row.level == 3 ? Theme.dim : row.level == 2 ? #e5484d : row.level == 1 ? #f0a030 : Theme.text;
+                        color: row.level == 3 ? Theme.dim : row.level == 2 ? Theme.critical : row.level == 1 ? Theme.caution : Theme.text;
                         font-size: 14px;
                         vertical-alignment: center;
                     }
@@ -444,469 +189,46 @@ export component MainWindow inherits Window {
                     Text { text: root.ai-note; color: Theme.dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
                 }
             }
-            HorizontalLayout {
-                spacing: 12px;
-                // Sıcaklık çizgisi aynı 0..100 ekseninde (°C), turuncu
-                Stat {
-                    label: Lang.t("CPU  5 dk", "CPU  5 min");
-                    value: root.lm-cpu + (root.lm-cpu-c != "" ? "  " + root.lm-cpu-c : "");
-                    live: root.live;
-                    path-a: root.lm-cpu-path;
-                    path-b: root.lm-cpu-c-path;
-                    color-b: Theme.temp;
-                    kind: 0;
-                }
-                Stat {
-                    label: Lang.t("GPU  5 dk", "GPU  5 min");
-                    value: root.lm-gpu == "" && root.lm-gpu-c == "" ? "—" : root.lm-gpu + (root.lm-gpu-c != "" ? "  " + root.lm-gpu-c : "");
-                    live: root.live;
-                    path-a: root.lm-gpu-path;
-                    path-b: root.lm-gpu-c-path;
-                    color-b: Theme.temp;
-                    kind: 4;
-                }
-                Stat { label: Lang.t("RAM  5 dk", "RAM  5 min"); value: root.lm-ram; live: root.live; path-a: root.lm-ram-path; kind: 1; }
-                Stat {
-                    label: Lang.t("DİSK", "DISK") + (root.lm-disk-c != "" ? "  · " + root.lm-disk-c : "");
-                    value: root.lm-disk;
-                    live: root.live;
-                    path-a: root.lm-disk-r-path;
-                    path-b: root.lm-disk-w-path;
-                    scale: root.lm-disk-scale;
-                    kind: 2;
-                }
-                Stat {
-                    label: Lang.t("AĞ", "NET");
-                    value: root.lm-net;
-                    live: root.live;
-                    path-a: root.lm-net-rx-path;
-                    path-b: root.lm-net-tx-path;
-                    color-a: Theme.ok;
-                    scale: root.lm-net-scale;
-                    kind: 3;
-                }
-            }
-            // Mutlak konum: `for` içeren layout boşken max-width = 0 verir (telefon UI'ı notu).
-            bars := Rectangle {
-                height: 48px;
-                property <length> slot: self.width / max(1, root.lm-cores.length);
-                for c[i] in root.lm-cores: Rectangle {
-                    x: i * bars.slot;
-                    width: bars.slot - 3px;
-                    background: Theme.surface;
-                    Rectangle {
-                        height: parent.height * clamp(c, 0, 1);
-                        y: parent.height - self.height;
-                        background: root.live ? Theme.accent : Theme.disabled;
-                    }
-                }
-            }
-            Text { text: Lang.t("EN ÇOK CPU", "TOP CPU"); color: Theme.dim; font-size: 12px; }
-            Rectangle {
-                height: 5 * 22px;
-                VerticalLayout {
-                    width: parent.width;
-                    height: parent.height;
-                    alignment: start;
-                    spacing: 2px;
-                    for t in root.lm-top: HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: t.name; color: root.live ? Theme.text : Theme.disabled; font-size: 15px; overflow: elide; horizontal-stretch: 1; }
-                        Text { text: t.cpu; color: root.live ? Theme.text : Theme.disabled; font-size: 15px; width: 72px; horizontal-alignment: right; }
-                        Text { text: t.ws; color: Theme.dim; font-size: 15px; width: 96px; horizontal-alignment: right; }
-                    }
-                }
-            }
-            Rectangle { vertical-stretch: 1; }
+            LivePage { live: root.live; vertical-stretch: 1; open(i) => { Hist.focus = i; root.tab = 2; } }
         }
 
-        // --- Geçmiş: hazır aralıklar, bitiş = şimdi; yenileme yalnız tıklamayla (timer yok) ---
-        if root.tab == 2: VerticalLayout {
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 12px;
-                vertical-stretch: 1;
-                // Max önce (soluk), ortalama üstte
-                HistCard { label: Lang.t("CPU  ort. / en yüksek / °C", "CPU  avg / max / °C"); a: root.hist-cpu-max; ca: #2f6f8a; b: root.hist-cpu-avg; cb: Theme.accent; c: root.hist-cpu-c; vb: root.hist-n; kind: 10; }
-                HistCard { label: "GPU  % / °C"; a: root.hist-gpu; b: root.hist-gpu-c; cb: Theme.temp; vb: root.hist-n; kind: 14; }
-                HistCard { label: "RAM"; a: root.hist-ram; scale: root.hist-ram-scale; vb: root.hist-n; kind: 11; }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                vertical-stretch: 1;
-                HistCard { label: Lang.t("DİSK  R / W", "DISK  R / W") + (root.hist-disk-c != "" ? "  · " + root.hist-disk-c : ""); a: root.hist-disk-r; b: root.hist-disk-w; scale: root.hist-disk-scale; vb: root.hist-n; kind: 12; }
-                HistCard { label: Lang.t("AĞ  ↓ / ↑", "NET  ↓ / ↑"); a: root.hist-net-rx; b: root.hist-net-tx; ca: Theme.ok; scale: root.hist-net-scale; vb: root.hist-n; kind: 13; }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                for l[i] in [Lang.t("1 sa", "1 h"), Lang.t("6 sa", "6 h"), Lang.t("24 sa", "24 h"), Lang.t("7 g", "7 d")]: Tab {
-                    label: l;
-                    width: 64px;
-                    active: root.hist-span == i;
-                    clicked => {
-                        root.hist-span = i;
-                        root.query-history(i);
-                    }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: root.hist-status != "" ? root.hist-status : root.hist-range;
-                    color: Theme.dim;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
+        // --- Geçmiş (ADR-0054): sorgu sekmeye geçişte / çip, kaydırma, tekerlekle (timer yok) ---
+        if root.tab == 2: HistoryPage { vertical-stretch: 1; }
 
-        // --- Süreçler: tüm süreçler, CPU/RAM sıralı; sonlandırma iki aşamalı onayla (spek §10) ---
-        if root.tab == 3: VerticalLayout {
-            spacing: 6px;
-            LineEdit {
-                placeholder-text: Lang.t("Ara: ad ya da PID", "Search: name or PID");
-                font-size: 14px;
-                edited(t) => { root.proc-filter-changed(t); }
-            }
-            HorizontalLayout {
-                padding-left: 6px;
-                padding-right: 6px;
-                spacing: 8px;
-                Text { text: Lang.t("AD", "NAME"); color: Theme.dim; font-size: 12px; horizontal-stretch: 1; }
-                Text { text: "PID"; color: Theme.dim; font-size: 12px; width: 64px; horizontal-alignment: right; }
-                Text {
-                    text: root.proc-sort == 0 ? "CPU ▾" : "CPU";
-                    color: root.proc-sort == 0 ? Theme.accent : Theme.dim;
-                    font-size: 12px;
-                    width: 72px;
-                    horizontal-alignment: right;
-                    TouchArea { clicked => { root.proc-sort = 0; root.proc-sort-changed(0); } }
-                }
-                Text {
-                    text: root.proc-sort == 1 ? "RAM ▾" : "RAM";
-                    color: root.proc-sort == 1 ? Theme.accent : Theme.dim;
-                    font-size: 12px;
-                    width: 88px;
-                    horizontal-alignment: right;
-                    TouchArea { clicked => { root.proc-sort = 1; root.proc-sort-changed(1); } }
-                }
-            }
-            // Üst TouchArea yalnız hover için (tıklamalar satırlara iner).
-            hover := TouchArea {
-                vertical-stretch: 1;
-                changed has-hover => { root.proc-hover = self.has-hover; }
-            ListView {
-                width: 100%;
-                height: 100%;
-                for p in root.procs: Rectangle {
-                    height: 24px;
-                    border-radius: 4px;
-                    background: p.selected ? Theme.surface : transparent;
-                    TouchArea { clicked => { root.proc-select(p.pid); } }
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 8px;
-                        Text {
-                            text: p.name;
-                            color: p.protected ? Theme.dim : Theme.text;
-                            font-size: 14px;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                            vertical-alignment: center;
-                        }
-                        Text { text: p.pid; color: Theme.dim; font-size: 13px; width: 64px; horizontal-alignment: right; vertical-alignment: center; }
-                        Text { text: p.cpu; color: Theme.text; font-size: 14px; width: 72px; horizontal-alignment: right; vertical-alignment: center; }
-                        Text { text: p.ws; color: Theme.dim; font-size: 14px; width: 88px; horizontal-alignment: right; vertical-alignment: center; }
-                    }
-                }
-            }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                height: 32px;
-                Text {
-                    text: (root.proc-hover ? Lang.t("⏸ sabit  ·  ", "⏸ paused  ·  ") : "") + root.proc-status;
-                    color: root.proc-confirm ? Theme.warn : Theme.dim;
-                    font-size: 13px;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if root.proc-can-kill: Tab {
-                    width: 128px;
-                    label: root.proc-confirm ? Lang.t("Evet, sonlandır", "Yes, end it") : Lang.t("Sonlandır", "End process");
-                    active: root.proc-confirm;
-                    clicked => { root.proc-kill(); }
-                }
-            }
-        }
+        // --- Süreçler (ADR-0054): gruplu tablo + ayrıntı paneli; sonlandırma iki aşamalı (spek §10) ---
+        if root.tab == 3: ProcessesPage { vertical-stretch: 1; }
 
-        // --- AI: limit çizgisi + token dökümü + oturumlar (yalnız sayılar, araç grubu ve proje klasörü adları) ---
-        if root.tab == 4: VerticalLayout {
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 6px;
-                for l[i] in [Lang.t("Son oturum", "Last session"), Lang.t("Bugün", "Today"), Lang.t("Bu hafta", "This week")]: Tab {
-                    label: l;
-                    active: root.ai-view == i;
-                    clicked => {
-                        root.ai-view = i;
-                        root.ai-report(false);
-                    }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: root.ai-rep-status != "" ? root.ai-rep-status : root.ai-rep-sub;
-                    color: Theme.dim;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Tab { label: Lang.t("Yenile", "Refresh"); width: 72px; active: true; clicked => { root.ai-report(true); } }
-            }
-            HistCard {
-                label: Lang.t("LİMİT %   oturum (mavi) / hafta (mor)", "LIMIT %   session (blue) / week (purple)");
-                a: root.ai-chart-w;
-                ca: Theme.accent2;
-                b: root.ai-chart-s;
-                cb: Theme.accent;
-                vb: 1000;
-                kind: 20;
-                vertical-stretch: 0;
-                height: 150px;
-            }
-            Text { text: Lang.t("TOKEN DÖKÜMÜ  (efektif = girdi + 0,1×önbellek okuma + 2×önbellek yazma + 5×çıktı)", "TOKEN BREAKDOWN  (effective = input + 0.1×cache read + 2×cache write + 5×output)"); color: Theme.dim; font-size: 12px; overflow: elide; }
-            ListView {
-                vertical-stretch: 1;
-                for g in root.ai-groups: HorizontalLayout {
-                    spacing: 10px;
-                    padding-top: 2px;
-                    padding-bottom: 2px;
-                    Text { text: g.name; color: g.active ? Theme.text : Theme.dim; font-size: 14px; width: 170px; overflow: elide; vertical-alignment: center; }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 18px;
-                        Rectangle {
-                            y: 4px;
-                            height: 10px;
-                            border-radius: 3px;
-                            background: Theme.surface;
-                            Rectangle {
-                                x: 0;
-                                width: parent.width * clamp(g.fill, 0, 1);
-                                border-radius: 3px;
-                                background: Theme.accent;
-                            }
-                        }
-                    }
-                    Text { text: g.pct; color: Theme.text; font-size: 14px; width: 56px; horizontal-alignment: right; vertical-alignment: center; }
-                    Text { text: g.tokens; color: Theme.dim; font-size: 14px; width: 72px; horizontal-alignment: right; vertical-alignment: center; }
-                }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                Text { text: Lang.t("BİTİŞ", "ENDED"); color: Theme.dim; font-size: 12px; width: 88px; }
-                Text { text: Lang.t("PROJE", "PROJECT"); color: Theme.dim; font-size: 12px; horizontal-stretch: 1; }
-                Text { text: Lang.t("İSTEK", "REQ"); color: Theme.dim; font-size: 12px; width: 48px; horizontal-alignment: right; }
-                Text { text: Lang.t("EFEKTİF", "EFF."); color: Theme.dim; font-size: 12px; width: 64px; horizontal-alignment: right; }
-                Text { text: Lang.t("EN BÜYÜK GRUP", "LARGEST GROUP"); color: Theme.dim; font-size: 12px; width: 190px; }
-            }
-            ListView {
-                vertical-stretch: 1;
-                for s in root.ai-sessions: HorizontalLayout {
-                    spacing: 12px;
-                    padding-top: 2px;
-                    padding-bottom: 2px;
-                    Text { text: s.end; color: Theme.dim; font-size: 14px; width: 88px; }
-                    Text { text: s.project; color: Theme.text; font-size: 14px; horizontal-stretch: 1; overflow: elide; }
-                    Text { text: s.requests; color: Theme.text; font-size: 14px; width: 48px; horizontal-alignment: right; }
-                    Text { text: s.tokens; color: Theme.text; font-size: 14px; width: 64px; horizontal-alignment: right; }
-                    Text { text: s.top; color: Theme.dim; font-size: 14px; width: 190px; overflow: elide; }
-                }
-            }
-        }
-
-        // --- Olaylar (son 24 saat + canlı) ---
-        // --- Ayarlar: ai.toml, taskbar.toml, deck.toml; yalnız değişen anahtar yazılır ---
-        if root.tab == 5: ScrollView {
+        // --- AI (ADR-0054): limit göstergeleri + yakım hızı, grafik, model / grup / proje özeti ---
+        if root.tab == 4: Installable {
             vertical-stretch: 1;
-            VerticalLayout {
-                padding-right: 16px;
-                spacing: 8px;
-                alignment: start;
-                Section { text: Lang.t("AI kullanımı (ai.toml)", "AI usage (ai.toml)"); }
-                Field {
-                    label: Lang.t("Dil (tray + arayüz)", "Language (tray + UI)");
-                    ComboBox { width: 160px; model: ["Türkçe", "English"]; current-index <=> root.st.lang; }
-                }
-                Field {
-                    label: Lang.t("Sorgu aralığı (s, ≥ 30)", "Query interval (s, ≥ 30)");
-                    LineEdit { width: 100px; text <=> root.st.refresh; }
-                }
-                Field {
-                    label: Lang.t("Kimlik", "Auth");
-                    ComboBox { width: 160px; model: ["auto", "oauth", "session"]; current-index <=> root.st.auth; }
-                }
-                Field {
-                    label: Lang.t("Rapor oturum sayısı (1–200)", "Report sessions (1–200)");
-                    LineEdit { width: 100px; text <=> root.st.report; }
-                }
-                Field {
-                    label: "";
-                    CheckBox { text: Lang.t("Her sorguyu CSV'ye yaz", "Log every query to CSV"); checked <=> root.st.csv; }
-                }
-
-                Section { text: Lang.t("Taskbar (taskbar.toml)", "Taskbar (taskbar.toml)"); }
-                Field {
-                    label: Lang.t("Monitör", "Monitor");
-                    ComboBox { width: 160px; model: ["primary", "left", "right"]; current-index <=> root.st.monitor; }
-                }
-                Field {
-                    label: Lang.t("Yazı boyutu (pt)", "Font size (pt)");
-                    LineEdit { width: 100px; text <=> root.st.font-pt; }
-                }
-                Field {
-                    label: Lang.t("AI bloğu", "AI block");
-                    CheckBox { text: Lang.t("Açık", "On"); checked <=> root.st.ai-on; }
-                    ComboBox { width: 160px; model: [Lang.t("ortak monitör", "same monitor"), "primary", "left", "right", "other"]; current-index <=> root.st.ai-mon; }
-                    CheckBox { text: Lang.t("Claude Code balonu", "Claude Code bubble"); checked <=> root.st.bubble; }
-                }
-                Field {
-                    label: Lang.t("Sistem ızgarası", "System grid");
-                    CheckBox { text: Lang.t("Açık", "On"); checked <=> root.st.sys-on; }
-                    ComboBox { width: 160px; model: ["primary", "left", "right", "other"]; current-index <=> root.st.sys-mon; }
-                    CheckBox { text: "CPU °C (+~4 MiB)"; checked <=> root.st.cpu-temp; }
-                }
-                Field {
-                    label: Lang.t("Kullanım % uyarı / kritik", "Usage % warn / critical");
-                    LineEdit { width: 70px; text <=> root.st.warn; }
-                    LineEdit { width: 70px; text <=> root.st.crit; }
-                }
-                Field {
-                    label: Lang.t("CPU-GPU °C uyarı / kritik", "CPU-GPU °C warn / critical");
-                    LineEdit { width: 70px; text <=> root.st.twarn; }
-                    LineEdit { width: 70px; text <=> root.st.tcrit; }
-                }
-                Field {
-                    label: Lang.t("Disk °C uyarı / kritik", "Disk °C warn / critical");
-                    LineEdit { width: 70px; text <=> root.st.dwarn; }
-                    LineEdit { width: 70px; text <=> root.st.dcrit; }
-                }
-
-                Section { text: Lang.t("Telefon sunucusu (deck.toml)", "Phone server (deck.toml)"); }
-                Field {
-                    label: Lang.t("Dinleme adresi", "Bind address");
-                    LineEdit { width: 160px; text <=> root.st.bind; }
-                }
-                Field {
-                    label: "Port";
-                    LineEdit { width: 100px; text <=> root.st.port; }
-                }
-
-                Section { text: Lang.t("Servis", "Service"); }
-                if !root.admin: HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Button { text: Lang.t("Servis ayarlarını düzenle (yönetici)", "Edit service settings (admin)"); clicked => { root.service-elevate(); } }
-                    Text {
-                        text: Lang.t("Örnekleme ve saklama; UAC ile ayrı pencerede açılır.", "Sampling and retention; opens in a separate window via UAC.");
-                        color: Theme.dim;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-                if root.admin: VerticalLayout {
-                    spacing: 8px;
-                    Field {
-                        label: Lang.t("Örnekleme aralığı (ms, 100–60000)", "Sampling interval (ms, 100–60000)");
-                        LineEdit { width: 100px; text <=> root.svc.interval; }
-                    }
-                    Field {
-                        label: Lang.t("Top-N her (örnek, 1–3600)", "Top-N every (samples, 1–3600)");
-                        LineEdit { width: 100px; text <=> root.svc.topn-every; }
-                    }
-                    Field {
-                        label: Lang.t("Top-N süreç sayısı (0–50)", "Top-N process count (0–50)");
-                        LineEdit { width: 100px; text <=> root.svc.topn-count; }
-                    }
-                    Field {
-                        label: Lang.t("Ham veri saklama (gün)", "Raw data retention (days)");
-                        LineEdit { width: 100px; text <=> root.svc.raw-days; }
-                    }
-                    Field {
-                        label: Lang.t("Toplam saklama (gün, ≤ 3650)", "Total retention (days, ≤ 3650)");
-                        LineEdit { width: 100px; text <=> root.svc.total-days; }
-                    }
-                    CheckBox {
-                        text: Lang.t("Güvenlik istemlerini bildir: UAC, güvenlik duvarı (telefon, tray; ETW)", "Notify security prompts: UAC, firewall (phone, tray; ETW)");
-                        checked <=> root.svc.uac;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Button { text: Lang.t("Servise kaydet", "Save to service"); clicked => { root.svc-save(); } }
-                        Button { text: Lang.t("Geri al", "Revert"); clicked => { root.svc-load(); } }
-                        Text {
-                            text: root.svc-status;
-                            color: root.svc-error ? Theme.warn : Theme.dim;
-                            font-size: 13px;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    padding-top: 8px;
-                    Button { text: Lang.t("Kaydet", "Save"); clicked => { root.settings-save(); } }
-                    Button { text: Lang.t("Geri al", "Revert"); clicked => { root.settings-load(); } }
-                    Text {
-                        text: root.st-status;
-                        color: root.st-error ? Theme.warn : Theme.dim;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-            }
+            missing: root.tray.no-ai;
+            note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Claude Code / Codex” seçin.", "Not installed. To add it, run setup again and choose “Claude Code / Codex”.");
+            AiPage { vertical-stretch: 1; }
         }
 
-        if root.tab == 1: VerticalLayout {
-            spacing: 8px;
-            HorizontalLayout {
-                Text { text: Lang.t("SON 24 SAAT", "LAST 24 HOURS"); color: Theme.dim; font-size: 12px; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                Tab { label: Lang.t("Yenile", "Refresh"); active: true; clicked => { root.refresh-events(); } }
-            }
-            if root.events.length == 0: Text {
-                text: root.connected ? Lang.t("Olay yok", "No events") : "—";
-                color: Theme.dim;
-                font-size: 14px;
-            }
-            ListView {
-                vertical-stretch: 1;
-                for e in root.events: HorizontalLayout {
-                    spacing: 12px;
-                    padding-top: 3px;
-                    padding-bottom: 3px;
-                    Text { text: e.time; color: Theme.dim; font-size: 14px; width: 150px; }
-                    Text {
-                        text: e.kind == 0 ? "ALARM" : e.kind == 1 ? Lang.t("temizlendi", "cleared") : Lang.t("sistem", "system");
-                        color: e.kind == 0 ? Theme.warn : e.kind == 1 ? Theme.ok : Theme.dim;
-                        font-size: 14px;
-                        width: 88px;
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        Text { text: e.name; color: Theme.text; font-size: 14px; overflow: elide; }
-                        if e.desc != "": Text { text: e.desc; color: Theme.dim; font-size: 12px; overflow: elide; }
-                    }
-                    Text { text: e.value; color: Theme.dim; font-size: 14px; width: 96px; horizontal-alignment: right; }
-                }
-            }
+        // --- Ayarlar (ADR-0054, ADR-0055): dosya formu + tray komutları ---
+        if root.tab == 5: SettingsPage {
+            vertical-stretch: 1;
+            st <=> root.st;
+            st-status: root.st-status;
+            st-error: root.st-error;
+            st-dirty: root.st-dirty;
+            st-invalid: root.st-invalid;
+            svc <=> root.svc;
+            svc-status: root.svc-status;
+            svc-error: root.svc-error;
+            admin: root.admin;
+            tray: root.tray;
+            cat <=> root.settings-cat;
+            load => { root.settings-load(); }
+            save => { root.settings-save(); }
+            svc-load => { root.svc-load(); }
+            svc-save => { root.svc-save(); }
+            elevate => { root.service-elevate(); }
+            cmd(id) => { root.tray-cmd(id); }
         }
+
+        if root.tab == 1: EventsPage { connected: root.connected; vertical-stretch: 1; }
+    }
     }
 }

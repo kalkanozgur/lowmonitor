@@ -1,0 +1,463 @@
+// Ayarlar (ADR-0054, ADR-0055): Win11 ayar kartları, solda kategori, anında doğrulama + kaydedilmemiş çubuğu.
+// Form alanları dosyaya yazılır (Kaydet → WM_RELOAD); tray'in kendi tuttuğu ayarlar ve eylemler tray'e
+// komutla gider (`cmd(id)`, id'ler `lowmon_core::tray::cmd` ile aynı).
+import { LineEdit, ComboBox, Button, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Lang } from "../lang.slint";
+import { NavItem, WheelArea } from "../components/nav.slint";
+import { Chip, Toggle, Installable } from "../components/controls.slint";
+
+// Servis config.toml alanları (yalnız yükseltilmiş kopya, ADR-0030 eki)
+export struct SvcForm {
+    interval: string,
+    topn-every: string,
+    topn-count: string,
+    raw-days: string,
+    total-days: string,
+    uac: bool,
+}
+
+// Monitör: 0 primary, 1 left, 2 right; AI blok monitörü 0 = ortak, 1–4 = primary / left / right / other;
+// sistem 0–3 (ortak yok). Sayılar metin, Rust'ta doğrulanır.
+export struct SettingsForm {
+    lang: int, refresh: string, auth: int, csv: bool, report: string,
+    monitor: int, font-pt: string,
+    ai-on: bool, ai-mon: int, bubble: bool,
+    sys-on: bool, sys-mon: int, cpu-temp: bool,
+    warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
+    bind: string, port: string,
+}
+
+// Tray durum dosyasından (ADR-0055); running = false → tray kapalı, komutlar pasif
+export struct TrayState {
+    running: bool,
+    autostart: bool, balloons: bool, mute: bool,
+    update: string, update-busy: bool, update-avail: bool, update-check: bool,
+    no-phone: bool, no-ai: bool, // kurulumda seçilmedi (ADR-0058)
+    phone: string, phone-listening: bool, lan: bool,
+    ai-status: string, ai-hint: string, ai-side: bool,
+    prov-names: [string], providers: [bool],
+    ai-key: bool, ai-hooks: bool,
+    vol-status: string, vol-enabled: int, // -1 = ses modülü çalışmıyor
+    cells: [bool],
+}
+
+// Ayar kartı: solda başlık + açıklama, sağda kontrol(ler)
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> warn;
+    min-height: 60px;
+    background: Theme.surface;
+    border-radius: Theme.radius-small;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.title; color: root.warn ? Theme.warn : Theme.text; font-size: Theme.font-body; wrap: word-wrap; }
+            if root.sub != "": Text { text: root.sub; color: Theme.dim; font-size: Theme.font-caption; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                @children
+            }
+        }
+    }
+}
+
+component Group inherits Text {
+    height: 36px;
+    vertical-alignment: center;
+    color: Theme.text;
+    font-size: Theme.font-body;
+    font-weight: 600;
+}
+
+component Small inherits LineEdit {
+    width: 80px;
+}
+
+export component SettingsPage inherits Rectangle {
+    in-out property <SettingsForm> st;
+    in property <string> st-status;
+    in property <bool> st-error;
+    in property <bool> st-dirty;
+    in property <string> st-invalid; // "" = geçerli
+    in-out property <SvcForm> svc;
+    in property <string> svc-status;
+    in property <bool> svc-error;
+    in property <bool> admin;
+    in property <TrayState> tray;
+    in-out property <int> cat;
+    callback load();
+    callback save();
+    callback svc-load();
+    callback svc-save();
+    callback elevate();
+    callback cmd(int);
+    property <bool> on: root.tray.running;
+
+    HorizontalLayout {
+        spacing: 16px;
+        // Kategoriler
+        Rectangle {
+            width: 200px;
+            WheelArea { index <=> root.cat; count: 7; }
+            VerticalLayout {
+            spacing: 4px;
+            alignment: start;
+            for c[i] in [
+                { icon: "\u{E713}", label: Lang.t("Genel", "General") },
+                { icon: "\u{E7F4}", label: Lang.t("Taskbar göstergeleri", "Taskbar meters") },
+                { icon: "\u{E99A}", label: Lang.t("AI kullanımı", "AI usage") },
+                { icon: "\u{E8EA}", label: Lang.t("Telefon", "Phone") },
+                { icon: "\u{E767}", label: Lang.t("Ses tekerleği", "Volume wheel") },
+                { icon: "\u{E912}", label: Lang.t("Servis", "Service") },
+                { icon: "\u{E895}", label: Lang.t("Güncelleme ve tanılama", "Update & diagnostics") },
+            ]: NavItem {
+                icon: c.icon;
+                label: c.label;
+                faded: (i == 2 && root.tray.no-ai) || (i == 3 && root.tray.no-phone);
+                active: root.cat == i;
+                clicked => { root.cat = i; }
+            }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            if !root.on: Rectangle {
+                height: 40px;
+                border-radius: Theme.radius-small;
+                background: Theme.warn-bg;
+                Text {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    text: Lang.t("Tray çalışmıyor: anahtarlar ve eylemler tray açıkken kullanılabilir.", "Tray is not running: switches and actions need the tray.");
+                    color: Theme.text;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 16px;
+                    padding-bottom: 16px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    // --- Genel ---
+                    if root.cat == 0: VerticalLayout {
+                        spacing: 4px;
+                        Row {
+                            title: Lang.t("Dil", "Language");
+                            sub: Lang.t("Tray ve arayüz", "Tray and UI");
+                            ComboBox { width: 160px; model: ["Türkçe", "English"]; current-index <=> root.st.lang; }
+                        }
+                        Row {
+                            title: Lang.t("Windows ile başlat", "Start with Windows");
+                            sub: Lang.t("Oturum açınca tray başlar", "Tray starts at sign-in");
+                            Toggle { checked: root.tray.autostart; enabled: root.on; toggled => { root.cmd(4); } }
+                        }
+                        Group { text: Lang.t("Bildirimler", "Notifications"); }
+                        Row {
+                            title: Lang.t("Alarm balonları", "Alarm balloons");
+                            sub: Lang.t("Eşik aşımında Windows bildirimi", "Windows notification when a threshold is crossed");
+                            Toggle { checked: root.tray.balloons; enabled: root.on; toggled => { root.cmd(33); } }
+                        }
+                        Row {
+                            title: Lang.t("Alarmları sessize al", "Mute alarms");
+                            sub: Lang.t("1 saat; tray yeniden başlayınca biter", "1 hour; ends when the tray restarts");
+                            Toggle { checked: root.tray.mute; enabled: root.on; toggled => { root.cmd(2); } }
+                        }
+                    }
+
+                    // --- Taskbar göstergeleri ---
+                    if root.cat == 1: VerticalLayout {
+                        spacing: 4px;
+                        Row {
+                            title: Lang.t("Monitör", "Monitor");
+                            sub: Lang.t("Blokların ortak taskbar'ı", "Shared taskbar of the blocks");
+                            ComboBox { width: 160px; model: ["primary", "left", "right"]; current-index <=> root.st.monitor; }
+                        }
+                        Row {
+                            title: Lang.t("Yazı boyutu", "Font size");
+                            sub: "pt, 6–24";
+                            Small { text <=> root.st.font-pt; }
+                        }
+                        Group { text: Lang.t("AI göstergesi", "AI meter"); }
+                        Row {
+                            title: Lang.t("AI göstergesi", "AI meter");
+                            sub: Lang.t("Taskbar'da kullanım limiti", "Usage limit on the taskbar");
+                            Toggle { checked: root.st.ai-on && !root.tray.no-ai; enabled: !root.tray.no-ai; toggled => { root.st.ai-on = !root.st.ai-on; } }
+                        }
+                        Row {
+                            title: Lang.t("AI göstergesi monitörü", "AI meter monitor");
+                            ComboBox { width: 160px; model: [Lang.t("ortak monitör", "same monitor"), "primary", "left", "right", "other"]; current-index <=> root.st.ai-mon; }
+                        }
+                        Row {
+                            title: Lang.t("Claude Code balonu", "Claude Code bubble");
+                            sub: Lang.t("Etkinlik balonu (hook'lar gerekir)", "Activity bubble (needs hooks)");
+                            Toggle { checked: root.st.bubble && !root.tray.no-ai; enabled: !root.tray.no-ai; toggled => { root.st.bubble = !root.st.bubble; } }
+                        }
+                        Group { text: Lang.t("Sistem göstergesi", "System meter"); }
+                        Row {
+                            title: Lang.t("Sistem göstergesi", "System meter");
+                            sub: Lang.t("CPU, GPU, bellek, disk, ağ ızgarası", "CPU, GPU, memory, disk, network grid");
+                            Toggle { checked: root.st.sys-on; toggled => { root.st.sys-on = !root.st.sys-on; } }
+                        }
+                        Row {
+                            title: Lang.t("Sistem göstergesi monitörü", "System meter monitor");
+                            ComboBox { width: 160px; model: ["primary", "left", "right", "other"]; current-index <=> root.st.sys-mon; }
+                        }
+                        Row {
+                            title: Lang.t("CPU sıcaklığı", "CPU temperature");
+                            sub: Lang.t("Sensör okuma ~4 MiB ek bellek", "Sensor reading uses ~4 MiB more memory");
+                            Toggle { checked: root.st.cpu-temp; toggled => { root.st.cpu-temp = !root.st.cpu-temp; } }
+                        }
+                        // SYS_CELLS sırası; tray yazar ve göstergeyi yeniden kurar (cmd 60 + i)
+                        for l[i] in [
+                            Lang.t("CPU kullanımı %", "CPU usage %"), Lang.t("CPU sıcaklığı °C", "CPU temperature °C"),
+                            Lang.t("GPU kullanımı %", "GPU usage %"), Lang.t("GPU sıcaklığı °C", "GPU temperature °C"),
+                            Lang.t("Bellek %", "Memory %"), Lang.t("Disk sıcaklığı °C", "Disk temperature °C"),
+                            Lang.t("Ağ ↑ gönderme", "Network ↑ upload"), Lang.t("Ağ ↓ alma", "Network ↓ download"),
+                        ]: Row {
+                            title: Lang.t("Hücre: ", "Cell: ") + l;
+                            Toggle { checked: root.tray.cells[i]; enabled: root.on && root.st.sys-on; toggled => { root.cmd(60 + i); } }
+                        }
+                        Group { text: Lang.t("Eşikler (uyarı / kritik)", "Thresholds (warn / critical)"); }
+                        Row {
+                            title: Lang.t("Kullanım", "Usage");
+                            sub: "%, 1–100";
+                            Small { text <=> root.st.warn; }
+                            Small { text <=> root.st.crit; }
+                        }
+                        Row {
+                            title: Lang.t("CPU-GPU sıcaklığı", "CPU-GPU temperature");
+                            sub: "°C, 1–150";
+                            Small { text <=> root.st.twarn; }
+                            Small { text <=> root.st.tcrit; }
+                        }
+                        Row {
+                            title: Lang.t("Disk sıcaklığı", "Disk temperature");
+                            sub: "°C, 1–150";
+                            Small { text <=> root.st.dwarn; }
+                            Small { text <=> root.st.dcrit; }
+                        }
+                    }
+
+                    // --- AI ---
+                    if root.cat == 2: Installable {
+                        missing: root.tray.no-ai;
+                        note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Claude Code / Codex” seçin.", "Not installed. To add it, run setup again and choose “Claude Code / Codex”.");
+                        VerticalLayout {
+                            spacing: 4px;
+                            Row {
+                                title: Lang.t("Durum", "Status");
+                                sub: root.tray.ai-hint != "" ? root.tray.ai-status + "\n" + root.tray.ai-hint : root.tray.ai-status;
+                                Button { text: Lang.t("Şimdi yenile", "Refresh now"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(20); } }
+                            }
+                            Row {
+                                title: Lang.t("Sorgu aralığı", "Query interval");
+                                sub: Lang.t("saniye, ≥ 30", "seconds, ≥ 30");
+                                Small { text <=> root.st.refresh; }
+                            }
+                            Row {
+                                title: Lang.t("Kimlik", "Auth");
+                                sub: Lang.t("auto: önce OAuth, sonra sessionKey", "auto: OAuth first, then sessionKey");
+                                ComboBox { width: 160px; model: ["auto", "oauth", "session"]; current-index <=> root.st.auth; }
+                            }
+                            Row {
+                                title: Lang.t("Rapor oturum sayısı", "Report sessions");
+                                sub: "1–200";
+                                Small { text <=> root.st.report; }
+                            }
+                            Row {
+                                title: Lang.t("Her sorguyu CSV'ye yaz", "Log every query to CSV");
+                                Toggle { checked: root.st.csv; toggled => { root.st.csv = !root.st.csv; } }
+                            }
+                            Group { text: Lang.t("Taskbar görünümü", "Taskbar view"); }
+                            Row {
+                                title: Lang.t("Sağlayıcılar birlikte", "Providers together");
+                                Chip { label: Lang.t("Yan yana", "Side by side"); active: root.tray.ai-side; clicked => { if root.on { root.cmd(28); } } }
+                                Chip { label: Lang.t("Dönüşümlü", "Rotating"); active: !root.tray.ai-side; clicked => { if root.on { root.cmd(29); } } }
+                            }
+                            for p[i] in root.tray.prov-names: Row {
+                                title: p;
+                                sub: i == 0 ? Lang.t("Son açık sağlayıcı kapatılamaz", "The last enabled provider stays on") : "";
+                                Toggle { checked: root.tray.providers[i]; enabled: root.on && !root.tray.no-ai; toggled => { root.cmd(50 + i); } }
+                            }
+                            Group { text: Lang.t("Kimlik bilgileri", "Credentials"); }
+                            Row {
+                                title: "sessionKey";
+                                sub: root.tray.ai-key ? Lang.t("Kayıtlı (DPAPI)", "Saved (DPAPI)") : Lang.t("Yok: claude.ai çerezini panoya kopyalayıp kaydedin", "None: copy the claude.ai cookie to the clipboard and save");
+                                Button { text: Lang.t("Panodan kaydet", "Save from clipboard"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(23); } }
+                                Button { text: Lang.t("Sil", "Delete"); enabled: root.on && !root.tray.no-ai && root.tray.ai-key; clicked => { root.cmd(24); } }
+                            }
+                            Row {
+                                title: Lang.t("Claude Code hook'ları", "Claude Code hooks");
+                                sub: root.tray.ai-hooks ? Lang.t("Kurulu (~/.claude/settings.json)", "Installed (~/.claude/settings.json)") : Lang.t("Kurulu değil", "Not installed");
+                                Button { text: root.tray.ai-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(26); } }
+                                Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && !root.tray.no-ai && root.tray.ai-hooks; clicked => { root.cmd(27); } }
+                            }
+                            Row {
+                                title: "ai.toml";
+                                Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(21); } }
+                                Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(22); } }
+                            }
+                        }
+                    }
+
+                    // --- Telefon ---
+                    if root.cat == 3: Installable {
+                        missing: root.tray.no-phone;
+                        note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Telefondan izleyeceğim” seçin.", "Not installed. To add it, run setup again and choose “Watch from my phone”.");
+                        VerticalLayout {
+                            spacing: 4px;
+                            Row { title: Lang.t("Durum", "Status"); sub: root.tray.phone; }
+                            Row {
+                                title: Lang.t("Yerel ağda dinle", "Listen on local network");
+                                sub: Lang.t("Kapalıyken yalnız bu bilgisayar (127.0.0.1)", "Off: this computer only (127.0.0.1)");
+                                Toggle { checked: root.tray.lan; enabled: root.on && !root.tray.no-phone; toggled => { root.cmd(34); } }
+                            }
+                            Row {
+                                title: Lang.t("Dinleme adresi", "Bind address");
+                                LineEdit { width: 160px; text <=> root.st.bind; }
+                            }
+                            Row {
+                                title: "Port";
+                                sub: "1024–65535";
+                                Small { text <=> root.st.port; }
+                            }
+                            Row {
+                                title: Lang.t("Güvenlik duvarı kuralı", "Firewall rule");
+                                sub: Lang.t("Yönetici onayı (UAC) ister", "Asks for administrator approval (UAC)");
+                                Button { text: Lang.t("Ekle…", "Add…"); enabled: root.on && !root.tray.no-phone && root.tray.phone-listening; clicked => { root.cmd(8); } }
+                            }
+                            Row {
+                                title: "deck.toml";
+                                Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on && !root.tray.no-phone; clicked => { root.cmd(5); } }
+                                Button { text: "Log"; enabled: root.on && !root.tray.no-phone; clicked => { root.cmd(7); } }
+                                Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on && !root.tray.no-phone; clicked => { root.cmd(6); } }
+                            }
+                        }
+                    }
+
+                    // --- Ses tekerleği ---
+                    if root.cat == 4: VerticalLayout {
+                        spacing: 4px;
+                        Row {
+                            title: Lang.t("Taskbar üzerinde tekerlekle ses", "Volume with the wheel over the taskbar");
+                            sub: root.tray.vol-status;
+                            Toggle { checked: root.tray.vol-enabled == 1; enabled: root.on && root.tray.vol-enabled >= 0; toggled => { root.cmd(40); } }
+                        }
+                        Row {
+                            title: "lowvolume.toml";
+                            Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on; clicked => { root.cmd(41); } }
+                            Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on; clicked => { root.cmd(42); } }
+                        }
+                    }
+
+                    // --- Servis ---
+                    if root.cat == 5 && !root.admin: Row {
+                        title: Lang.t("Servis ayarları", "Service settings");
+                        sub: Lang.t("Örnekleme ve saklama; UAC ile ayrı pencerede açılır", "Sampling and retention; opens in a separate window via UAC");
+                        Button { text: Lang.t("Düzenle (yönetici)", "Edit (admin)"); clicked => { root.elevate(); } }
+                    }
+                    if root.cat == 5 && root.admin: VerticalLayout {
+                        spacing: 4px;
+                        Row { title: Lang.t("Örnekleme aralığı", "Sampling interval"); sub: "ms, 100–60000"; Small { text <=> root.svc.interval; } }
+                        Row { title: Lang.t("Top-N sıklığı", "Top-N every"); sub: Lang.t("örnek, 1–3600", "samples, 1–3600"); Small { text <=> root.svc.topn-every; } }
+                        Row { title: Lang.t("Top-N süreç sayısı", "Top-N process count"); sub: "0–50"; Small { text <=> root.svc.topn-count; } }
+                        Row { title: Lang.t("Ham veri saklama", "Raw data retention"); sub: Lang.t("gün", "days"); Small { text <=> root.svc.raw-days; } }
+                        Row { title: Lang.t("Toplam saklama", "Total retention"); sub: Lang.t("gün, ≤ 3650", "days, ≤ 3650"); Small { text <=> root.svc.total-days; } }
+                        Row {
+                            title: Lang.t("Güvenlik istemlerini bildir", "Notify security prompts");
+                            sub: Lang.t("UAC, güvenlik duvarı (telefon, tray; ETW)", "UAC, firewall (phone, tray; ETW)");
+                            Toggle { checked: root.svc.uac; toggled => { root.svc.uac = !root.svc.uac; } }
+                        }
+                        Row {
+                            warn: root.svc-error;
+                            title: root.svc-status != "" ? root.svc-status : Lang.t("Servis config.toml", "Service config.toml");
+                            Button { text: Lang.t("Geri al", "Revert"); clicked => { root.svc-load(); } }
+                            Button { text: Lang.t("Servise kaydet", "Save to service"); primary: true; clicked => { root.svc-save(); } }
+                        }
+                    }
+
+                    // --- Güncelleme ve tanılama ---
+                    if root.cat == 6: VerticalLayout {
+                        spacing: 4px;
+                        Row {
+                            title: Lang.t("Güncelleme", "Update");
+                            sub: root.tray.update;
+                            if root.tray.update-avail: Button { text: Lang.t("Sürüm notları", "Release notes"); clicked => { root.cmd(31); } }
+                            Button { text: Lang.t("GitHub'dan güncelle…", "Update from GitHub…"); enabled: root.on && !root.tray.update-busy; clicked => { root.cmd(30); } }
+                        }
+                        Row {
+                            title: Lang.t("Otomatik denetle", "Check automatically");
+                            sub: Lang.t("Yalnız yeni 1.x sürümleri; açılışta, 24 saatte bir", "New 1.x releases only; at startup, every 24 h");
+                            Toggle { checked: root.tray.update-check; enabled: root.on; toggled => { root.cmd(32); } }
+                        }
+                        Group { text: Lang.t("Tanılama", "Diagnostics"); }
+                        Row {
+                            title: Lang.t("Tanılama raporu", "Diagnostics report");
+                            sub: Lang.t("Notepad'de açılır; issue taslağı panoya kopyalar", "Opens in Notepad; the issue draft copies it to the clipboard");
+                            Button { text: Lang.t("Oluştur", "Create"); enabled: root.on; clicked => { root.cmd(35); } }
+                            Button { text: Lang.t("Issue taslağı…", "Issue draft…"); enabled: root.on; clicked => { root.cmd(37); } }
+                        }
+                        Row {
+                            title: Lang.t("Log klasörü", "Log folder");
+                            Button { text: Lang.t("Aç", "Open"); enabled: root.on; clicked => { root.cmd(36); } }
+                        }
+                    }
+                }
+            }
+            // Kaydedilmemiş değişiklik / doğrulama / son durum çubuğu
+            if root.st-dirty || root.st-status != "": Rectangle {
+                height: 52px;
+                border-radius: Theme.radius;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: root.st-invalid != "" || root.st-error ? Theme.warn : Theme.stroke;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        font-size: Theme.font-body;
+                        color: root.st-invalid != "" || root.st-error ? Theme.warn : Theme.text;
+                        text: root.st-invalid != "" ? root.st-invalid
+                            : root.st-error ? root.st-status
+                            : root.st-dirty ? Lang.t("Kaydedilmemiş değişiklikler", "Unsaved changes")
+                            : root.st-status;
+                    }
+                    if root.st-dirty: VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("Geri al", "Revert"); clicked => { root.load(); } }
+                    }
+                    if root.st-dirty: VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("Kaydet", "Save"); primary: true; enabled: root.st-invalid == ""; clicked => { root.save(); } }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,39 @@
+// Tasarım token'ları (ADR-0054): renkler sistem temasından (açık/koyu) ve vurgu renginden (Fluent Palette).
+// Sabit renk yalnız burada; bileşenler Theme.* kullanır.
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    // Win11 Ayarlar uygulamasına yakın katmanlar (Mica yok: düz zemin)
+    out property <color> bg: dark ? #202020 : #f3f3f3;
+    out property <color> surface: dark ? #2b2b2b : #fbfbfb;
+    out property <color> surface-hover: dark ? #323232 : #f6f6f6;
+    out property <color> stroke: dark ? #1d1d1d : #e5e5e5;
+    out property <color> subtle: dark ? #ffffff0f : #0000000a; // seçili / hover zemin
+    out property <color> text: dark ? #ffffff : #1a1a1a;
+    out property <color> dim: dark ? #ffffffa0 : #0000009e;
+    out property <color> disabled: dark ? #ffffff5c : #0000005c;
+    out property <brush> accent: Palette.accent-background;
+    out property <brush> on-accent: Palette.accent-foreground;
+    // Seri renkleri (iki temada da okunur); grafik çizgisi ve lejant aynı renk (Rust `chart::Style`)
+    out property <brush> series0: accent;
+    out property <color> series1: accent2;
+    out property <color> series2: temp;
+    // Turkuaz: sistem vurgu rengi mavi / pembe / mor olsa da ayırt edilir
+    out property <color> accent2: dark ? #3dd6c4 : #00807a;
+    out property <color> temp: dark ? #ffb74d : #c77700;
+    out property <color> ok: dark ? #6ccb5f : #0f7b0f;
+    out property <color> warn: dark ? #fc9d6b : #c42b1c;
+    out property <color> caution: dark ? #fce100 : #9d5d00;
+    out property <color> critical: dark ? #ff99a4 : #c42b1c;
+    out property <color> warn-bg: dark ? #442726 : #fde7e9;
+    // Ölçü
+    out property <length> radius: 8px;
+    out property <length> radius-small: 4px;
+    out property <length> gap: 8px;
+    out property <length> page-pad: 24px;
+    out property <length> font-body: 14px;
+    out property <length> font-caption: 12px;
+    out property <length> font-title: 28px;
+    out property <string> icon-font: "Segoe Fluent Icons";
+}
