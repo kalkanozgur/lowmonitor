@@ -704,7 +704,10 @@ fn notifications_menu() -> HMENU {
 /// "Güncelleme ▸": durum satırı (pasif), GitHub'dan güncelle, sürüm notları, otomatik denetim.
 fn update_menu() -> HMENU {
     let st = update::status();
-    let busy = matches!(st, update::Status::Checking | update::Status::Downloading);
+    let busy = matches!(
+        st,
+        update::Status::Checking | update::Status::Downloading | update::Status::Installing
+    );
     // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
     unsafe {
         let sub = CreatePopupMenu();
@@ -756,7 +759,7 @@ fn write_status() {
         "update_busy",
         b(matches!(
             st,
-            update::Status::Checking | update::Status::Downloading
+            update::Status::Checking | update::Status::Downloading | update::Status::Installing
         )),
     ));
     v.push((
