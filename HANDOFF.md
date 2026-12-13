@@ -1,5 +1,5 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `f5167ee` (ADR-0059, PR #112, v1.5.0)
+**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main, PR #115 (ADR-0060, v1.5.1)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
@@ -7,7 +7,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 ## Sırada (2026-12-13)
 **v1.5.0 yayında** (PR #112 → `f5167ee`, tag `v1.5.0`): tüm Claude hesapları (isteğe bağlı, hesap başına blok + harf rozeti, balon çalışan hesabın bloğunda), AI sekmesi → Claude (hesap seçici, yeniden adlandırma `[account_names]`), Canlı'da token tüketimi + limit tahmini. Kullanıcının PC'sinde dev build (`target\release`) çalışıyor; kuruluma dönüş: tray ▸ Çıkış, Başlat ▸ LowMonitor.
 - Açık: bu makinede hook `org` alanı hep boş geldi → bütün oturumlar varsayılan hesaba sayılıyor; iş hesabı oturumunda balonun `w` bloğuna geçtiği denenmedi.
-- Dal `fix/claude-duplicate-accounts` (elle test bekliyor): aynı hesaba giden girişler (`.claude` + `.claude-personal`) tek blok (`account_files`), her hesap bloğu kendi oturumlarıyla aynı anda yanıp söner. Sorgu kaynağı değişmedi (`fetch_account` ham `credential_files`).
+**v1.5.1** (PR #115, tag `v1.5.1`, ADR-0060): aynı hesabın girişleri tek blok, hesap blokları kendi oturumlarıyla aynı anda yanıp söner, ek masaüstü profilindeki (`%APPDATA%\Claude-*`) oturumun balonu `claude-desktop.exe --user-data-dir` ile o profilde açılır, org'suz hook olayı bilinen org'la dolar, bitti / hata balonu tıklanana dek kalır. Elle: kullanıcı dev build ile 2 blok + eş zamanlı yanma + balon tıkı (iş profili, elle komutla) doğruladı; tray'den ek profil bağlantısı ve kalıcı balon kurulu sürümde denenecek.
 - Sıradaki: Gemini/Antigravity okuyucusu (kullanıcı örnek veri çekme programı verecek); her sağlayıcının kendi UI sekmesi.
 
 **v1.4.5 yayında** (PR #110 → `b8185c2`, GitHub derlemesi hatasız, setup SHA-256 doğrulandı). Kullanıcının PC'sinde `1.4.5-test` kurulu (uygulama kodu aynı).

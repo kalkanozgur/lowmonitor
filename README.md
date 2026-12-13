@@ -6,7 +6,7 @@ Türkçe: [README.tr.md](README.tr.md)
 
 | Field | Value |
 |---|---|
-| Status | Released: **v1.5.0** (2026-12-13), in daily use |
+| Status | Released: **v1.5.1** (2026-12-13), in daily use |
 | Modules | software (Rust workspace) + Inno Setup installer |
 | Started | 2026-11-14 |
 | Budget | CPU < 0.05 % total, Private WS / Bytes < 3 MB (24 h) |

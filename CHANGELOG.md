@@ -2,6 +2,9 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.5.1] - 2026-12-13
+İki Claude profiliyle kullanım düzeltmeleri, kalıcı "bitti" balonu (ADR-0060).
 ### Değişti
 - "Bitti" / "hata" balonu artık 30 sn sonra solmuyor, tıklanana dek kalıyor (ADR-0060)
 
