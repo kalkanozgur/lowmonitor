@@ -16,8 +16,9 @@ export struct ProcRow {
     cpu-frac: float,
     ws: string,
     ws-frac: float,
-    protected: bool,
+    protected: bool, // sonlandırılamaz
     selected: bool,
+    confirm: bool, // ilk tık yapıldı, onay bekliyor
 }
 
 export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, scale: string }
@@ -28,7 +29,8 @@ export global Procs {
     in property <bool> has-detail;
     in property <ProcDetail> detail;
     in property <bool> can-kill;
-    in property <bool> confirm; // iki aşamalı onay
+    in property <bool> confirm; // bir sonlandırma onay bekliyor
+    in property <bool> detail-confirm; // ayrıntıdaki süreç için
     in property <bool> busy; // UAC bekleniyor
     // Sıralama: 0 ad, 1 PID, 2 CPU, 3 bellek; desc = büyükten küçüğe
     in-out property <int> sort-key: 2;
@@ -38,7 +40,7 @@ export global Procs {
     callback filter-changed(string);
     callback select(int); // PID
     callback toggle(string); // grup aç/kapat (ad)
-    callback kill(); // 1. tık onay ister, 2. tık sonlandırır
+    callback end(string, int); // ad, PID (0 = grubun hepsi); 1. tık onay ister, 2. tık sonlandırır
     callback cancel();
     callback close(); // ayrıntı panelini kapat
 }
@@ -108,6 +110,49 @@ component Field inherits VerticalLayout {
     }
 }
 
+// Satır sonu düğmeleri: bilgi (yalnız süreç) + sonlandır; onayda "Vazgeç" + kırmızı "Sonlandır"
+component RowActions inherits HorizontalLayout {
+    in property <ProcRow> p;
+    in property <bool> shown; // fare satırda
+    width: 148px;
+    spacing: 4px;
+    alignment: end;
+    if !root.p.confirm && root.p.count <= 1 && (root.shown || root.p.selected): VerticalLayout {
+        alignment: center;
+        IconButton { icon: "\u{E946}"; tip: Lang.t("Ayrıntı", "Details"); clicked => { Procs.select(root.p.pid); } }
+    }
+    if !root.p.confirm && !root.p.protected && !Procs.busy && (root.shown || root.p.selected): VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: "\u{E711}";
+            tip: root.p.count > 1 ? Lang.t("Hepsini sonlandır", "End all") : Lang.t("Sonlandır", "End process");
+            clicked => { Procs.end(root.p.name, root.p.count > 1 ? 0 : root.p.pid); }
+        }
+    }
+    if root.p.confirm: VerticalLayout {
+        alignment: center;
+        IconButton { icon: "\u{E7A7}"; tip: Lang.t("Vazgeç", "Cancel"); clicked => { Procs.cancel(); } }
+    }
+    if root.p.confirm: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 108px;
+            height: 28px;
+            border-radius: Theme.radius-small;
+            background: Theme.critical;
+            accessible-role: button;
+            accessible-label: sure.text;
+            sure := Text {
+                text: root.p.count > 1 ? Lang.t("Hepsini kapat", "End all") + " (" + root.p.count + ")" : Lang.t("Sonlandır", "End it");
+                color: #ffffff;
+                font-size: Theme.font-caption;
+                font-weight: 600;
+            }
+            TouchArea { clicked => { Procs.end(root.p.name, root.p.count > 1 ? 0 : root.p.pid); } }
+        }
+    }
+}
+
 export component ProcessesPage inherits HorizontalLayout {
     spacing: Theme.gap;
     VerticalLayout {
@@ -142,6 +187,7 @@ export component ProcessesPage inherits HorizontalLayout {
                     Header { label: "PID"; key: 1; width: 56px; }
                     Header { label: "CPU"; key: 2; width: 64px; }
                     Header { label: Lang.t("Bellek", "Memory"); key: 3; width: 80px; }
+                    Rectangle { width: 148px; }
                 }
                 Rectangle { height: 1px; background: Theme.stroke; }
                 // Üst TouchArea yalnız hover için (tıklamalar satırlara iner)
@@ -152,7 +198,7 @@ export component ProcessesPage inherits HorizontalLayout {
                         for p in Procs.rows: Rectangle {
                             height: 36px;
                             border-radius: Theme.radius-small;
-                            background: p.selected ? Theme.subtle : row-ta.has-hover ? Theme.surface-hover : transparent;
+                            background: p.selected ? Theme.subtle : row-ta.has-hover || p.confirm ? Theme.surface-hover : transparent;
                             if p.selected: Rectangle {
                                 x: 0;
                                 width: 3px;
@@ -164,8 +210,6 @@ export component ProcessesPage inherits HorizontalLayout {
                                 clicked => {
                                     if p.count > 1 {
                                         Procs.toggle(p.name);
-                                    } else {
-                                        Procs.select(p.pid);
                                     }
                                 }
                             }
@@ -200,6 +244,7 @@ export component ProcessesPage inherits HorizontalLayout {
                                 }
                                 Meter { text: p.cpu; frac: p.cpu-frac; bar: Theme.series0; width: 64px; }
                                 Meter { text: p.ws; frac: p.ws-frac; bar: Theme.series1; width: 80px; }
+                                RowActions { p: p; shown: row-ta.has-hover; }
                             }
                         }
                     }
@@ -233,13 +278,13 @@ export component ProcessesPage inherits HorizontalLayout {
                 Field { label: "CPU"; value: Procs.detail.cpu; }
                 Field { label: Lang.t("Bellek", "Memory"); value: Procs.detail.ws; }
             }
-            Chart { slot: 12; height: 72px; scale: Procs.detail.scale; }
+            Chart { slot: 11; height: 72px; scale: Procs.detail.scale; }
             Text { text: Lang.t("CPU · son 2 dk", "CPU · last 2 min"); color: Theme.dim; font-size: Theme.font-caption; }
             Field { label: Lang.t("Başlangıç", "Started"); value: Procs.detail.started; }
             Field { label: Lang.t("Yol", "Path"); value: Procs.detail.path; wrap: true; }
             Field { label: Lang.t("Komut satırı", "Command line"); value: Procs.detail.cmd; wrap: true; }
             Rectangle { vertical-stretch: 1; }
-            if Procs.confirm: Text {
+            if Procs.detail-confirm: Text {
                 text: Lang.t("Kaydedilmemiş veriler kaybolabilir.", "Unsaved data may be lost.");
                 color: Theme.warn;
                 font-size: Theme.font-caption;
@@ -248,7 +293,7 @@ export component ProcessesPage inherits HorizontalLayout {
             HorizontalLayout {
                 spacing: 8px;
                 height: 32px;
-                if Procs.confirm: Rectangle {
+                if Procs.detail-confirm: Rectangle {
                     horizontal-stretch: 1;
                     border-radius: Theme.radius-small;
                     background: cancel-ta.has-hover ? Theme.subtle : transparent;
@@ -261,17 +306,17 @@ export component ProcessesPage inherits HorizontalLayout {
                     horizontal-stretch: 1;
                     border-radius: Theme.radius-small;
                     opacity: Procs.can-kill ? 1 : 0.4;
-                    background: Procs.confirm ? Theme.critical : kill-ta.has-hover ? Theme.subtle : transparent;
+                    background: Procs.detail-confirm ? Theme.critical : kill-ta.has-hover ? Theme.subtle : transparent;
                     border-width: 1px;
-                    border-color: Procs.confirm ? Theme.critical : Theme.stroke;
+                    border-color: Procs.detail-confirm ? Theme.critical : Theme.stroke;
                     Text {
-                        text: Procs.busy ? Lang.t("Onay bekleniyor…", "Waiting…") : Procs.confirm ? Lang.t("Evet, sonlandır", "Yes, end it") : Lang.t("Sonlandır", "End process");
-                        color: Procs.confirm ? #ffffff : Theme.text;
+                        text: Procs.busy ? Lang.t("Onay bekleniyor…", "Waiting…") : Procs.detail-confirm ? Lang.t("Evet, sonlandır", "Yes, end it") : Lang.t("Sonlandır", "End process");
+                        color: Procs.detail-confirm ? #ffffff : Theme.text;
                         font-size: Theme.font-body;
                     }
                     kill-ta := TouchArea {
                         enabled: Procs.can-kill;
-                        clicked => { Procs.kill(); }
+                        clicked => { Procs.end(Procs.detail.name, Procs.detail.pid.to-float()); }
                     }
                 }
             }

@@ -149,8 +149,9 @@ mod sys {
     use super::{RawProc, exit};
     use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FILETIME, HANDLE};
     use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+        GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
+        TerminateProcess,
     };
 
     /// Tek sistem çağrısıyla tüm süreçler (`lowmon_core::procs`, LM Top-N ile ortak). `buf` yeniden kullanılır.
@@ -229,6 +230,12 @@ mod sys {
             return exit::GONE;
         }
         if super::protected(pid, &file_name(h.0)) {
+            return exit::PROTECTED;
+        }
+        // Windows'un kritik işaretlediği süreç (ör. bazı svchost'lar) kapanırsa mavi ekran
+        let mut critical = windows::core::BOOL(0);
+        // SAFETY: h geçerli ve sorgu hakkı var; çıktı yerel.
+        if unsafe { IsProcessCritical(h.0, &mut critical) }.is_ok() && critical.as_bool() {
             return exit::PROTECTED;
         }
         // SAFETY: h PROCESS_TERMINATE hakkıyla açıldı.

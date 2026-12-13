@@ -5,15 +5,17 @@
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
 ## Sırada (2026-12-13)
-1. Kullanıcı sabah test kurulumunu dener (Todoist ▸ İş ▸ lowmonitor). Geri dönüş: v1.4.4 setup
+1. Kullanıcı `1.4.5-test` kurulumunu dener: Geçmiş 6–10 sa aralığı, Süreçler düğmeleri / toplu sonlandırma, güncelleme iletisi, balon, açık tema + uyku. Geri dönüş: v1.4.4 setup
 2. Testler geçerse kurulumu detaylandır (kullanıcı kararı, 2026-12-13): hazır profiller (Temel / Claude kullanıcısı / Telefonlu / Tam, altında ne kurulacağı) + sade sorular (telefondan izleyecek misin, Claude / Codex, bildirim, güncelleme denetimi); teknik bileşen listesi "Gelişmiş" altında. Kurulmayan telefon / Claude bölümleri arayüzde **pasif** (gri, "kurulu değil"). Önce ADR
-3. Güncelleme aşaması, PR #110 merge (onayla), v1.5.0 (PR #109 dahil)
+3. Güncelleme aşaması, PR #110 merge (onayla), **v1.4.5** (kullanıcı, 2026-12-13: 1.5 değil; PR #109 dahil)
 
 ## Son yapılanlar (2026-12-13) — ADR-0056, dal `feat/ui-redesign`
 - Takılı `firewall` alarmı: servis istem PID'lerini her tick'te denetler; elle kapatma (✕ / Olaylar ▸ Kapat / tray ▸ Bildirimler, komut 80). Servis düzeltmesi kurulumla gelir
 - Balon bekliyor / bitti / hata'da tıklanabilir; kart ve kutucuklarda sıcaklık; `Ctrl+1…6` / `Ctrl+F` / `Esc`; `ui-state.txt`; Canlı kartı → Geçmiş'te büyük grafik
-- fmt / clippy temiz, 271 test geçti, 4 yok sayıldı. **Bu partinin hiçbiri ekranda denenmedi** (gece tray / arayüz başlatılmadı): balon tıklaması, alarm kapatma, sıcaklıklar, kısayollar, pencere hatırlama, kart → Geçmiş, servis düzeltmesi
-- Test kurulumu: `target\setup\LowMonitor-Setup-1.5.0-test.exe` (imzasız; exe'lerin iç sürümü 1.4.4)
+- fmt / clippy temiz, 271 test geçti, 4 yok sayıldı. Gece ekranda denenmedi; kullanıcı 2026-12-13 sabah `1.5.0-test` ile denedi, geri bildirim aşağıda. O parti: balon tıklaması, alarm kapatma, sıcaklıklar, kısayollar, pencere hatırlama, kart → Geçmiş, servis düzeltmesi
+- Geri bildirim düzeltmeleri (ekranda denenmedi): Geçmiş 6–10 sa aralığında parçalanan çizgi (kova < 1 dk), en geniş 30 gün; ADR-0057 sonlandırma düğmeleri; tray iletileri en üstte
+- Canlı: 5 kart, sıcaklık kartlarda, ortak imleç, açılışta 5 dk dolgu (`live_fill`); menü 140 px, "Bağlı" yazısı yok; Canlı örneği tüm yuvaların çizgisini siliyordu (Geçmiş kartı büyüyünce boşalma) düzeltildi. Geçmiş'teki sıcaklık kartı duruyor
+- Test kurulumu: `target\setup\LowMonitor-Setup-1.4.5-test.exe` (imzasız)
 - `cargo test`, `lowmon_deck` test exe'si yeni adla derlenince güvenlik duvarı izni penceresi açtırabiliyor (kod değişince yeni exe adı = yeni kural)
 
 ## Önceki (2026-12-12) — ADR-0054 / ADR-0055

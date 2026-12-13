@@ -29,6 +29,7 @@ pub mod tomlw;
 /// Tray AI yayını için (ADR-0032).
 pub use lowdeck_proto::{AI_TEXT_MAX, AiUsage, AiWindow, EventItem, Sensors};
 mod lowmon;
+pub use lowmon::MINUTE_ABOVE_MS;
 #[cfg(windows)]
 mod power;
 #[cfg(windows)]

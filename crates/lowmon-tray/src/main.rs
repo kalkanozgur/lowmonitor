@@ -584,15 +584,7 @@ fn taskbar_set(hwnd: HWND, key: &[&str], v: Val) {
         Ok(()) => ai::start(hwnd),
         Err(e) => {
             lowmon_deck::log::write(&format!("taskbar.toml yazılamadı: {e}"));
-            // SAFETY: NUL sonlu dizgeler; sahipsiz modal kutu.
-            unsafe {
-                MessageBoxW(
-                    ptr::null_mut(),
-                    wide(&e).as_ptr(),
-                    wide("taskbar.toml").as_ptr(),
-                    MB_ICONERROR,
-                )
-            };
+            msgbox(&e, "taskbar.toml", MB_ICONERROR);
         }
     }
 }
@@ -884,15 +876,30 @@ fn diag_issue(hwnd: HWND) {
     }
 }
 
-/// Modal ileti; sonuç `IDYES` vb.
-fn msgbox(text: &str, title: &str, flags: u32) -> i32 {
-    // SAFETY: NUL sonlu dizgeler; sahipsiz modal kutu.
+/// Modal ileti; sonuç `IDYES` vb. En üstte ve odakta, arayüz açıksa onun monitöründe açılır.
+pub fn msgbox(text: &str, title: &str, flags: u32) -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetWindowRect, IsIconic, MB_SETFOREGROUND, MB_TOPMOST, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let owner = HWND_.load(Ordering::Relaxed) as HWND;
+    // SAFETY: NUL sonlu dizgeler. Sahip kendi gizli penceremiz; arayüz penceresi sahip yapılmaz (başka süreç:
+    // tray ölürse pencere kilitli kalırdı), yalnız konumu okunur. Kutu sahibin monitöründe ortalanır.
     unsafe {
+        let ui = FindWindowW(ptr::null(), wide("LowMonitor").as_ptr());
+        if !ui.is_null() && IsIconic(ui) == 0 {
+            let mut r = std::mem::zeroed();
+            if GetWindowRect(ui, &mut r) != 0 {
+                let f = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                SetWindowPos(owner, ptr::null_mut(), x, y, 0, 0, f);
+            }
+        }
         MessageBoxW(
-            ptr::null_mut(),
+            owner,
             wide(text).as_ptr(),
             wide(title).as_ptr(),
-            flags,
+            flags | MB_TOPMOST | MB_SETFOREGROUND,
         )
     }
 }
@@ -1080,15 +1087,11 @@ fn deck_reload(show: bool) {
     if let Some(e) = &err {
         lowmon_deck::log::write(&format!("telefon dinlenemedi: {e}"));
         if show {
-            // SAFETY: NUL sonlu dizgeler; sahipsiz modal kutu.
-            unsafe {
-                MessageBoxW(
-                    ptr::null_mut(),
-                    wide(e).as_ptr(),
-                    wide(tr("LowMonitor telefon", "LowMonitor phone")).as_ptr(),
-                    MB_ICONERROR,
-                )
-            };
+            msgbox(
+                e,
+                tr("LowMonitor telefon", "LowMonitor phone"),
+                MB_ICONERROR,
+            );
         }
     }
     DECK_ERR.replace(err);

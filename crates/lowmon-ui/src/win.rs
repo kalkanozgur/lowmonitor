@@ -197,10 +197,11 @@ pub fn proc_details(pid: u32) -> (Option<String>, Option<String>) {
     (path, cmd)
 }
 
-/// Yükseltilmiş kopya: `lowmon-ui.exe --kill <pid> <ctime>` (UAC). Aynı kontroller orada tekrar yapılır.
+/// Yükseltilmiş kopya: `lowmon-ui.exe --kill <pid> <ctime> …` (tek UAC). Aynı kontroller orada tekrar yapılır.
 /// Bloklar (UAC + çıkış beklenir): çağıran ayrı thread'de çalıştırır.
-pub fn kill_elevated(pid: u32, ctime: i64) -> i32 {
-    runas(&format!("--kill {pid} {ctime}"), SW_HIDE, true)
+pub fn kill_elevated(list: &[(u32, i64)]) -> i32 {
+    let args: String = list.iter().map(|(p, c)| format!(" {p} {c}")).collect();
+    runas(&format!("--kill{args}"), SW_HIDE, true)
 }
 
 /// Yükseltilmiş kopya: `lowmon-ui.exe --service-settings` (UAC, ADR-0030 eki); çıkışı beklenmez.

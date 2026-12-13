@@ -1,10 +1,11 @@
-// Canlı sekmesi (ADR-0054): 2 × 3 kart, her kartta son 5 dk grafiği (yuva 0–5 = hover kind 0–5).
+// Canlı sekmesi (ADR-0054): 3 + 2 kart, her kartta son 5 dk grafiği (yuva 0–4) ve ortak imleç.
 // Kartlar sabit (tekrarlayıcı yok): Rust her saniye yalnız satır verisini yazar, bileşen yeniden kurulmaz.
 import { Theme } from "../theme.slint";
 import { MetricCard, MetricData } from "../components/card.slint";
 
 export global Live {
-    in property <[MetricData]> cards: [{}, {}, {}, {}, {}, {}];
+    in property <[MetricData]> cards: [{}, {}, {}, {}, {}];
+    in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
 }
 
 export component LivePage inherits GridLayout {
@@ -12,13 +13,12 @@ export component LivePage inherits GridLayout {
     callback open(int); // karta tık → Geçmiş'te aynı metrik
     spacing: Theme.gap;
     Row {
-        MetricCard { c: Live.cards[0]; slot: 0; kind: 0; live: root.live; clicked => { root.open(0); } }
-        MetricCard { c: Live.cards[1]; slot: 1; kind: 1; live: root.live; clicked => { root.open(1); } }
-        MetricCard { c: Live.cards[2]; slot: 2; kind: 2; live: root.live; clicked => { root.open(2); } }
+        MetricCard { colspan: 2; c: Live.cards[0]; slot: 0; track: true; cursor: Live.cursor; live: root.live; clicked => { root.open(0); } }
+        MetricCard { colspan: 2; c: Live.cards[1]; slot: 1; track: true; cursor: Live.cursor; live: root.live; clicked => { root.open(1); } }
+        MetricCard { colspan: 2; c: Live.cards[2]; slot: 2; track: true; cursor: Live.cursor; live: root.live; clicked => { root.open(2); } }
     }
     Row {
-        MetricCard { c: Live.cards[3]; slot: 3; kind: 3; live: root.live; clicked => { root.open(3); } }
-        MetricCard { c: Live.cards[4]; slot: 4; kind: 4; live: root.live; clicked => { root.open(4); } }
-        MetricCard { c: Live.cards[5]; slot: 5; kind: 5; live: root.live; clicked => { root.open(5); } }
+        MetricCard { colspan: 3; c: Live.cards[3]; slot: 3; track: true; cursor: Live.cursor; live: root.live; clicked => { root.open(3); } }
+        MetricCard { colspan: 3; c: Live.cards[4]; slot: 4; track: true; cursor: Live.cursor; live: root.live; clicked => { root.open(4); } }
     }
 }

@@ -55,7 +55,7 @@ export component HistoryPage inherits VerticalLayout {
     }
     if Hist.focus >= 0: MetricCard {
         c: Hist.cards[Hist.focus];
-        slot: 6 + Hist.focus;
+        slot: 5 + Hist.focus;
         track: true;
         cursor: Hist.cursor;
         vertical-stretch: 1;
@@ -65,14 +65,14 @@ export component HistoryPage inherits VerticalLayout {
         spacing: Theme.gap;
         vertical-stretch: 1;
         Row {
-            MetricCard { c: Hist.cards[0]; slot: 6; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 0; } }
-            MetricCard { c: Hist.cards[1]; slot: 7; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 1; } }
-            MetricCard { c: Hist.cards[2]; slot: 8; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 2; } }
+            MetricCard { c: Hist.cards[0]; slot: 5; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 0; } }
+            MetricCard { c: Hist.cards[1]; slot: 6; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 1; } }
+            MetricCard { c: Hist.cards[2]; slot: 7; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 2; } }
         }
         Row {
-            MetricCard { c: Hist.cards[3]; slot: 9; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 3; } }
-            MetricCard { c: Hist.cards[4]; slot: 10; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 4; } }
-            MetricCard { c: Hist.cards[5]; slot: 11; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 5; } }
+            MetricCard { c: Hist.cards[3]; slot: 8; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 3; } }
+            MetricCard { c: Hist.cards[4]; slot: 9; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 4; } }
+            MetricCard { c: Hist.cards[5]; slot: 10; track: true; cursor: Hist.cursor; clicked => { Hist.focus = 5; } }
         }
     }
 }

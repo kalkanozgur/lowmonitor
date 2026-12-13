@@ -168,6 +168,7 @@ fn window_events(ui: &MainWindow) {
             let minimized = s.width == 0 && s.height == 0;
             if MINIMIZED.with(|m| m.replace(minimized)) != minimized {
                 CLIENT.with(|c| c.borrow().as_ref().map(|c| c.subscribe(topics(minimized))));
+                FILL_DUE.set(!minimized);
                 if let Some(ui) = weak.upgrade() {
                     procs_sync(&ui);
                 }
@@ -231,6 +232,14 @@ fn shortcut(
 
 // ---------------- Süreçler (LM spek §9.4, §10) ----------------
 
+/// Sonlandırma hedefi: ilk tıkta sabitlenir, onayda yalnız bu liste sonlandırılır.
+struct Ending {
+    name: String,
+    /// Grup başlığından (aynı adlı hepsi).
+    group: bool,
+    procs: Vec<(u32, i64)>,
+}
+
 struct ProcUi {
     tracker: procs::Tracker,
     rows: Vec<procs::Row>,
@@ -240,7 +249,8 @@ struct ProcUi {
     /// Arama: ad (büyük/küçük harf duyarsız) ya da PID içerir.
     filter: String,
     sort: procs::SortBy,
-    confirm: bool,
+    /// İlk tık yapıldı, onay bekleyen sonlandırma.
+    ending: Option<Ending>,
     /// Yükseltilmiş kopya bekleniyor.
     busy: bool,
     open: bool,
@@ -262,7 +272,7 @@ impl Default for ProcUi {
             selected: None,
             filter: String::new(),
             sort: procs::SortBy::Cpu,
-            confirm: false,
+            ending: None,
             busy: false,
             open: false,
             status: String::new(),
@@ -274,19 +284,17 @@ impl Default for ProcUi {
     }
 }
 
-/// `--kill <pid> <ctime>` ise sonuç kodu (yükseltilmiş kopya).
+/// `--kill <pid> <ctime> [<pid> <ctime> …]` ise sonuç kodu (yükseltilmiş kopya).
 fn kill_mode() -> Option<i32> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [flag, pid, ctime] = a.as_slice() else {
-        return None;
-    };
-    if flag != "--kill" {
+    if a.first()? != "--kill" {
         return None;
     }
-    let (Ok(pid), Ok(ctime)) = (pid.parse::<u32>(), ctime.parse::<i64>()) else {
+    let Some(list) = procs::parse_targets(&a[1..]) else {
         return Some(procs::exit::FAILED);
     };
-    Some(kill_now(pid, ctime))
+    let codes: Vec<i32> = list.iter().map(|&(p, c)| kill_now(p, c)).collect();
+    Some(procs::exit::combine(&codes))
 }
 
 fn kill_now(pid: u32, ctime: i64) -> i32 {
@@ -308,7 +316,7 @@ fn procs_init(ui: &MainWindow, offset: i64) {
         PROCS.with(|p| {
             let mut p = p.borrow_mut();
             p.open = t == 3;
-            p.confirm = false;
+            p.ending = None;
         });
         procs_sync(&ui);
         drop_hidden(&ui, t);
@@ -357,7 +365,7 @@ fn procs_init(ui: &MainWindow, offset: i64) {
                 return;
             };
             p.selected = Some((r.pid, r.ctime));
-            p.confirm = false;
+            p.ending = None;
             p.status.clear();
             p.cpu_hist.clear();
             p.cpu_hist.push_back(r.cpu as f32 / 10_000.0);
@@ -387,19 +395,19 @@ fn procs_init(ui: &MainWindow, offset: i64) {
         let Some(ui) = w.upgrade() else { return };
         PROCS.with_borrow_mut(|p| {
             p.selected = None;
-            p.confirm = false;
+            p.ending = None;
         });
         procs_render(&ui);
     });
     let w = ui.as_weak();
-    g.on_kill(move || {
-        w.upgrade().inspect(proc_kill);
+    g.on_end(move |name, pid| {
+        w.upgrade().inspect(|ui| proc_end(ui, &name, pid));
     });
     let w = ui.as_weak();
     g.on_cancel(move || {
         let Some(ui) = w.upgrade() else { return };
         PROCS.with_borrow_mut(|p| {
-            p.confirm = false;
+            p.ending = None;
             p.status.clear();
         });
         procs_render(&ui);
@@ -436,7 +444,7 @@ fn procs_sync(ui: &MainWindow) {
 fn procs_refresh(ui: &MainWindow) {
     // Fare liste üzerindeyken ya da onay beklerken liste dondurulur: seçilecek satır kaymasın.
     // Tarama da atlanır; sonraki taramada CPU deltası daha uzun aralıktan hesaplanır (doğru).
-    if ui.global::<Procs>().get_hover() || PROCS.with(|p| p.borrow().confirm) {
+    if ui.global::<Procs>().get_hover() || PROCS.with(|p| p.borrow().ending.is_some()) {
         return;
     }
     let ncpu = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
@@ -461,7 +469,6 @@ fn procs_refresh(ui: &MainWindow) {
                 }
                 None => {
                     p.selected = None;
-                    p.confirm = false;
                 }
             }
         }
@@ -488,6 +495,10 @@ fn procs_render(ui: &MainWindow) {
             ws_frac: r.ws_mb as f32 / max_ws,
             protected: procs::protected(r.pid, &r.name),
             selected: p.selected == Some((r.pid, r.ctime)),
+            confirm: p
+                .ending
+                .as_ref()
+                .is_some_and(|e| !e.group && e.procs == [(r.pid, r.ctime)]),
         };
         let mut rows = Vec::new();
         let mut shown = 0;
@@ -506,7 +517,12 @@ fn procs_render(ui: &MainWindow) {
                 cpu_frac: grp.cpu as f32 / max_cpu,
                 ws: format!("{} MB", grp.ws_mb).into(),
                 ws_frac: grp.ws_mb as f32 / max_ws,
-                protected: grp.rows.iter().all(|r| procs::protected(r.pid, &r.name)),
+                protected: !procs::group_endable(grp.name)
+                    || grp.rows.iter().all(|r| procs::protected(r.pid, &r.name)),
+                confirm: p
+                    .ending
+                    .as_ref()
+                    .is_some_and(|e| e.group && e.name == grp.name),
                 // Kapalı grupta seçili üye varsa başlık vurgulanır
                 selected: !open
                     && grp
@@ -554,7 +570,12 @@ fn procs_render(ui: &MainWindow) {
             render_slot(ui, PROC_SLOT);
         }
         g.set_can_kill(!p.busy && sel.is_some_and(|r| !procs::protected(r.pid, &r.name)));
-        g.set_confirm(p.confirm);
+        g.set_confirm(p.ending.is_some());
+        g.set_detail_confirm(
+            p.ending
+                .as_ref()
+                .is_some_and(|e| !e.group && e.procs.first().copied() == p.selected),
+        );
         g.set_busy(p.busy);
         let total = p.rows.len();
         let status = match (p.status.is_empty(), p.filter.is_empty()) {
@@ -588,67 +609,149 @@ fn sync_model<T: Clone + PartialEq + 'static>(m: &ModelRc<T>, v: Vec<T>) {
     }
 }
 
-/// İki aşama: ilk tık onay ister, ikincisi sonlandırır. Erişim reddinde yükseltilmiş kopya (UAC) ayrı thread'de beklenir.
-fn proc_kill(ui: &MainWindow) {
-    let Some((pid, ctime, name)) = PROCS.with(|p| {
-        let p = p.borrow();
-        let s = p.selected?;
-        p.rows
-            .iter()
-            .find(|r| (r.pid, r.ctime) == s)
-            .map(|r| (r.pid, r.ctime, r.name.clone()))
-    }) else {
-        return;
-    };
-    let ask = PROCS.with(|p| {
-        let mut p = p.borrow_mut();
+/// İki aşama: ilk tık onay ister, ikincisi sonlandırır. `pid` 0 → `name` grubunun süzgeçte görünen, korumasız
+/// üyeleri. Erişim reddinde yükseltilmiş kopya (tek UAC) ayrı thread'de beklenir.
+fn proc_end(ui: &MainWindow, name: &str, pid: i32) {
+    let target = PROCS.with_borrow_mut(|p| {
         if p.busy {
             return None;
         }
-        p.confirm = !p.confirm;
-        if p.confirm {
-            p.status = format!(
-                "{name} (PID {pid}) {}",
-                tr("sonlandırılsın mı?", ": end this process?")
-            );
+        let group = pid == 0;
+        if group && !procs::group_endable(name) {
+            return None;
         }
-        Some(p.confirm)
+        let procs: Vec<(u32, i64)> = p
+            .rows
+            .iter()
+            .filter(|r| {
+                if group {
+                    r.name == name && procs::matches(r, &p.filter)
+                } else {
+                    r.pid as i32 == pid
+                }
+            })
+            .filter(|r| !procs::protected(r.pid, &r.name))
+            .map(|r| (r.pid, r.ctime))
+            .collect();
+        if procs.is_empty() {
+            return None;
+        }
+        // İkinci tık: ilk tıkta sabitlenen liste (bu arada açılanlar dahil edilmez)
+        if let Some(e) = p
+            .ending
+            .take_if(|e| e.group == group && e.name == name && (group || e.procs == procs))
+        {
+            return Some(e);
+        }
+        let what = if group {
+            format!("{name} ({} {})", procs.len(), tr("süreç", "processes"))
+        } else {
+            format!("{name} (PID {pid})")
+        };
+        p.status = format!(
+            "{what} {}",
+            tr(
+                "sonlandırılsın mı? Kaydedilmemiş veriler kaybolabilir.",
+                ": end? Unsaved data may be lost."
+            )
+        );
+        p.ending = Some(Ending {
+            name: name.into(),
+            group,
+            procs,
+        });
+        None
     });
-    match ask {
-        None => return,
-        Some(true) => return procs_render(ui),
-        Some(false) => {}
+    let Some(e) = target else {
+        return procs_render(ui);
+    };
+    let mut codes: Vec<((u32, i64), i32)> = e
+        .procs
+        .iter()
+        .map(|&(p, c)| ((p, c), kill_now(p, c)))
+        .collect();
+    // Grupta ana süreçle birlikte kapanmakta olan çocuk "erişim reddedildi" döner: boşuna UAC istenmesin
+    if e.group && codes.iter().any(|(_, c)| *c == procs::exit::DENIED) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let live: std::collections::HashSet<(u32, i64)> = scan(&mut Vec::new())
+            .iter()
+            .map(|r| (r.pid, r.ctime))
+            .collect();
+        for (t, c) in &mut codes {
+            if *c == procs::exit::DENIED && !live.contains(t) {
+                *c = procs::exit::GONE;
+            }
+        }
     }
-    let code = kill_now(pid, ctime);
     #[cfg(windows)]
-    if code == procs::exit::DENIED {
-        PROCS.with(|p| {
-            let mut p = p.borrow_mut();
-            p.busy = true;
-            p.status = format!(
-                "{name}: {}",
-                tr(
-                    "yönetici onayı isteniyor…",
-                    "asking for administrator approval…"
-                )
-            );
-        });
-        procs_render(ui);
-        let w = ui.as_weak();
-        std::thread::spawn(move || {
-            let code = win::kill_elevated(pid, ctime);
-            let _ = w.upgrade_in_event_loop(move |ui| {
-                PROCS.with(|p| {
-                    let mut p = p.borrow_mut();
-                    p.busy = false;
-                    p.status = procs::exit::text(code, &name);
-                });
-                procs_refresh(&ui);
+    {
+        let denied: Vec<(u32, i64)> = codes
+            .iter()
+            .filter(|(_, c)| *c == procs::exit::DENIED)
+            .map(|(t, _)| *t)
+            .collect();
+        if !denied.is_empty() {
+            PROCS.with_borrow_mut(|p| {
+                p.busy = true;
+                p.status = format!(
+                    "{}: {}",
+                    e.name,
+                    tr(
+                        "yönetici onayı isteniyor…",
+                        "asking for administrator approval…"
+                    )
+                );
             });
-        });
-        return;
+            procs_render(ui);
+            let w = ui.as_weak();
+            std::thread::spawn(move || {
+                let code = win::kill_elevated(&denied);
+                let _ = w.upgrade_in_event_loop(move |ui| {
+                    PROCS.with_borrow_mut(|p| p.busy = false);
+                    for (_, c) in &mut codes {
+                        if *c == procs::exit::DENIED {
+                            *c = code;
+                        }
+                    }
+                    proc_ended(&ui, &e, &codes);
+                });
+            });
+            return;
+        }
     }
-    PROCS.with(|p| p.borrow_mut().status = procs::exit::text(code, &name));
+    proc_ended(ui, &e, &codes);
+}
+
+/// Sonuç metni; kapananlar listeden hemen düşer (fare listedeyken tarama durur).
+fn proc_ended(ui: &MainWindow, e: &Ending, codes: &[((u32, i64), i32)]) {
+    use procs::exit;
+    let gone = |c: i32| c == exit::OK || c == exit::GONE;
+    let only: Vec<i32> = codes.iter().map(|(_, c)| *c).collect();
+    let code = exit::combine(&only);
+    PROCS.with_borrow_mut(|p| {
+        p.rows.retain(|r| {
+            !codes
+                .iter()
+                .any(|(t, c)| *t == (r.pid, r.ctime) && gone(*c))
+        });
+        p.status = if e.group {
+            let n = only.iter().filter(|c| gone(**c)).count();
+            let done = format!(
+                "{}: {n} / {} {}",
+                e.name,
+                only.len(),
+                tr("süreç sonlandırıldı", "processes ended")
+            );
+            if gone(code) {
+                done
+            } else {
+                format!("{done}  ·  {}", exit::text(code, &e.name))
+            }
+        } else {
+            exit::text(code, &e.name)
+        };
+    });
+    procs_render(ui);
     procs_refresh(ui);
 }
 
@@ -685,7 +788,10 @@ fn scan(_: &mut Vec<u64>) -> Vec<procs::RawProc> {
 /// (öncekilerin parçaları `pending > 1` iken gelir, atılır).
 #[derive(Default)]
 struct HistRx {
-    pending: u32,
+    /// Yanıtı beklenen sorgular, gönderim sırasıyla: `true` = Canlı'nın açılış dolgusu, `false` = Geçmiş.
+    pending: std::collections::VecDeque<bool>,
+    /// Canlı dolgusunun gelen kovaları.
+    fill: Vec<Sample>,
     from_ms: u64,
     step_ms: u64,
     pts: Vec<Option<HistPoint>>,
@@ -701,6 +807,11 @@ thread_local! {
     static LAST_AI: std::cell::RefCell<Option<AiUsage>> = const { std::cell::RefCell::new(None) };
     /// Son tray sensör okuması (`TOPIC_SENSORS`, ~2 s); 1 Hz grafik örneğine eklenir.
     static LAST_SENS: std::cell::Cell<Option<Sensors>> = const { std::cell::Cell::new(None) };
+    /// Canlı grafiği kayıttan doldurulacak (bağlanınca, küçültmeden dönünce); ilk metrikte yapılır.
+    static FILL_DUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FILL_TIMER: slint::Timer = slint::Timer::default();
+    /// Son metrik: (çekirdek sayısı, toplam RAM MB).
+    static LAST_M: std::cell::Cell<(usize, u32)> = const { std::cell::Cell::new((0, 0)) };
     static MINIMIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROCS: std::cell::RefCell<ProcUi> = std::cell::RefCell::new(ProcUi::default());
     static HQ: std::cell::RefCell<HistRx> = std::cell::RefCell::new(HistRx::default());
@@ -743,6 +854,7 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
             ui.set_connected(true);
             ui.set_status(format!("{}: {server}", tr("Bağlı", "Connected")).into());
             QUERY.with(|q| q.borrow().as_ref().map(|f| f()));
+            FILL_DUE.set(true);
         }
         Event::Disconnected { reason } => {
             ui.set_connected(false);
@@ -759,14 +871,18 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
             ui.set_alarms("".into());
             events_rebuild(ui, offset);
             clear_graphs(ui);
-            HQ.with(|h| h.borrow_mut().pending = 0); // yanıtlar kayboldu
+            // yanıtlar kayboldu
+            HQ.with_borrow_mut(|h| {
+                h.pending.clear();
+                h.fill.clear();
+            });
         }
         Event::Msg(S2C::Metrics(None)) => {
             ui.set_lm_state(2);
             clear_graphs(ui);
         }
         Event::Msg(S2C::Metrics(Some(m))) => {
-            show_metrics(ui, &m);
+            show_metrics(ui, &m, offset);
             LAST_AI.with_borrow(|a| show_ai(ui, a.as_ref(), unix_now()));
         }
         Event::Msg(S2C::Sensors(v)) => {
@@ -811,23 +927,37 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
             step_ms,
             points,
         }) => {
-            let done = HQ.with(|h| {
-                let mut h = h.borrow_mut();
-                if h.pending == 0 {
-                    return false;
-                }
+            let done = HQ.with_borrow_mut(|h| {
+                let live = *h.pending.front()?;
                 if points.is_empty() {
-                    h.pending -= 1;
-                    return h.pending == 0;
+                    h.pending.pop_front();
+                    return (live || !h.pending.contains(&false)).then_some(live);
                 }
-                if h.pending == 1 {
+                if live {
+                    let (n, total) = (h.fill.len() as u64, h.ram_total_mb.max(1) as f32);
+                    // Boş kova da yer tutar (ts 0), dolguda atlanır
+                    h.fill.extend(points.iter().enumerate().map(|(i, p)| {
+                        p.as_ref().map_or_else(Sample::default, |p| Sample {
+                            ts_s: (from_ms + step_ms * (n + i as u64)) / 1000,
+                            cpu: p.cpu_avg,
+                            ram: p.ram_mb as f32 / total,
+                            dr: p.disk_r_kbps,
+                            dw: p.disk_w_kbps,
+                            rx: p.net_rx_kbps,
+                            tx: p.net_tx_kbps,
+                            ..Default::default()
+                        })
+                    }));
+                } else if h.pending.iter().filter(|l| !**l).count() == 1 {
                     (h.from_ms, h.step_ms) = (from_ms, step_ms);
                     h.pts.extend(points);
                 }
-                false
+                None
             });
-            if done {
-                hist_finish(ui, offset);
+            match done {
+                Some(true) => live_filled(),
+                Some(false) => hist_finish(ui, offset),
+                None => {}
             }
         }
         Event::Msg(_) => {}
@@ -1017,7 +1147,7 @@ fn fmt_event_value(e: &EventItem) -> String {
     format!("{:.1}{unit}", e.value as f64 / 100.0)
 }
 
-/// Geçmiş görünümü (ADR-0054): yuva 6–11, aralık `histview::View`.
+/// Geçmiş görünümü (ADR-0054): yuva 5–10, aralık `histview::View`.
 const HIST_SLOT0: usize = LIVE_SLOTS;
 const HIST_END: usize = HIST_SLOT0 + 6;
 /// Süreç ayrıntısı CPU grafiği.
@@ -1058,7 +1188,8 @@ fn hist_init(ui: &MainWindow, offset: i64) {
     ui.global::<Charts>().on_cursor_moved(move |slot, f| {
         let Some(ui) = w.upgrade() else { return };
         if (slot as usize) < HIST_SLOT0 {
-            return;
+            ui.global::<Live>().set_cursor(f);
+            return live_cards(&ui, offset);
         }
         let g = ui.global::<Hist>();
         g.set_cursor(f);
@@ -1122,7 +1253,7 @@ fn hist_query(ui: &MainWindow, offset: i64) {
             c.send(&C2S::QueryHistory {
                 from_ms: v.from_ms,
                 to_ms: v.to_ms,
-                points: HIST_POINTS_MAX,
+                points: histview::points(v.from_ms, v.to_ms, now, HIST_POINTS_MAX),
             }) && c.send(&C2S::QueryEvents {
                 from_ms: v.from_ms,
                 to_ms: v.to_ms,
@@ -1131,7 +1262,7 @@ fn hist_query(ui: &MainWindow, offset: i64) {
     });
     if sent {
         HQ.with_borrow_mut(|h| {
-            h.pending += 1;
+            h.pending.push_back(false);
             h.pts.clear();
         });
         g.set_status(tr("Yükleniyor…", "Loading…").into());
@@ -1179,7 +1310,7 @@ fn hist_scales(h: &HistRx) -> (f32, f32, f32) {
     )
 }
 
-/// 6 grafik (yuva 6–11) + alarm bantları + kart metinleri.
+/// 6 grafik (yuva 5–10) + alarm bantları + kart metinleri.
 fn hist_draw(ui: &MainWindow, offset: i64) {
     let bands = HVIEW.get().map(hist_bands).unwrap_or_default();
     HQ.with_borrow(|h| {
@@ -1450,27 +1581,79 @@ fn ai_line(label: &str, w: &Option<AiWindow>, now: i64) -> String {
     }
 }
 
-fn show_metrics(ui: &MainWindow, m: &Metrics) {
+fn show_metrics(ui: &MainWindow, m: &Metrics, offset: i64) {
     ui.set_lm_state(1);
     HQ.with(|h| h.borrow_mut().ram_total_mb = m.ram_total_mb);
+    LAST_M.set((m.cores.len(), m.ram_total_mb));
+    if FILL_DUE.replace(false) {
+        live_fill();
+        // Servis son ≤ 60 örneği henüz diske yazmamıştır: kalan boşluk bir dakika sonra dolar
+        FILL_TIMER.with(|t| {
+            t.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_secs(65),
+                live_fill,
+            )
+        });
+    }
     graphs(ui, m, now_ms() / 1000);
+    live_cards(ui, offset);
 }
 
-/// Canlı kartları: 0 CPU, 1 GPU, 2 RAM, 3 disk, 4 ağ, 5 sıcaklık (yuva = hover kind).
-const LIVE_SLOTS: usize = 6;
+/// Canlı'nın 5 dakikasını servis kaydından ister (tek sorgu, 1 s'lik kovalar).
+fn live_fill() {
+    let to_ms = now_ms();
+    let sent = CLIENT.with_borrow(|c| {
+        c.as_ref().is_some_and(|c| {
+            c.send(&C2S::QueryHistory {
+                from_ms: to_ms - history::WINDOW_S * 1000,
+                to_ms,
+                points: history::WINDOW_S as u16,
+            })
+        })
+    });
+    if sent {
+        HQ.with_borrow_mut(|h| h.pending.push_back(true));
+    }
+}
 
-/// Örneği geçmişe ekler, kart metinlerini ve 6 grafiği günceller (Metrics başına bir kez, ≈ 1 Hz).
+/// Dolgu yanıtı tamam: sıcaklık / GPU tray'in dakikalık dosyasından eklenir; çizim sonraki metrikte (≤ 1 s).
+fn live_filled() {
+    let mut v = HQ.with_borrow_mut(|h| std::mem::take(&mut h.fill));
+    v.retain(|s| s.ts_s != 0);
+    let (Some(a), Some(b)) = (v.first(), v.last()) else {
+        return;
+    };
+    let recs = lowmon_sensors::log::read(
+        &lowmon_sensors::log::path(),
+        (a.ts_s / 60) as u32,
+        (b.ts_s / 60) as u32 + 1,
+    )
+    .unwrap_or_default();
+    for s in &mut v {
+        let min = (s.ts_s / 60) as u32;
+        if let Ok(i) = recs.binary_search_by_key(&min, |r| r.ts_min) {
+            let r = &recs[i];
+            let t = |a: lowmon_sensors::log::Agg| a.avg.map(|v| v.round() as i16);
+            (s.cpu_c, s.gpu_c, s.disk_c) = (t(r.cpu), t(r.gpu_c), t(r.disk));
+            s.gpu_pct = r.gpu_pct.avg.map(|v| v.round() as u8);
+        }
+    }
+    HIST.with(|h| h.borrow_mut().0.merge(v));
+}
+
+/// Canlı kartları: 0 CPU, 1 GPU, 2 RAM, 3 disk, 4 ağ (Geçmiş'in ilk 5 kartıyla aynı sıra).
+const LIVE_SLOTS: usize = 5;
+
+/// Örneği geçmişe ekler, 5 grafiği günceller (Metrics başına bir kez, ≈ 1 Hz).
 fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
     let sens = LAST_SENS.get().unwrap_or_default();
-    let ram = m.ram_used_mb as f32 / m.ram_total_mb.max(1) as f32;
-    let pct = |v: f32| format!("{:.0} %", v * 100.0);
-    let c = |t: Option<i16>| t.map(|t| format!("{t} °C"));
-    let (disk, net) = HIST.with(|h| {
+    HIST.with(|h| {
         let h = &mut h.borrow_mut().0;
         h.push(Sample {
             ts_s: now_s,
             cpu: m.cpu,
-            ram,
+            ram: m.ram_used_mb as f32 / m.ram_total_mb.max(1) as f32,
             dr: m.disk_r_kbps,
             dw: m.disk_w_kbps,
             rx: m.net_rx_kbps,
@@ -1480,25 +1663,23 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
             gpu_c: sens.gpu_c,
             disk_c: sens.disk_c,
         });
-        // Disk/ağ: iki çizgi ortak ölçekte (penceredeki max, 1-2-5 yuvarlama); °C ekseni 0..100
-        let disk = nice_scale(h.max(now_s, |s| s.dr.max(s.dw))) as f32;
-        let net = nice_scale(h.max(now_s, |s| s.rx.max(s.tx))) as f32;
+        let (disk, net) = live_scales(h);
         type F = fn(&Sample, f32) -> Option<f32>;
-        // (yuva, seri rengi, dolgu, değer); `f32` = yuvanın ölçeği
+        // (yuva, seri rengi, dolgu, değer); `f32` = yuvanın ölçeği. Renk 2 = sıcaklık, ekseni 0..100 °C
         let lines: [(usize, usize, bool, F, f32); 10] = [
             (0, 0, true, |s, _| Some(s.cpu as f32 / 10_000.0), 1.0),
+            (0, 2, false, |s, _| s.cpu_c.map(|t| t as f32 / 100.0), 1.0),
             (1, 0, true, |s, _| s.gpu_pct.map(|p| p as f32 / 100.0), 1.0),
+            (1, 2, false, |s, _| s.gpu_c.map(|t| t as f32 / 100.0), 1.0),
             (2, 0, true, |s, _| Some(s.ram), 1.0),
             (3, 0, true, |s, k| Some(s.dr as f32 / k), disk),
             (3, 1, false, |s, k| Some(s.dw as f32 / k), disk),
+            (3, 2, false, |s, _| s.disk_c.map(|t| t as f32 / 100.0), 1.0),
             (4, 0, true, |s, k| Some(s.rx as f32 / k), net),
             (4, 1, false, |s, k| Some(s.tx as f32 / k), net),
-            (5, 0, false, |s, _| s.cpu_c.map(|t| t as f32 / 100.0), 1.0),
-            (5, 1, false, |s, _| s.gpu_c.map(|t| t as f32 / 100.0), 1.0),
-            (5, 2, false, |s, _| s.disk_c.map(|t| t as f32 / 100.0), 1.0),
         ];
         CHARTS.with_borrow_mut(|(slots, _)| {
-            for s in slots.iter_mut() {
+            for s in &mut slots[..LIVE_SLOTS] {
                 s.lines.clear();
             }
             for (slot, color, fill, f, k) in lines {
@@ -1509,80 +1690,109 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
                 }
             }
         });
-        (disk, net)
     });
-    let gb = |mb: u32| format!("{:.1}", mb as f32 / 1024.0);
-    let temps: Vec<(String, Option<i16>)> = vec![
-        ("CPU".into(), sens.cpu_c),
-        ("GPU".into(), sens.gpu_c),
-        (tr("Disk", "Disk").into(), sens.disk_c),
-    ];
-    let hottest = temps.iter().filter_map(|t| t.1).max();
-    let tl = |i: usize| {
-        let (n, t) = &temps[i];
-        c(*t).map(|v| format!("{n} {v}")).unwrap_or_default()
+    if ui.get_tab() == 0 {
+        render_range(ui, 0..LIVE_SLOTS);
+    }
+    bump_hover(ui);
+}
+
+/// Disk ve ağ ölçeği (KB/s): iki çizgi ortak ölçekte, penceredeki en büyük, 1-2-5 yuvarlama.
+fn live_scales(h: &History) -> (f32, f32) {
+    let now_s = h.iter().last().map_or(0, |s| s.ts_s);
+    (
+        nice_scale(h.max(now_s, |s| s.dr.max(s.dw))) as f32,
+        nice_scale(h.max(now_s, |s| s.rx.max(s.tx))) as f32,
+    )
+}
+
+/// Canlı kart metinleri: imleç yoksa son örnek, varsa tüm kartlarda imleçteki an (boşlukta "—").
+fn live_cards(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Live>();
+    let cursor = g.get_cursor();
+    let (s, disk, net) = HIST.with_borrow(|(h, _)| {
+        let s = if cursor >= 0.0 {
+            h.at(cursor)
+        } else {
+            h.iter().last()
+        };
+        let (disk, net) = live_scales(h);
+        (s.copied(), disk, net)
+    });
+    let (cores, ram_mb) = LAST_M.get();
+    let pct = |v: f32| format!("{:.0} %", v * 100.0);
+    let c = |t: Option<i16>| t.map(|t| format!("{t} °C")).unwrap_or_default();
+    let gb = |mb: f32| format!("{:.1}", mb / 1024.0);
+    let card = |label: &str, value: String| MetricData {
+        label: label.into(),
+        value: value.into(),
+        ..Default::default()
     };
-    let cards = [
-        MetricData {
-            label: "CPU".into(),
-            value: pct(m.cpu as f32 / 10_000.0).into(),
-            temp: c(sens.cpu_c).unwrap_or_default().into(),
-            l0: format!("{} {}", m.cores.len(), tr("çekirdek", "cores")).into(),
-            ..Default::default()
-        },
-        MetricData {
-            label: "GPU".into(),
-            value: sens
-                .gpu_pct
-                .map(|p| format!("{p} %"))
-                .unwrap_or_default()
-                .into(),
-            temp: c(sens.gpu_c).unwrap_or_default().into(),
-            ..Default::default()
-        },
-        MetricData {
-            label: tr("Bellek", "Memory").into(),
-            value: pct(ram).into(),
-            l0: format!("{} / {} GB", gb(m.ram_used_mb), gb(m.ram_total_mb)).into(),
-            ..Default::default()
-        },
-        MetricData {
-            label: tr("Disk", "Disk").into(),
-            value: rate(m.disk_r_kbps.saturating_add(m.disk_w_kbps)).into(),
-            temp: c(sens.disk_c).unwrap_or_default().into(),
-            l0: format!("{} {}", tr("Okuma", "Read"), rate(m.disk_r_kbps)).into(),
-            l1: format!("{} {}", tr("Yazma", "Write"), rate(m.disk_w_kbps)).into(),
-            scale: rate(disk as u32).into(),
-            ..Default::default()
-        },
-        MetricData {
-            label: tr("Ağ", "Network").into(),
-            value: rate(m.net_rx_kbps.saturating_add(m.net_tx_kbps)).into(),
-            l0: format!("↓ {}", rate(m.net_rx_kbps)).into(),
-            l1: format!("↑ {}", rate(m.net_tx_kbps)).into(),
-            scale: rate(net as u32).into(),
-            ..Default::default()
-        },
-        MetricData {
-            label: tr("Sıcaklık", "Temperature").into(),
-            value: c(hottest).unwrap_or_default().into(),
-            l0: tl(0).into(),
-            l1: tl(1).into(),
-            l2: tl(2).into(),
-            ..Default::default()
-        },
-    ];
-    let model = ui.global::<Live>().get_cards();
+    let (mem, dsk, nt) = (
+        tr("Bellek", "Memory"),
+        tr("Disk", "Disk"),
+        tr("Ağ", "Network"),
+    );
+    let mut cards = match s {
+        None => ["CPU", "GPU", mem, dsk, nt].map(|l| card(l, String::new())),
+        Some(s) => [
+            MetricData {
+                temp: c(s.cpu_c).into(),
+                l0: format!("{cores} {}", tr("çekirdek", "cores")).into(),
+                ..card("CPU", pct(s.cpu as f32 / 10_000.0))
+            },
+            MetricData {
+                temp: c(s.gpu_c).into(),
+                ..card(
+                    "GPU",
+                    s.gpu_pct.map(|p| format!("{p} %")).unwrap_or_default(),
+                )
+            },
+            MetricData {
+                l0: format!("{} / {} GB", gb(s.ram * ram_mb as f32), gb(ram_mb as f32)).into(),
+                ..card(mem, pct(s.ram))
+            },
+            MetricData {
+                temp: c(s.disk_c).into(),
+                l0: format!("{} {}", tr("Okuma", "Read"), rate(s.dr)).into(),
+                l1: format!("{} {}", tr("Yazma", "Write"), rate(s.dw)).into(),
+                ..card(dsk, rate(s.dr.saturating_add(s.dw)))
+            },
+            MetricData {
+                l0: format!("↓ {}", rate(s.rx)).into(),
+                l1: format!("↑ {}", rate(s.tx)).into(),
+                ..card(nt, rate(s.rx.saturating_add(s.tx)))
+            },
+        ],
+    };
+    cards[3].scale = rate(disk as u32).into();
+    cards[4].scale = rate(net as u32).into();
+    if cursor >= 0.0
+        && let Some(s) = s
+    {
+        let time = fmt_time(s.ts_s * 1000, offset);
+        for k in &mut cards {
+            // İki serili kartta (disk, ağ) ayrı değerler, diğerlerinde ana değer
+            let v = if k.l1.is_empty() {
+                k.value.to_string()
+            } else {
+                format!("{}  {}", k.l0, k.l1)
+            };
+            k.tip = [&time[11..], &v, &k.temp]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into();
+        }
+    }
+    let model = g.get_cards();
     for (i, card) in cards.into_iter().enumerate() {
         // Yerinde güncelleme: satır değişmediyse yeniden çizim yok (ADR-0054 §4)
         if model.row_data(i).as_ref() != Some(&card) {
             model.set_row_data(i, card);
         }
     }
-    if ui.get_tab() == 0 {
-        render_range(ui, 0..LIVE_SLOTS);
-    }
-    bump_hover(ui);
 }
 
 /// Grafik yuvalarını kurar: görüntü modeli, kart modeli, boyut / tema kancaları.
@@ -1950,44 +2160,12 @@ fn bump_hover(ui: &MainWindow) {
     g.set_rev(g.get_rev().wrapping_add(1));
 }
 
-/// Grafik hover kutucuğu: saat + o andaki seriler. `kind`: 0–5 Canlı (CPU, GPU, RAM, disk, ağ, °C),
-/// 10–14 Geçmiş (aynı sıra + GPU), 20 AI limit grafiği. Veri yoksa "" (kutucuk gizlenir).
+/// Grafik hover kutucuğu (`Chart.kind`): 20 AI limit grafiği. Canlı / Geçmiş kartları `MetricData.tip` kullanır.
 fn hover_text(kind: i32, frac: f32, offset: i64) -> String {
-    let pct = |v: f32| format!("{:.0} %", v * 100.0);
-    if kind == 20 {
-        return aitab::hover_text(frac, offset);
+    match kind {
+        20 => aitab::hover_text(frac, offset),
+        _ => String::new(),
     }
-    if kind < 10 {
-        return HIST.with(|h| {
-            let h = h.borrow();
-            let Some(s) = h.0.at(frac) else {
-                return String::new();
-            };
-            let c = |n: &str, t: Option<i16>| t.map(|t| format!("{n} {t} °C"));
-            let v = match kind {
-                0 => pct(s.cpu as f32 / 10_000.0),
-                1 => s.gpu_pct.map_or("—".into(), |p| format!("{p} %")),
-                2 => pct(s.ram),
-                3 => format!("R {}  W {}", rate(s.dr), rate(s.dw)),
-                4 => format!("↓ {}  ↑ {}", rate(s.rx), rate(s.tx)),
-                _ => [c("CPU", s.cpu_c), c("GPU", s.gpu_c), c("Disk", s.disk_c)]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join("  "),
-            };
-            // Kartın kendi sıcaklığı ayrı satırda
-            let t = match kind {
-                0 => s.cpu_c,
-                1 => s.gpu_c,
-                3 => s.disk_c,
-                _ => None,
-            };
-            let t = t.map(|t| format!("\n{t} °C")).unwrap_or_default();
-            format!("{}\n{v}{t}", &fmt_time(s.ts_s * 1000, offset)[11..])
-        });
-    }
-    String::new()
 }
 
 fn clear_graphs(ui: &MainWindow) {

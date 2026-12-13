@@ -6,9 +6,22 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 /// Hazır aralık süreleri (0..4); 5 = Bugün, 6 = Dün.
 const PRESET_MS: [u64; 5] = [HOUR_MS, 6 * HOUR_MS, DAY_MS, 7 * DAY_MS, 30 * DAY_MS];
 pub const SPAN_MIN_MS: u64 = 10 * MIN_MS;
-pub const SPAN_MAX_MS: u64 = 90 * DAY_MS;
+/// En geniş hazır aralık; servis varsayılan 30 gün saklar (`[retention] total_days`).
+pub const SPAN_MAX_MS: u64 = 30 * DAY_MS;
 /// Bitiş şimdiden bu kadar gerideyse hâlâ "şimdi" sayılır.
 const NOW_SLACK_MS: u64 = MIN_MS;
+
+/// İstenecek kova sayısı. Dakika özetinde (> 6 sa ya da ham kaydı silinmiş eski aralık) kova 1 dakikadan
+/// kısa olmamalı: aradaki kovalar boş kalır, çizgi parçalanır.
+// shortcut: ham saklama 7 gün varsayılır (`raw_days` arayüze kapalı), kısaltılırsa 7 günden yeni aralıkta boşluk kalır.
+pub fn points(from_ms: u64, to_ms: u64, now: u64, max: u16) -> u16 {
+    let span = to_ms.saturating_sub(from_ms);
+    if span > lowmon_deck::MINUTE_ABOVE_MS || from_ms + 7 * DAY_MS < now {
+        (span / MIN_MS).clamp(1, max as u64) as u16
+    } else {
+        max
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -138,6 +151,23 @@ mod tests {
                 preset: -1
             }
         );
+    }
+
+    #[test]
+    fn minute_data_leaves_no_holes() {
+        // Deck'in kova adımı (`Buckets::new`): dakikada bir örnekte ≥ 1 dk ise boş kova olmaz
+        let step = |from: u64, to: u64, n: u16| (to - from).div_ceil(n as u64);
+        for h in [7, 8, 9, 10, 24, 720] {
+            let from = NOW - h * HOUR_MS - 12_345;
+            assert!(
+                step(from, NOW, points(from, NOW, NOW, 600)) >= MIN_MS,
+                "{h} sa"
+            );
+        }
+        assert!(step(NOW - 8 * HOUR_MS, NOW, 600) < MIN_MS); // eski davranış: boşluklu
+        assert_eq!(points(NOW - HOUR_MS, NOW, NOW, 600), 600);
+        let old = NOW - 10 * DAY_MS;
+        assert_eq!(points(old, old + HOUR_MS, NOW, 600), 60);
     }
 
     #[test]

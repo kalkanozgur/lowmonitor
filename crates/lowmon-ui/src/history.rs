@@ -55,6 +55,15 @@ impl History {
         self.len = 0;
     }
 
+    /// Kayıttan gelen eski örnekleri araya koyar; aynı saniyede canlı örnek varsa o kalır.
+    pub fn merge(&mut self, old: impl IntoIterator<Item = Sample>) {
+        let mut m: std::collections::BTreeMap<u64, Sample> =
+            old.into_iter().map(|s| (s.ts_s, s)).collect();
+        m.extend(self.iter().map(|s| (s.ts_s, *s)));
+        self.clear();
+        m.into_values().for_each(|s| self.push(s));
+    }
+
     /// Eskiden yeniye.
     pub fn iter(&self) -> impl Iterator<Item = &Sample> {
         let start = (self.head + CAP - self.len) % CAP;
@@ -156,6 +165,20 @@ mod tests {
         assert!(ts.windows(2).all(|w| w[0] < w[1]));
         h.clear();
         assert_eq!(h.iter().count(), 0);
+    }
+
+    #[test]
+    fn merge_fills_and_keeps_live() {
+        let mut h = History::default();
+        h.push(s(1000, 7));
+        h.push(s(1001, 7));
+        h.merge((700..1001).map(|t| s(t, 1)));
+        let v: Vec<(u64, u16)> = h.iter().map(|s| (s.ts_s, s.cpu)).collect();
+        assert_eq!(v.len(), 300); // en yeni 300
+        assert_eq!((v[0], v[297]), ((702, 1), (999, 1)));
+        assert_eq!((v[298], v[299]), ((1000, 7), (1001, 7)));
+        h.push(s(1002, 9));
+        assert_eq!(h.iter().last().map(|s| s.ts_s), Some(1002));
     }
 
     #[test]

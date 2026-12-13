@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 import { Chart } from "chart.slint";
 
 // l0–l2: lejant (seri 0–2 renginde nokta + metin); "" = yok. scale: grafik ölçeği (disk / ağ).
-// temp: değerin yanında sıcaklık; "" = yok. tip: imleçteki anın kutucuğu (Geçmiş).
+// temp: değerin yanında sıcaklık; "" = yok. tip: imleçteki anın kutucuğu.
 export struct MetricData { label: string, value: string, temp: string, l0: string, l1: string, l2: string, scale: string, tip: string }
 
 component Legend inherits HorizontalLayout {
@@ -23,9 +23,8 @@ component Legend inherits HorizontalLayout {
 export component MetricCard inherits Rectangle {
     in property <MetricData> c;
     in property <int> slot; // grafik yuvası
-    in property <int> kind: -1; // hover kutucuğu (Canlı); -1 = yok
     in property <bool> live: true; // false → değer "—", gri
-    in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
+    in property <bool> track; // ortak imleç (+ Geçmiş'te tekerlek)
     in property <float> cursor: -1;
     callback clicked();
     background: Theme.surface;
@@ -73,7 +72,6 @@ export component MetricCard inherits Rectangle {
         }
         Chart {
             slot: root.slot;
-            kind: root.kind;
             scale: root.c.scale;
             track: root.track;
             cursor: root.cursor;

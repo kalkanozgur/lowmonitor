@@ -11,7 +11,23 @@ pub fn fmt_cpu(cpu: u16) -> String {
     }
 }
 
-/// Yükseltilmiş kopyanın çıkış kodları (`--kill`), sonuç metni ana kopyada.
+/// Toplu sonlandırılabilir mi: `svchost.exe` ayrı ayrı sistem servisleridir, hepsini kapatmak Windows'u bozar.
+pub fn group_endable(name: &str) -> bool {
+    !name.eq_ignore_ascii_case("svchost.exe")
+}
+
+/// `--kill` argümanları: `<pid> <ctime>` çiftleri; biri bozuksa `None` (hiçbiri uygulanmaz).
+pub fn parse_targets(a: &[String]) -> Option<Vec<(u32, i64)>> {
+    let (pairs, rest) = a.as_chunks::<2>();
+    if pairs.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|[p, c]| Some((p.parse().ok()?, c.parse().ok()?)))
+        .collect()
+}
+
 /// Ada göre grup (ADR-0054): `rows` sıralı; tek üyeli grup tek satır gösterilir.
 pub struct Group<'a> {
     pub name: &'a str,
@@ -59,6 +75,18 @@ pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Gro
 
 pub mod exit {
     pub use lowmon_deck::procs::exit::*;
+
+    /// Birden çok sonuç → tek kod: ilk gerçek hata; yoksa `OK` (tek süreçte kendi kodu).
+    pub fn combine(codes: &[i32]) -> i32 {
+        match codes {
+            [c] => *c,
+            _ => codes
+                .iter()
+                .copied()
+                .find(|c| *c != OK && *c != GONE)
+                .unwrap_or(OK),
+        }
+    }
 
     pub fn text(code: i32, name: &str) -> String {
         use lowmon_ai::text::tr;
@@ -108,6 +136,25 @@ mod tests {
         assert_eq!(fmt_cpu(4), "");
         assert_eq!(fmt_cpu(5), "0.1%");
         assert_eq!(fmt_cpu(1234), "12.3%");
+    }
+
+    #[test]
+    fn end_many() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_targets(&a(&["1", "2", "3", "4"])),
+            Some(vec![(1, 2), (3, 4)])
+        );
+        assert_eq!(parse_targets(&a(&["1", "2", "3"])), None);
+        assert_eq!(parse_targets(&a(&["1", "2", "x", "4"])), None);
+        assert_eq!(parse_targets(&[]), None);
+        assert_eq!(exit::combine(&[exit::GONE]), exit::GONE);
+        assert_eq!(exit::combine(&[exit::OK, exit::GONE]), exit::OK);
+        assert_eq!(
+            exit::combine(&[exit::OK, exit::PROTECTED, exit::DENIED]),
+            exit::PROTECTED
+        );
+        assert!(!group_endable("SvcHost.exe") && group_endable("chrome.exe"));
     }
 
     #[test]

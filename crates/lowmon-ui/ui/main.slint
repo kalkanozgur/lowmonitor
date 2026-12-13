@@ -89,7 +89,7 @@ export component MainWindow inherits Window {
     width: root.width;
     height: root.height;
     nav := Rectangle {
-        width: root.wide ? 220px : 48px;
+        width: root.wide ? 140px : 48px;
         WheelArea { index <=> root.tab; count: 6; }
         VerticalLayout {
             padding: 4px;
@@ -101,7 +101,7 @@ export component MainWindow inherits Window {
             NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 3; clicked => { root.tab = 3; } }
             NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; active: root.tab == 4; clicked => { root.tab = 4; } }
             Rectangle { vertical-stretch: 1; }
-            // Bağlantı: sorunsuzken yeşil nokta (+ geniş menüde metin), sorunda turuncu nokta + metin
+            // Bağlantı: yeşil nokta; sorunda turuncu + metin başlığın altında
             Rectangle {
                 height: 32px;
                 dot := TouchArea { }
@@ -111,15 +111,6 @@ export component MainWindow inherits Window {
                     height: 10px;
                     border-radius: 5px;
                     background: root.link-ok ? Theme.ok : Theme.warn;
-                }
-                if root.wide: Text {
-                    x: 48px;
-                    width: parent.width - 52px;
-                    text: !root.connected ? root.status : root.lm-state == 2 ? Lang.t("LowMonitor servisi yok", "LowMonitor service not running") : root.status;
-                    color: root.link-ok ? Theme.dim : Theme.warn;
-                    font-size: Theme.font-caption;
-                    vertical-alignment: center;
-                    overflow: elide;
                 }
             }
             NavItem { icon: "\u{E713}"; label: Lang.t("Ayarlar", "Settings"); compact: !root.wide; active: root.tab == 5; clicked => { root.tab = 5; } }
@@ -137,8 +128,8 @@ export component MainWindow inherits Window {
             font-weight: 600;
             color: Theme.text;
         }
-        // Dar menüde bağlantı sorunu metni başlık altında
-        if !root.wide && !root.link-ok: Text {
+        // Bağlantı sorunu
+        if !root.link-ok: Text {
             text: !root.connected ? root.status : Lang.t("LowMonitor servisi yok", "LowMonitor service not running");
             color: Theme.warn;
             font-size: Theme.font-caption;

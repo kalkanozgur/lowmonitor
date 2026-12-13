@@ -9,13 +9,17 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Sol menü ve ayar kategorileri üzerinde fare tekerleğiyle gezinme
 - Klavye: `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri / panel kapat
 - Pencere boyutu, konumu ve son sekme hatırlanır
-- CPU / GPU / disk kartlarında sıcaklık; Canlı ve Geçmiş grafiklerinde imleçteki anın sıcaklığı; karta tık metriği Geçmiş'te büyük açar
+- Canlı açılınca ve küçültmeden dönünce son 5 dakika servis kaydından gelir
+- Canlı'da ortak imleç: bir grafikte gezerken tüm kartlar o anın değerini gösterir
+- CPU / GPU / disk kartlarında sıcaklık (Canlı'da ayrı sıcaklık kartı yok); Canlı ve Geçmiş grafiklerinde imleçteki anın sıcaklığı; karta tık metriği Geçmiş'te büyük açar
+- Süreçler: satırdan doğrudan sonlandırma, grup başlığından hepsini sonlandırma (tek UAC), ayrıntı için ayrı bilgi düğmesi; kritik sistem süreçleri ve `svchost.exe` grubu korunur (ADR-0057)
 - Aktif alarmları elle kapatma: alarm bandında ✕, Olaylar ▸ Kapat, tray ▸ Bildirimler (ADR-0056)
 - Taskbar sistem göstergesi özelleştirme (ADR-0053): tray > Göstergeler > "Sistem göstergesi hücreleri" (CPU %, CPU °C, GPU %, GPU °C, bellek, disk °C, ağ ↑ / ↓) ve "Boyut" (8 / 9 / 10,5 / 12 pt); `taskbar.toml` `[sys] show_*`, `font_pt`
 ### Değişti
 - Claude balonu daha saydam; bekliyor / bitti / hata durumunda tıklanınca oturumu açar, çalışırken tıklama arkaya geçer; bitti / hata 30 sn sonra solar (ADR-0053, ADR-0056)
 - Başlat menüsü kısayolu: tray kapalı ya da askıdaysa yalnız tray'i açar; tray çalışıyorsa arayüzü açar
 ### Düzeltildi
+- Güncelleme ve diğer tray iletileri pencerelerin arkasında kalıyordu: en üstte, arayüzün bulunduğu ekranda açılır
 - `firewall` / `uac` alarmı pencere kapandıktan sonra takılı kalabiliyordu: istem süreci her örneklemede denetlenir (ADR-0056)
 - Uykudan dönüşte / çözünürlük değişiminde (tam ekran oyun) Windows taskbar'ının donup kapanması (explorer `AppHangXProcB1`, lowmon-tray'i bekliyordu): gösterge uykuda ve ekran değişiminde taskbar'dan sökülür, durulunca geri kurulur; gönderilmiş mesajlar artık göstergeye doğrudan dokunmuyor
 - Tray'in ara sıra çökmesi (0xc0000409): Claude Code hook mesajı gösterge çizimi sürerken gelince `RefCell` paniği; panikler artık `deck.log`'a yazılır
