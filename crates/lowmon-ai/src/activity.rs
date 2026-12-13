@@ -330,6 +330,11 @@ impl Activity {
         true
     }
 
+    /// Her oturumun durumu ve org'u (hesap bloğu başına simge rengi, ADR-0059).
+    pub fn kinds(&self) -> impl Iterator<Item = (Kind, &str)> {
+        self.sessions.iter().map(|s| (s.kind, s.org.as_str()))
+    }
+
     /// En az bir oturum kullanıcıdan girdi bekliyor mu (telefon / LM alarmı).
     pub fn any_waiting(&self) -> bool {
         self.sessions.iter().any(|s| s.kind == Kind::Waiting)

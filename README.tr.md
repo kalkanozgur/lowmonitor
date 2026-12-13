@@ -6,7 +6,7 @@ English: [README.md](README.md)
 
 | Alan | Değer |
 |---|---|
-| Durum | Yayında: **v1.5.0** (2026-12-13), günlük kullanımda |
+| Durum | Yayında: **v1.5.1** (2026-12-13), günlük kullanımda |
 | Modüller | yazılım (Rust workspace) + Inno Setup kurucusu |
 | Başlangıç | 2026-11-14 |
 | Bütçe | CPU < %0,05 toplam, Private WS / Bytes < 3 MB (24 saat) |
@@ -38,7 +38,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - **Claude sekmesi:** bugün / bu hafta / hız token harcaması, model başına grafik, projeler ve oturumlar; üstteki hesap seçiciyle hesaba göre süzme, kalem düğmesiyle hesabı yeniden adlandırma (`ai.toml` `[account_names]`; rozet yeni adı izler)
 - **Canlı sekmesi:** token tüketimi (token/dk), bugünkü toplam ve oturum / hafta limitine kalan süre tahmini
 - Göstergenin üstünde Claude Code etkinlik balonu (hook'lar tray menüsünden kurulur): proje, güvenli özet (Bash açıklaması, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
-- Logoda durum renkleri: çalışıyor sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu 30 sn sonra solar
+- Logoda durum renkleri: çalışıyor sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışırken tık alttaki pencereye geçer
 - Tam ekran uygulama (oyun, sunum) açıkken balon gizlenir
 
@@ -86,7 +86,7 @@ lowmonitor/
    ├─ spesifikasyon.md     # tek doğruluk kaynağı
    ├─ gereksinimler.md
    ├─ devlog/YYYY-MM.md
-   ├─ kararlar/ADR-*.md    # kararlar (son: ADR-0059)
+   ├─ kararlar/ADR-*.md    # kararlar (son: ADR-0060)
    ├─ olcumler/            # performans ölçümleri
    └─ referans/
 ```
