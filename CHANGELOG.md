@@ -9,7 +9,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Güncelle'ye ikinci kez basınca setup yeniden indirilip açık dosyanın üzerine yazılmaya çalışılıyor, hata veriyor ve iki setup açılıyordu: setup başlayınca durum "kurulum başlatıldı", menü düğmesi gri; UAC iptal edilirse yeniden denenebilir
 - Aynı Claude hesabına giden iki giriş (ör. `.claude` ve `.claude-personal`) taskbar'da iki ayrı blok olarak aynı yüzdeyle görünüyordu: aynı hesabın girişleri tek blok, adı özel klasörünki (`personal`)
 - Birden çok Claude bloğunda etkinlik simgesi yalnız son olay gelen oturumun bloğunda yanıyor, iki hesap çalışırken bloklar sırayla yanıp sönüyordu: her blok kendi hesabının oturumlarıyla, hepsi aynı anda
-- İkinci Claude masaüstü profilindeki (`%APPDATA%\Claude-<ad>`) oturumun balonuna tıklayınca varsayılan profilde yeni oturum açılıyordu (`claude://` bağlantısı hep varsayılan profile gider): bu oturumlarda yalnız pencere öne gelir
+- İkinci Claude masaüstü profilindeki (`%APPDATA%\Claude-<ad>`) oturumun balonuna tıklayınca varsayılan profilde yeni oturum açılıyordu (`claude://` bağlantısı hep varsayılan profile gider): bağlantı o profilin penceresine verilir, oturum açılır
 - Tray yeniden açıldıktan sonra çalışmakta olan iş hesabı oturumu kişisel hesabın bloğunda yanıyor, balon da orada çıkıyordu (hook org'u yalnız istem / bitiş olaylarında yollar): oturumun bilinen hesabı hatırlanır; `session-org.txt`'de org'suz satır bilinen org'u silmez
 
 ## [1.5.0] - 2026-12-13

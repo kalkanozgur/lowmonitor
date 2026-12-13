@@ -817,20 +817,32 @@ fn open_host_session() {
     let Some(host) = ACTIVITY.with_borrow(|a| a.shown_host().map(String::from)) else {
         return;
     };
-    // Derin bağlantı hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`)
-    // oturumu orada yok, yeni oturum açılıyordu (kullanıcı, 2026-12-13): yalnız pencere öne gelir.
-    let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
-    if appdata.is_some_and(|d| in_other_profile(&d, &host)) {
-        return;
-    }
     let url = format!("claude://code/continue?session={host}");
+    // `claude://` hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`) oturumu
+    // orada yok, yeni oturum açılıyordu. Bağlantı o profilin çalışan örneğine argümanla verilir (kullanıcı
+    // elle doğruladı, 2026-12-13). shortcut: yalnız MSIX kurulumunun `claude-desktop.exe` takma adı.
+    let env = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+    let (file, params) = match env("APPDATA").and_then(|d| other_profile(&d, &host)) {
+        Some(dir) => {
+            let Some(exe) = env("LOCALAPPDATA")
+                .map(|d| d.join(r"Microsoft\WindowsApps\claude-desktop.exe"))
+                .filter(|p| p.is_file())
+            else {
+                return; // yalnız pencere öne gelir
+            };
+            let params = format!("--user-data-dir=\"{}\" {url}", dir.display());
+            (exe.to_string_lossy().into_owned(), Some(params))
+        }
+        None => (url, None),
+    };
+    let params = params.map(|p| crate::wide(&p));
     // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.
     let r = unsafe {
         ShellExecuteW(
             ptr::null_mut(),
             crate::wide("open").as_ptr(),
-            crate::wide(&url).as_ptr(),
-            ptr::null(),
+            crate::wide(&file).as_ptr(),
+            params.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
             ptr::null(),
             SW_SHOWNORMAL,
         )
@@ -840,8 +852,8 @@ fn open_host_session() {
     }
 }
 
-/// Oturum ek bir Claude masaüstü profilinde mi: `<appdata>\Claude-*\claude-code-sessions\*\*\<host>.json`.
-fn in_other_profile(appdata: &std::path::Path, host: &str) -> bool {
+/// Oturumun ek Claude masaüstü profili (`<appdata>\Claude-*`, kayıt `claude-code-sessions\*\*\<host>.json`).
+fn other_profile(appdata: &std::path::Path, host: &str) -> Option<std::path::PathBuf> {
     let dirs = |p: std::path::PathBuf| {
         std::fs::read_dir(p)
             .into_iter()
@@ -855,9 +867,11 @@ fn in_other_profile(appdata: &std::path::Path, host: &str) -> bool {
             p.file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with("Claude-"))
         })
-        .flat_map(|p| dirs(p.join("claude-code-sessions")))
-        .flat_map(dirs)
-        .any(|p| p.join(&file).is_file())
+        .find(|prof| {
+            dirs(prof.join("claude-code-sessions"))
+                .flat_map(dirs)
+                .any(|p| p.join(&file).is_file())
+        })
 }
 
 fn focus_window() {
@@ -1457,9 +1471,12 @@ mod tests {
             "{}",
         )
         .unwrap();
-        assert!(in_other_profile(&root, "local_a"));
-        assert!(!in_other_profile(&root, "local_b")); // varsayılan profil
-        assert!(!in_other_profile(&root, "local_c"));
+        assert_eq!(
+            other_profile(&root, "local_a"),
+            Some(root.join("Claude-personal"))
+        );
+        assert_eq!(other_profile(&root, "local_b"), None); // varsayılan profil
+        assert_eq!(other_profile(&root, "local_c"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

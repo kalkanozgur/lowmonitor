@@ -14,12 +14,12 @@ Kullanıcı iki Claude profili kurdu (`.claude-personal`, `.claude-work`; masaü
 ## Karar
 1. Gösterilen hesaplar (`account_files`): aynı org'a giden girişlerden adlandırılmış olan (`.claude-<ad>`) kalır. Org'lar `accounts.txt` önbelleğinden; dosya birleştirerek yazılır. Sorgu kaynağı değişmez (`fetch_account` ham liste).
 2. Her Claude bloğu kendi hesabının oturumlarının en öncelikli durumuyla renklenir; çalışan bloklar aynı anda yanıp söner (zaman tabanlı). Balon yine balondaki oturumun hesabının bloğunda.
-3. Oturum `%APPDATA%\Claude-*\claude-code-sessions\*\*\<id>.json` altındaysa derin bağlantı açılmaz, yalnız oturumun penceresi öne gelir.
+3. Oturum `%APPDATA%\Claude-*\claude-code-sessions\*\*\<id>.json` altındaysa derin bağlantı o profilin çalışan örneğine verilir: `claude-desktop.exe --user-data-dir="<profil>" claude://code/continue?session=<id>` (kullanıcı elle doğruladı: oturuma geçti). Takma ad yoksa yalnız pencere öne gelir.
 4. Org'suz hook olayı oturumun bilinen org'uyla doldurulur; `session-org.txt`'de org'suz satır bilinen org'u silmez.
 5. "Bitti" / "hata" balonu solmaz; tıklanınca kapanır (ADR-0051 davranışı). "Çalışıyor" 10 s sonra solar, "bekliyor" kalır.
 
 ## Sonuçlar
 - Kopya giriş ilk sorgudan sonra ve tray yeniden açılınca düşer; varsayılan giriş başka hesaba geçerse `accounts.txt` silinene dek gizli (`shortcut:`).
-- Ek profildeki oturumda pencere öne gelir ama o pencerede doğru oturuma geçilmez.
+- Ek profil yolu yalnız MSIX kurulumunun `claude-desktop.exe` takma adıyla; masaüstü uygulaması bağlantı biçimini değiştirirse yalnız pencere öne gelir.
 - Tray açıkken hiç pencere olayı görmemiş yeni oturum ilk istemine dek ilk blokta.
 - Bitmiş oturumlar tıklanana dek balonda kalır; birden çoksa sırayla görünür.
