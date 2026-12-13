@@ -99,6 +99,8 @@ pub struct Grid {
     pub right: bool,
     /// Satırların solunda sağlayıcı simgesi (Claude kıvılcımı, `claude.a8` maskesi), 0xRRGGBB (ADR-0045)
     pub icon: Option<Icon>,
+    /// Sütun arası (px, 96 DPI); 0 = `col_gap_px`. Hesap sütunları daha açık (ADR-0059)
+    pub gap_px: i32,
 }
 
 impl Grid {
@@ -108,6 +110,7 @@ impl Grid {
             rows: [vec![a], vec![b]],
             right: true,
             icon: None,
+            gap_px: 0,
         }
     }
 

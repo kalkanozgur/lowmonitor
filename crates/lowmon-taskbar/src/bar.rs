@@ -314,7 +314,14 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         drop(g);
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
-        let col_gap = scale(cfg.col_gap_px, dpi);
+        let col_gap = scale(
+            if grid.gap_px > 0 {
+                grid.gap_px
+            } else {
+                cfg.col_gap_px
+            },
+            dpi,
+        );
         // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
         let (isz, igap) = match grid.icon {
             Some(_) => (((1.1 * lh).round() as i32).min(h.max(1)), scale(5, dpi)),

@@ -583,6 +583,7 @@ fn accounts_grid(st: &State, cfg: &Config, now: i64, light: bool, activity: Opti
         return g;
     }
     g.rows = [Vec::new(), Vec::new()];
+    g.gap_px = 14;
     for a in &st.accounts {
         let one = State {
             snapshot: a.snapshot,
