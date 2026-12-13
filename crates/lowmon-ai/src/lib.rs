@@ -119,10 +119,26 @@ pub fn credential_files() -> Vec<PathBuf> {
             .filter(|p| p.is_file() && *p != first)
             .collect();
     extra.sort();
-    // Aynı hesaba giden girişlerden yalnız biri (kullanıcı, 2026-12-13): adlandırılmış olan kalır.
-    // shortcut: org'lar işçinin önbelleğinden (`accounts.txt`); yeni eklenen kopya ilk sorgudan sonra düşer,
-    // varsayılan giriş sonradan başka hesaba geçerse `accounts.txt` silinene dek gizli kalır.
-    let orgs = label_orgs();
+    extra.insert(0, first);
+    extra
+}
+
+/// Gösterilen hesaplar (ADR-0059): `credential_files`, aynı hesaba giden girişlerden yalnız biri
+/// (kullanıcı, 2026-12-13). Sorgu kaynağı değişmesin diye `fetch_account` ham listeyi kullanır.
+// shortcut: org'lar işçinin önbelleğinden (`accounts.txt`); yeni eklenen kopya ilk sorgudan sonra düşer,
+// varsayılan giriş sonradan başka hesaba geçerse `accounts.txt` silinene dek gizli kalır.
+pub fn account_files() -> Vec<PathBuf> {
+    dedupe_accounts(credential_files(), &label_orgs())
+}
+
+/// Aynı org'lu girişlerden adlandırılmış olan (ilk görülen) kalır; org'u bilinmeyen kalır.
+fn dedupe_accounts(
+    files: Vec<PathBuf>,
+    orgs: &std::collections::BTreeMap<String, String>,
+) -> Vec<PathBuf> {
+    let Some((first, mut extra)) = files.split_first().map(|(f, e)| (f.clone(), e.to_vec())) else {
+        return files;
+    };
     let org = |p: &PathBuf| orgs.get(&fetch::account_label(p)).cloned();
     let mut seen = Vec::new();
     extra.retain(|p| match org(p) {
@@ -178,7 +194,7 @@ pub fn session_org_file() -> PathBuf {
 pub fn session_accounts() -> std::collections::HashMap<String, String> {
     let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
     // Org'suz oturum ilk girişin (varsayılan aynı hesabın kopyasıysa adlandırılmış olan)
-    let first = credential_files()
+    let first = account_files()
         .first()
         .map(|p| fetch::account_label(p))
         .unwrap_or_default();
@@ -468,7 +484,7 @@ mod worker {
                 }
             }
             // ADR-0059: diğer girişler de (gösterilen hesap yeniden sorgulanmaz)
-            if (active || forced) && cfg.all_accounts && credential_files().len() >= 2 {
+            if (active || forced) && cfg.all_accounts && account_files().len() >= 2 {
                 let now = fetch::now_ms() / 1000;
                 let prev = std::mem::take(&mut next.accounts);
                 for (label, r) in f.fetch_others(&account) {
@@ -548,6 +564,25 @@ mod tests {
         assert_eq!(m["a"], "claude");
         assert_eq!(m["b"], "work");
         assert!(!m.contains_key("c"));
+    }
+
+    #[test]
+    fn duplicate_login_dropped_named_kept() {
+        let p = |d: &str| PathBuf::from(format!("u/{d}/.credentials.json"));
+        let files = vec![p(".claude"), p(".claude-personal"), p(".claude-work")];
+        let orgs = |v: &[(&str, &str)]| {
+            v.iter()
+                .map(|(l, o)| (l.to_string(), o.to_string()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let dup = orgs(&[("claude", "o1"), ("personal", "o1"), ("work", "o2")]);
+        assert_eq!(
+            dedupe_accounts(files.clone(), &dup),
+            vec![p(".claude-personal"), p(".claude-work")]
+        );
+        let uniq = orgs(&[("claude", "o0"), ("personal", "o1"), ("work", "o2")]);
+        assert_eq!(dedupe_accounts(files.clone(), &uniq), files);
+        assert_eq!(dedupe_accounts(files.clone(), &orgs(&[])), files);
     }
 
     #[test]

@@ -126,7 +126,7 @@ pub fn start(hwnd: HWND) {
     });
     // ADR-0059: birden çok Claude girişi → her hesap ayrı blok
     let labels: Vec<String> = if cfg.all_accounts {
-        lowmon_ai::credential_files()
+        lowmon_ai::account_files()
             .iter()
             .map(|p| lowmon_ai::fetch::account_label(p))
             .collect()

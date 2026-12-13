@@ -103,13 +103,15 @@ impl Fetcher {
     /// hesabın org'u; boşsa varsayılan giriş gösterilendir. `None` = gösterilen hesap (sorgulanmaz).
     pub fn fetch_others(&mut self, skip: &str) -> Vec<(String, Option<Result<Snapshot, String>>)> {
         let mut out = Vec::new();
-        for (i, path) in crate::credential_files().iter().enumerate() {
+        let default = claude_dir().join(".credentials.json");
+        for (i, path) in crate::account_files().iter().enumerate() {
             let label = account_label(path);
+            // İlk blok gösterilen: varsayılan giriş ya da (kopya düştüyse) aynı hesabın adlandırılmışı
             if i == 0 && skip.is_empty() {
                 out.push((label, None));
                 continue;
             }
-            match self.fetch_oauth(path, i == 0, "", skip) {
+            match self.fetch_oauth(path, *path == default, "", skip) {
                 Err(e) if e.is_empty() => out.push((label, None)),
                 r => out.push((label, Some(r))),
             }
@@ -217,7 +219,7 @@ impl Fetcher {
         self.oauth_org
             .insert(path.to_path_buf(), (c.expires_at_ms, org.clone()));
         // ADR-0059: arayüz oturumları hesaba ayırırken org → giriş adı. Birleştirilir: kopya diye
-        // sorgulanmayan girişin org'u silinmesin (`credential_files`).
+        // sorgulanmayan girişin org'u silinmesin (`account_files`).
         let mut m = crate::label_orgs();
         for (p, (_, o)) in &self.oauth_org {
             m.insert(account_label(p), o.clone());
