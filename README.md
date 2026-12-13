@@ -40,6 +40,8 @@ Türkçe: [README.tr.md](README.tr.md)
 - Claude state colours on the taskbar logo (working: yellow/white blink, waiting: orange, error: red, done: green); done/error bubbles fade after 30 s; clicking the AI meter opens the session (Claude desktop: `claude://code/continue`)
 - Customisable system meter: tray > Indicators > System meter cells (CPU/GPU usage and °C, memory, disk °C, network ↑/↓) and Size (8 / 9 / 10.5 / 12 pt); stored in `taskbar.toml` (`[sys] show_*`, `font_pt`)
 - Two Claude accounts: the meter follows the account of the session you last typed in. Sign in the second account once with `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
+- All Claude accounts at once (optional, Settings ▸ AI usage): one taskbar block per account with a letter badge; the bubble rises from the working account's block; the Claude tab filters token spend by account, and accounts can be renamed
+- Live tab: token rate, today's total and estimated time to the usage limit
 - Phone (LowDeck): discovery, auto-reconnect when the PC IP changes, screen blackout that wakes on alarms; sleep / shut down / restart the PC (10 s cancellable countdown, no UAC; `deck.toml` `power = false` turns it off)
 - Tray follows IP changes (DHCP) and re-binds the phone listener automatically
 - English / Turkish UI (`ai.toml` `language`)

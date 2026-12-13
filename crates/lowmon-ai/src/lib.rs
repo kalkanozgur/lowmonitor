@@ -48,6 +48,10 @@ pub struct Config {
     pub report_sessions: usize,
     /// Bulut oturum özetleri (`*_usage.json`); boş = Belgeler\Claude-Logs
     pub summary_dir: String,
+    /// ≥ 2 Claude Code girişinin hepsini göster (ADR-0059); kapalıyken yalnız aktif hesap sorgulanır
+    pub all_accounts: bool,
+    /// Giriş adı → görünen ad (`[account_names] work = "İş"`); yoksa giriş adı
+    pub account_names: std::collections::HashMap<String, String>,
     pub colors: usage::Colors,
 }
 
@@ -62,6 +66,8 @@ impl Default for Config {
             csv_log: true,
             report_sessions: 30,
             summary_dir: String::new(),
+            all_accounts: false,
+            account_names: Default::default(),
             colors: usage::Colors::default(),
         }
     }
@@ -117,6 +123,64 @@ pub fn credential_files() -> Vec<PathBuf> {
     extra
 }
 
+/// Oturum → org eşlemesi (ADR-0059): tray hook olaylarından yazar, arayüz okur.
+pub fn session_org_file() -> PathBuf {
+    data_dir().join("session-org.txt")
+}
+
+/// Oturum kimliği → hesap adı (ADR-0059). Org'suz oturum (terminal CLI) varsayılan girişin; adı
+/// bilinmeyen org'un oturumu listede yok.
+pub fn session_accounts() -> std::collections::HashMap<String, String> {
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    session_accounts_from(
+        &read(session_org_file()),
+        &read(data_dir().join("accounts.txt")),
+        &fetch::account_label(&claude_dir().join(".credentials.json")),
+    )
+}
+
+/// Org → giriş adı (`accounts.txt`, işçi öğrendikçe yazar).
+pub fn org_labels() -> std::collections::HashMap<String, String> {
+    std::fs::read_to_string(data_dir().join("accounts.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(o, l)| (o.to_string(), l.to_string()))
+        .collect()
+}
+
+impl Config {
+    /// Görünen hesap adı: `account_names`'te varsa o, yoksa giriş adı.
+    pub fn account_name<'a>(&'a self, label: &'a str) -> &'a str {
+        self.account_names
+            .get(label)
+            .map(String::as_str)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(label)
+    }
+}
+
+fn session_accounts_from(
+    sessions: &str,
+    labels: &str,
+    default: &str,
+) -> std::collections::HashMap<String, String> {
+    let labels: std::collections::HashMap<&str, &str> =
+        labels.lines().filter_map(|l| l.split_once('\t')).collect();
+    sessions
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(s, org)| {
+            let label = if org.is_empty() {
+                default
+            } else {
+                labels.get(org)?
+            };
+            Some((s.to_string(), label.to_string()))
+        })
+        .collect()
+}
+
 /// Son aktif hesap (`account.txt`, ADR-0052): tray yeniden açılınca ilk olaya dek yanlış hesap görünmesin.
 fn account_file() -> PathBuf {
     data_dir().join("account.txt")
@@ -161,6 +225,20 @@ pub struct State {
     pub error: String,
     /// Claude/VS Code çalışıyor → sorgu açık
     pub active: bool,
+    /// ≥ 2 Claude Code girişi varsa hepsi, dosya sırasıyla (ADR-0059); gösterilen hesap da içinde.
+    /// Tek girişte boş.
+    pub accounts: Vec<Account>,
+}
+
+/// Bir Claude Code girişinin son durumu (ADR-0059).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Account {
+    /// `.claude` → "claude", `.claude-work` → "work"
+    pub label: String,
+    pub snapshot: Option<api::Snapshot>,
+    pub fetched_at: i64,
+    /// Son sorgu hatası; boş = başarılı
+    pub error: String,
 }
 
 impl State {
@@ -343,6 +421,40 @@ mod worker {
                     }
                 }
             }
+            // ADR-0059: diğer girişler de (gösterilen hesap yeniden sorgulanmaz)
+            if (active || forced) && cfg.all_accounts && credential_files().len() >= 2 {
+                let now = fetch::now_ms() / 1000;
+                let prev = std::mem::take(&mut next.accounts);
+                for (label, r) in f.fetch_others(&account) {
+                    let mut a = prev
+                        .iter()
+                        .find(|a| a.label == label)
+                        .cloned()
+                        .unwrap_or_else(|| Account {
+                            label: label.clone(),
+                            ..Default::default()
+                        });
+                    match r {
+                        None => {
+                            a.snapshot = next.snapshot;
+                            a.fetched_at = next.fetched_at;
+                            a.error = next.error.clone();
+                        }
+                        Some(Ok(snap)) => {
+                            a.snapshot = Some(snap);
+                            a.fetched_at = now;
+                            a.error.clear();
+                        }
+                        Some(Err(e)) => {
+                            if a.error != e {
+                                log(&format!("ai: {label} sorgusu başarısız: {e}"));
+                            }
+                            a.error = e;
+                        }
+                    }
+                    next.accounts.push(a);
+                }
+            }
             let mut g = inner.0.lock().unwrap_or_else(|e| e.into_inner());
             if g.state != next {
                 g.state = next;
@@ -381,6 +493,14 @@ mod tests {
         assert_eq!(c.colors.mode, usage::ColorMode::Threshold);
         assert_eq!(c.colors.crit_pct, 90.0);
         assert!(Config::parse("bogus = 1").is_err());
+    }
+
+    #[test]
+    fn session_accounts_map() {
+        let m = session_accounts_from("a\t\nb\torg2\nc\torg9\n", "org2\twork\n", "claude");
+        assert_eq!(m["a"], "claude");
+        assert_eq!(m["b"], "work");
+        assert!(!m.contains_key("c"));
     }
 
     #[test]

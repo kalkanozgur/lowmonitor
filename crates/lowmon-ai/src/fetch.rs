@@ -64,7 +64,7 @@ impl Fetcher {
         }
         let (mut oauth_err, mut web_err) = (String::new(), String::new());
         if self.cfg.auth != Auth::Session {
-            match self.fetch_oauth(&claude_dir().join(".credentials.json"), true, "") {
+            match self.fetch_oauth(&claude_dir().join(".credentials.json"), true, "", "") {
                 Ok(s) => return Ok((s, Source::OAuth)),
                 Err(e) => oauth_err = e,
             }
@@ -89,7 +89,7 @@ impl Fetcher {
     fn fetch_account(&mut self, account: &str) -> Result<(Snapshot, Source), String> {
         let mut errs = Vec::new();
         for (i, path) in crate::credential_files().iter().enumerate() {
-            match self.fetch_oauth(path, i == 0, account) {
+            match self.fetch_oauth(path, i == 0, account, "") {
                 Ok(s) => return Ok((s, if i == 0 { Source::OAuth } else { Source::Org })),
                 Err(e) if !e.is_empty() => errs.push(e),
                 Err(_) => {} // başka hesabın girişi
@@ -99,13 +99,33 @@ impl Fetcher {
         Err(errs.join(" | "))
     }
 
+    /// Gösterilen hesap dışındaki girişler (ADR-0059), dosya sırasıyla: (etiket, sonuç). `skip`: gösterilen
+    /// hesabın org'u; boşsa varsayılan giriş gösterilendir. `None` = gösterilen hesap (sorgulanmaz).
+    pub fn fetch_others(&mut self, skip: &str) -> Vec<(String, Option<Result<Snapshot, String>>)> {
+        let mut out = Vec::new();
+        for (i, path) in crate::credential_files().iter().enumerate() {
+            let label = account_label(path);
+            if i == 0 && skip.is_empty() {
+                out.push((label, None));
+                continue;
+            }
+            match self.fetch_oauth(path, i == 0, "", skip) {
+                Err(e) if e.is_empty() => out.push((label, None)),
+                r => out.push((label, Some(r))),
+            }
+        }
+        out
+    }
+
     /// `primary`: varsayılan `~/.claude` girişi; CLI açıkken yenilenmez (CLI kendisi yeniler). Ek girişleri
-    /// çalışan CLI kullanmaz, yenilenebilir. `account` dolu ve token'ın org'u farklıysa boş hata.
+    /// çalışan CLI kullanmaz, yenilenebilir. `account` dolu ve token'ın org'u farklıysa, ya da org `skip`
+    /// ise boş hata.
     fn fetch_oauth(
         &mut self,
         path: &Path,
         primary: bool,
         account: &str,
+        skip: &str,
     ) -> Result<Snapshot, String> {
         let Ok(mut text) = std::fs::read(path) else {
             return Err(self.l(Msg::OAuthNoLogin).into());
@@ -127,8 +147,11 @@ impl Fetcher {
             c = self.refresh(path, &c)?;
             refreshed = true;
         }
-        if !account.is_empty() && self.oauth_org(path, &c)? != account {
-            return Err(String::new());
+        if !account.is_empty() || !skip.is_empty() {
+            let org = self.oauth_org(path, &c)?;
+            if (!account.is_empty() && org != account) || org == skip {
+                return Err(String::new());
+            }
         }
         for _ in 0..2 {
             let mut h = wide_header(&format!(
@@ -193,6 +216,13 @@ impl Fetcher {
         ));
         self.oauth_org
             .insert(path.to_path_buf(), (c.expires_at_ms, org.clone()));
+        // ADR-0059: arayüz oturumları hesaba ayırırken org → giriş adı
+        let labels: String = self
+            .oauth_org
+            .iter()
+            .map(|(p, (_, o))| format!("{o}\t{}\n", account_label(p)))
+            .collect();
+        let _ = std::fs::write(crate::data_dir().join("accounts.txt"), labels);
         Ok(org)
     }
 
@@ -315,10 +345,32 @@ impl Fetcher {
 }
 
 /// sessionKey'i DPAPI ile şifreleyip kaydeder (menü: "panodan kaydet", Faz 2).
+/// Girişin kısa adı: `.claude` → "claude", `.claude-work` → "work".
+pub fn account_label(path: &Path) -> String {
+    let dir = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    dir.strip_prefix(".claude-")
+        .or_else(|| dir.strip_prefix('.'))
+        .unwrap_or(&dir)
+        .to_string()
+}
+
 pub fn save_session_key(file: &std::path::Path, key: &str) -> std::io::Result<()> {
     let enc = win::dpapi(key.trim().as_bytes(), true).ok_or_else(std::io::Error::last_os_error)?;
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
     }
     win::write_atomic(file, &enc)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn account_label() {
+        let l = |p: &str| super::account_label(std::path::Path::new(p));
+        assert_eq!(l(r"C:\Users\x\.claude\.credentials.json"), "claude");
+        assert_eq!(l(r"C:\Users\x\.claude-work\.credentials.json"), "work");
+    }
 }

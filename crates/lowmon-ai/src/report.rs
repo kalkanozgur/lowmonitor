@@ -233,8 +233,12 @@ pub fn build(p: &Paths, max_sessions: usize, now: i64) -> Data {
         );
         d.sessions.push(s);
     }
-    // Önbellek yazılamazsa rapor yine çıkar; sonraki sefer yeniden ayrıştırılır.
-    let _ = std::fs::create_dir_all(&p.data_dir).and_then(|()| std::fs::write(&cache_file, cache));
+    // Önbellek yazılamazsa rapor yine çıkar; sonraki sefer yeniden ayrıştırılır. Yeni ayrıştırma yoksa
+    // yazılmaz (Canlı bandı birkaç dakikada bir kurar); listeden düşen eski kayıtlar zararsız kalır.
+    if d.parsed > 0 || old.len() != d.sessions.len() {
+        let _ =
+            std::fs::create_dir_all(&p.data_dir).and_then(|()| std::fs::write(&cache_file, cache));
+    }
     load_summaries(&p.summary_dir, &mut d.sessions);
     d
 }
@@ -474,5 +478,23 @@ mod tests {
         assert_eq!(d2.parsed, 0);
         assert!((d2.sessions[0].total_effective - 6096.0).abs() < 0.06);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Canlı bandının dakikalık yeniden kurulum maliyeti: ikinci kurulum önbellekten.
+    #[test]
+    #[ignore = "gerçek ~/.claude/projects okur"]
+    fn build_cost() {
+        let cfg = crate::Config::default();
+        let p = crate::report_paths(&cfg);
+        for i in 0..3 {
+            let t = std::time::Instant::now();
+            let d = build(&p, cfg.report_sessions, 2_000_000_000);
+            println!(
+                "kurulum {i}: {:?}, {} oturum, {} ayrıştırıldı",
+                t.elapsed(),
+                d.sessions.len(),
+                d.parsed
+            );
+        }
     }
 }

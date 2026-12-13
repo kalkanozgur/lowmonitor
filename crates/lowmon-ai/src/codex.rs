@@ -162,6 +162,7 @@ pub fn state(root: &Path, now: i64) -> State {
             source: "Codex",
             error: String::new(),
             active: now - mtime < ACTIVE_SEC,
+            accounts: Vec::new(),
         },
         None => State::default(),
     }

@@ -89,6 +89,8 @@ pub enum AiMode {
 pub struct Icon {
     pub provider: Provider,
     pub rgb: u32,
+    /// Sağ altta küçük harf (birden çok Claude hesabı, ADR-0059)
+    pub badge: Option<char>,
 }
 
 /// Bir bloğun içeriği: iki satır, satır başına aynı sayıda hücre; sütunlar hizalanır.
@@ -113,9 +115,21 @@ impl Grid {
 
     pub fn with_icon(self, provider: Provider, rgb: u32) -> Self {
         Self {
-            icon: Some(Icon { provider, rgb }),
+            icon: Some(Icon {
+                provider,
+                rgb,
+                badge: None,
+            }),
             ..self
         }
+    }
+
+    /// Simgenin sağ altına küçük harf (hesap, ADR-0059); simge yoksa etkisiz.
+    pub fn with_badge(mut self, badge: char) -> Self {
+        if let Some(i) = &mut self.icon {
+            i.badge = Some(badge);
+        }
+        self
     }
 }
 

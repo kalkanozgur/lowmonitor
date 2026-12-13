@@ -886,6 +886,12 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
         Event::Msg(S2C::Metrics(Some(m))) => {
             show_metrics(ui, &m, offset);
             LAST_AI.with_borrow(|a| show_ai(ui, a.as_ref(), unix_now()));
+            // Canlı AI bandı: token tüketimi + limite kalan süre (2 dk'da bir rapor)
+            if ui.get_tab() == 0 && ui.get_ai_state() == 1 {
+                aitab::poll_live(ui, |ui| {
+                    LAST_AI.with_borrow(|a| show_ai(ui, a.as_ref(), unix_now()));
+                });
+            }
         }
         Event::Msg(S2C::Sensors(v)) => {
             LAST_SENS.set(Some(v)); // kart metni + çizgi 1 Hz `graphs` ile
@@ -1529,8 +1535,17 @@ fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
             w.map_or(0, |w| w.level.min(2) as i32)
         }
     };
-    ui.set_ai_session(ai_line(tr("Oturum", "Session"), &a.session, now).into());
-    ui.set_ai_week(ai_line(tr("Hafta", "Week"), &a.week, now).into());
+    let eta = |session: bool, w: &Option<AiWindow>| match w {
+        Some(w) if !a.stale => {
+            aitab::eta_text(session, w.pct as f64 / 10.0, w.resets_at as i64, now)
+        }
+        _ => String::new(),
+    };
+    ui.set_ai_session(
+        (ai_line(tr("Oturum", "Session"), &a.session, now) + &eta(true, &a.session)).into(),
+    );
+    ui.set_ai_week((ai_line(tr("Hafta", "Week"), &a.week, now) + &eta(false, &a.week)).into());
+    ui.set_ai_rate(aitab::live_rate(now, local_offset_s()).into());
     ui.set_ai_session_level(level(&a.session));
     ui.set_ai_week_level(level(&a.week));
     let note = if !a.error.is_empty() {

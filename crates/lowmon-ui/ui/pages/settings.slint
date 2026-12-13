@@ -20,7 +20,7 @@ export struct SvcForm {
 // Monitör: 0 primary, 1 left, 2 right; AI blok monitörü 0 = ortak, 1–4 = primary / left / right / other;
 // sistem 0–3 (ortak yok). Sayılar metin, Rust'ta doğrulanır.
 export struct SettingsForm {
-    lang: int, refresh: string, auth: int, csv: bool, report: string,
+    lang: int, refresh: string, auth: int, csv: bool, report: string, all-accounts: bool,
     monitor: int, font-pt: string,
     ai-on: bool, ai-mon: int, bubble: bool,
     sys-on: bool, sys-mon: int, cpu-temp: bool,
@@ -289,6 +289,11 @@ export component SettingsPage inherits Rectangle {
                             Row {
                                 title: Lang.t("Her sorguyu CSV'ye yaz", "Log every query to CSV");
                                 Toggle { checked: root.st.csv; toggled => { root.st.csv = !root.st.csv; } }
+                            }
+                            Row {
+                                title: Lang.t("Tüm Claude hesaplarını göster", "Show all Claude accounts");
+                                sub: Lang.t("İkinci giriş (%USERPROFILE%\\.claude-<ad>) varsa taskbar'da yan yana sütun; kapalıyken yalnız aktif hesap", "With a second login (%USERPROFILE%\\.claude-<name>), side-by-side columns on the taskbar; off: active account only");
+                                Toggle { checked: root.st.all-accounts; toggled => { root.st.all-accounts = !root.st.all-accounts; } }
                             }
                             Group { text: Lang.t("Taskbar görünümü", "Taskbar view"); }
                             Row {
