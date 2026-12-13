@@ -216,12 +216,13 @@ impl Fetcher {
         ));
         self.oauth_org
             .insert(path.to_path_buf(), (c.expires_at_ms, org.clone()));
-        // ADR-0059: arayüz oturumları hesaba ayırırken org → giriş adı
-        let labels: String = self
-            .oauth_org
-            .iter()
-            .map(|(p, (_, o))| format!("{o}\t{}\n", account_label(p)))
-            .collect();
+        // ADR-0059: arayüz oturumları hesaba ayırırken org → giriş adı. Birleştirilir: kopya diye
+        // sorgulanmayan girişin org'u silinmesin (`credential_files`).
+        let mut m = crate::label_orgs();
+        for (p, (_, o)) in &self.oauth_org {
+            m.insert(account_label(p), o.clone());
+        }
+        let labels: String = m.iter().map(|(l, o)| format!("{o}\t{l}\n")).collect();
         let _ = std::fs::write(crate::data_dir().join("accounts.txt"), labels);
         Ok(org)
     }

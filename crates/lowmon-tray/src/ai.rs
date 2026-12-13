@@ -320,14 +320,30 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
 
 /// Claude simgesinin etkinlik rengi (ADR-0051); etkinlik yoksa `None` (veri durumu rengi kalır).
 fn activity_rgb(light: bool) -> Option<u32> {
-    use lowmon_ai::activity::Kind;
     let kind = ACTIVITY.with_borrow(|a| a.current().map(|c| c.0))?;
-    Some(match kind {
+    Some(kind_rgb(kind, light))
+}
+
+/// Hesabın (giriş sırası) etkinlik rengi: her blok kendi oturumlarıyla yanar, hepsi aynı anda yanıp
+/// söner (kullanıcı, 2026-12-13). Hesabı bilinmeyen oturum ilk bloğun.
+fn account_rgb(i: usize, light: bool) -> Option<u32> {
+    let kind = ACTIVITY.with_borrow(|a| {
+        a.kinds()
+            .filter(|(_, org)| account_of(org).unwrap_or(0) == i)
+            .map(|(k, _)| k)
+            .min()
+    })?;
+    Some(kind_rgb(kind, light))
+}
+
+fn kind_rgb(kind: lowmon_ai::activity::Kind, light: bool) -> u32 {
+    use lowmon_ai::activity::Kind;
+    match kind {
         Kind::Waiting => color(Level::Warn, light),
         Kind::Error => color(Level::Critical, light),
         Kind::Done => done_rgb(light),
         Kind::Working => blink(color(Level::Normal, light), lowmon_ai::fetch::now_ms()),
-    })
+    }
 }
 
 /// "Bitti" yeşili: simge ve balon kenarı (ADR-0051).
@@ -351,7 +367,7 @@ fn blink(base: u32, now_ms: i64) -> u32 {
 /// Yanıp sönme zamanlayıcısı yalnız Claude "çalışıyor" ve Claude bloğu görünürken kurulu.
 fn sync_blink() {
     use lowmon_ai::activity::Kind;
-    let working = ACTIVITY.with_borrow(|a| a.current().map(|c| c.0)) == Some(Kind::Working);
+    let working = ACTIVITY.with_borrow(|a| a.kinds().any(|(k, _)| k == Kind::Working));
     let visible = SHOW.get()
         && PROVIDERS.with_borrow(|p| {
             let s = slots_of(p);
@@ -373,7 +389,12 @@ fn sync_blink() {
 
 /// `TIMER_BLINK`: kademe değiştiyse Claude simgesini yeni renkle çizer (spek §1 bütçesi, ADR-0051).
 pub fn blink_tick() {
-    let c = activity_rgb(lowmon_taskbar::light_theme());
+    // Çalışan blok gösterilen oturumunki olmayabilir: kademe, gösterilen durumdan bağımsız izlenir
+    let light = lowmon_taskbar::light_theme();
+    let c = Some(blink(
+        color(Level::Normal, light),
+        lowmon_ai::fetch::now_ms(),
+    ));
     if BLINK_LAST.replace(c) != c {
         render();
     }
@@ -527,16 +548,10 @@ pub fn render() {
                 return;
             }
             let light = lowmon_taskbar::light_theme();
-            // Hesap bilinmiyorsa ilk blok (balon da oradan, `bubble_block`)
-            let shown = shown_account().unwrap_or(0);
+            // Her Claude bloğu kendi hesabının oturumlarıyla yanar (balon gösterilenin bloğundan, `bubble_block`)
             let grid = |(p, i): (Provider, usize)| match p {
                 Provider::Claude if LABELS.with_borrow(|l| !l.is_empty()) => {
-                    let act = if shown == i {
-                        activity_rgb(light)
-                    } else {
-                        None
-                    };
-                    account_grid(&st, i, cfg, now, light, act)
+                    account_grid(&st, i, cfg, now, light, account_rgb(i, light))
                 }
                 Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
                 Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
@@ -620,11 +635,16 @@ fn slots_of(provs: &[Provider]) -> Vec<(Provider, usize)> {
 /// Balondaki oturumun hesabı (giriş sırası); org'suz oturum varsayılan giriş. Bilinmiyorsa None.
 fn shown_account() -> Option<usize> {
     let org = ACTIVITY.with_borrow(|a| a.shown_org().map(String::from))?;
+    account_of(&org)
+}
+
+/// Org'un giriş sırası; org'suz oturum varsayılan (ilk) giriş. Bilinmiyorsa None.
+fn account_of(org: &str) -> Option<usize> {
     LABELS.with_borrow(|labels| {
         let label = if org.is_empty() {
             labels.first().cloned()
         } else {
-            ORG_LABELS.with_borrow(|m| m.get(&org).cloned())
+            ORG_LABELS.with_borrow(|m| m.get(org).cloned())
         }?;
         labels.iter().position(|l| *l == label)
     })
@@ -653,7 +673,9 @@ fn account_grid(
     light: bool,
     activity: Option<u32>,
 ) -> Grid {
-    let one = match st.accounts.get(i) {
+    let label = LABELS.with_borrow(|l| l.get(i).cloned().unwrap_or_default());
+    // Ada göre: işçinin listesi (kopya giriş düştü) tray açıldığındakinden kısa olabilir
+    let one = match st.accounts.iter().find(|a| a.label == label) {
         Some(a) => State {
             snapshot: a.snapshot,
             fetched_at: a.fetched_at,
@@ -664,7 +686,6 @@ fn account_grid(
         // İlk sorgu gelmeden: gri `S —`
         None => State::default(),
     };
-    let label = LABELS.with_borrow(|l| l.get(i).cloned().unwrap_or_default());
     let badge = cfg
         .account_name(&label)
         .chars()
@@ -1393,6 +1414,34 @@ mod tests {
         );
         assert_eq!(account_lines(&st)[1], "work · —");
         LABELS.set(Vec::new());
+    }
+
+    #[test]
+    fn every_account_block_blinks_together() {
+        use lowmon_ai::activity::{Event, Hook};
+        let ev = |session: &str, org: &str| Event {
+            session: session.into(),
+            hook: Hook::UserPromptSubmit,
+            tool: String::new(),
+            project: String::new(),
+            detail: String::new(),
+            window: 0,
+            host: String::new(),
+            org: org.into(),
+        };
+        LABELS.set(vec!["personal".into(), "work".into()]);
+        ORG_LABELS.set([("o-work".to_string(), "work".to_string())].into());
+        ACTIVITY.with_borrow_mut(|a| {
+            a.apply(&ev("p", ""), 10);
+            a.apply(&ev("w", "o-work"), 11);
+        });
+        // İkisi de çalışıyor: ikisi de yanar (kademe zamana bağlı, `blink`)
+        assert!(account_rgb(0, false).is_some());
+        assert!(account_rgb(1, false).is_some());
+        ACTIVITY.set(Default::default());
+        assert_eq!(account_rgb(1, false), None);
+        LABELS.set(Vec::new());
+        ORG_LABELS.set(Default::default());
     }
 
     #[test]

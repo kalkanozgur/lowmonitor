@@ -119,8 +119,53 @@ pub fn credential_files() -> Vec<PathBuf> {
             .filter(|p| p.is_file() && *p != first)
             .collect();
     extra.sort();
-    extra.insert(0, first);
+    // Aynı hesaba giden girişlerden yalnız biri (kullanıcı, 2026-12-13): adlandırılmış olan kalır.
+    // shortcut: org'lar işçinin önbelleğinden (`accounts.txt`); yeni eklenen kopya ilk sorgudan sonra düşer,
+    // varsayılan giriş sonradan başka hesaba geçerse `accounts.txt` silinene dek gizli kalır.
+    let orgs = label_orgs();
+    let org = |p: &PathBuf| orgs.get(&fetch::account_label(p)).cloned();
+    let mut seen = Vec::new();
+    extra.retain(|p| match org(p) {
+        Some(o) if seen.contains(&o) => false,
+        Some(o) => {
+            seen.push(o);
+            true
+        }
+        None => true,
+    });
+    if !org(&first).is_some_and(|o| seen.contains(&o)) {
+        extra.insert(0, first);
+    }
     extra
+}
+
+fn accounts_file() -> PathBuf {
+    data_dir().join("accounts.txt")
+}
+
+/// Giriş adı → org (`accounts.txt`: `org\tad` satırları).
+pub(crate) fn label_orgs() -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(accounts_file())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(o, l)| (l.to_string(), o.to_string()))
+        .collect()
+}
+
+/// Org → giriş adı; aynı org'un birden çok girişi varsa varsayılan dışındaki (gösterilen blok o).
+fn org_labels_from(text: &str, default: &str) -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    for (o, l) in text.lines().filter_map(|l| l.split_once('\t')) {
+        if m.get(o).is_none_or(|old: &String| old == default) {
+            m.insert(o.to_string(), l.to_string());
+        }
+    }
+    m
+}
+
+fn default_label() -> String {
+    fetch::account_label(&claude_dir().join(".credentials.json"))
 }
 
 /// Oturum → org eşlemesi (ADR-0059): tray hook olaylarından yazar, arayüz okur.
@@ -132,21 +177,24 @@ pub fn session_org_file() -> PathBuf {
 /// bilinmeyen org'un oturumu listede yok.
 pub fn session_accounts() -> std::collections::HashMap<String, String> {
     let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    // Org'suz oturum ilk girişin (varsayılan aynı hesabın kopyasıysa adlandırılmış olan)
+    let first = credential_files()
+        .first()
+        .map(|p| fetch::account_label(p))
+        .unwrap_or_default();
     session_accounts_from(
         &read(session_org_file()),
-        &read(data_dir().join("accounts.txt")),
-        &fetch::account_label(&claude_dir().join(".credentials.json")),
+        &org_labels_from(&read(accounts_file()), &default_label()),
+        &first,
     )
 }
 
 /// Org → giriş adı (`accounts.txt`, işçi öğrendikçe yazar).
 pub fn org_labels() -> std::collections::HashMap<String, String> {
-    std::fs::read_to_string(data_dir().join("accounts.txt"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(o, l)| (o.to_string(), l.to_string()))
-        .collect()
+    org_labels_from(
+        &std::fs::read_to_string(accounts_file()).unwrap_or_default(),
+        &default_label(),
+    )
 }
 
 impl Config {
@@ -162,11 +210,9 @@ impl Config {
 
 fn session_accounts_from(
     sessions: &str,
-    labels: &str,
+    labels: &std::collections::HashMap<String, String>,
     default: &str,
 ) -> std::collections::HashMap<String, String> {
-    let labels: std::collections::HashMap<&str, &str> =
-        labels.lines().filter_map(|l| l.split_once('\t')).collect();
     sessions
         .lines()
         .filter_map(|l| l.split_once('\t'))
@@ -174,7 +220,7 @@ fn session_accounts_from(
             let label = if org.is_empty() {
                 default
             } else {
-                labels.get(org)?
+                labels.get(org)?.as_str()
             };
             Some((s.to_string(), label.to_string()))
         })
@@ -497,10 +543,18 @@ mod tests {
 
     #[test]
     fn session_accounts_map() {
-        let m = session_accounts_from("a\t\nb\torg2\nc\torg9\n", "org2\twork\n", "claude");
+        let labels = org_labels_from("org2\twork\n", "claude");
+        let m = session_accounts_from("a\t\nb\torg2\nc\torg9\n", &labels, "claude");
         assert_eq!(m["a"], "claude");
         assert_eq!(m["b"], "work");
         assert!(!m.contains_key("c"));
+    }
+
+    #[test]
+    fn duplicate_org_prefers_named_entry() {
+        for text in ["o1\tclaude\no1\tpersonal\n", "o1\tpersonal\no1\tclaude\n"] {
+            assert_eq!(org_labels_from(text, "claude")["o1"], "personal");
+        }
     }
 
     #[test]
