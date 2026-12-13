@@ -2,6 +2,9 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.5.0] - 2026-12-13
+Tüm Claude hesapları aynı anda (ADR-0059), Claude sekmesi, Canlı'da token tüketimi ve limit tahmini.
 ### Eklendi
 - İsteğe bağlı: birden çok Claude Code girişi varsa taskbar'da her hesap ayrı Claude bloğu, simgede hesap rozeti (görünen adın baş harfi); etkinlik balonu çalışan oturumun hesabının bloğundan çıkar (Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster", `ai.toml` `all_accounts`, varsayılan kapalı; ADR-0059); Claude sekmesinde (eski adı AI) üstte hesap seçici ile token harcaması hesaba göre; hesaplar yeniden adlandırılabilir (`ai.toml` `[account_names]`)
 - Canlı AI bandında token tüketimi (token/dk, bugün) ve limite kalan süre tahmini (oturum: son 1 sa, hafta: son 24 sa yüzde artışından; sıfırlanma önce geliyorsa "sıfırlanmaya dek yeter")

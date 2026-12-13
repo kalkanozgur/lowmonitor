@@ -40,6 +40,8 @@ English: [README.md](README.md)
 - Taskbar logosunda Claude durum renkleri (işlemde sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil); bitti/hata balonu 30 sn sonra solar; AI göstergesine tık oturumu açar (Claude masaüstü: `claude://code/continue`)
 - Özelleştirilebilir sistem göstergesi: tray > Göstergeler > Sistem göstergesi hücreleri (CPU/GPU kullanımı ve °C, bellek, disk °C, ağ ↑/↓) ve Boyut (8 / 9 / 10,5 / 12 pt); `taskbar.toml`'a yazılır (`[sys] show_*`, `font_pt`)
 - İki Claude hesabı: gösterge son yazdığın oturumun hesabını izler. İkinci hesaba bir kez giriş: `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
+- Tüm Claude hesapları aynı anda (isteğe bağlı, Ayarlar ▸ AI kullanımı): taskbar'da hesap başına blok ve harf rozeti; balon çalışan hesabın bloğundan çıkar; Claude sekmesinde token harcaması hesaba göre, hesaplar yeniden adlandırılabilir
+- Canlı sekmesi: token tüketimi, bugünkü toplam ve limite kalan süre tahmini
 - Telefon (LowDeck): keşif, PC IP'si değişince otomatik yeniden bağlanma, alarmda açılan siyah perde; PC'yi uyutma / kapatma / yeniden başlatma (10 sn iptal edilebilir geri sayım, UAC yok; `deck.toml` `power = false` kapatır)
 - Tray IP değişimini (DHCP) izler, telefon dinleyicisini kendiliğinden yeni IP'ye bağlar
 - İngilizce / Türkçe arayüz (`ai.toml` `language`)
