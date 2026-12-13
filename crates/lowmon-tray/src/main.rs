@@ -401,8 +401,16 @@ fn menu(hwnd: HWND) {
         };
         popup(tr("Göstergeler", "Indicators"), indicators_menu(&tb));
         popup(tr("Bildirimler", "Notifications"), notifications_menu());
-        popup(tr("Telefon", "Phone"), phone_menu());
-        popup(tr("AI kullanımı", "AI usage"), ai::menu());
+        // Kurulumda seçilmeyen bölüm gri (ADR-0058)
+        let part = |feature: &str, text: &str, sub: fn() -> HMENU| {
+            if autostart::installed(feature) {
+                return popup(text, sub());
+            }
+            let text = format!("{text} ({})", tr("kurulu değil", "not installed"));
+            AppendMenuW(m, MF_STRING | MF_GRAYED, 0, wide(&text).as_ptr());
+        };
+        part("Phone", tr("Telefon", "Phone"), phone_menu);
+        part("Claude", tr("AI kullanımı", "AI usage"), ai::menu);
         popup(
             tr("Ses (taskbar tekerleği)", "Volume (taskbar wheel)"),
             volume::menu(),
@@ -780,6 +788,8 @@ fn write_status() {
             }
         }
     });
+    v.push(("no_phone", b(!autostart::installed("Phone"))));
+    v.push(("no_ai", b(!autostart::installed("Claude"))));
     v.push(("phone", phone.0));
     v.push(("phone_listening", b(phone.1)));
     v.push((
@@ -1403,27 +1413,25 @@ fn pipe_loop() {
     }
 }
 
-/// `--setup lan=on|off balloons=on|off update=on|off`: yeni kurulumda setup seçimlerini yazar
-/// (yoksa oluşturur, var olan dosyaya dokunmaz). `lan=off` → telefon sunucusu yalnız loopback.
+/// `--setup lan=on|off balloons=on|off update=on|off`: kurulum yanıtlarını yazar (ADR-0058). `lan` verilmişse
+/// uygulanır (güncellemede yalnız yanıt değişince verilir); `tray.toml` varsa dokunulmaz.
 fn setup(opts: &[String]) -> i32 {
     let mut p = prefs::Prefs::default();
-    let mut lan = true;
+    let mut lan = None;
     for o in opts {
         let Some((k, v @ ("on" | "off"))) = o.split_once('=') else {
             return 2;
         };
         match k {
-            "lan" => lan = v == "on",
+            "lan" => lan = Some(v == "on"),
             "balloons" => p.balloons = v == "on",
             "update" => p.update_check = v == "on",
             _ => return 2,
         }
     }
-    let lan_r = if lan {
-        Ok(())
-    } else {
-        lowmon_deck::create_loopback(&lowmon_deck::config_path(), &lowmon_deck::legacy_path())
-    };
+    let lan_r = lan.map_or(Ok(()), |on| {
+        lowmon_deck::setup_lan(&lowmon_deck::config_path(), &lowmon_deck::legacy_path(), on)
+    });
     i32::from(lan_r.and(prefs::create(&p)).is_err())
 }
 

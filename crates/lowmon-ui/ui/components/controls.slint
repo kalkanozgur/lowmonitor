@@ -25,6 +25,36 @@ export component Chip inherits Rectangle {
     }
 }
 
+// Kurulumda seçilmemiş bölüm (ADR-0058): uyarı şeridi + gri, tıklanamaz içerik
+export component Installable inherits VerticalLayout {
+    in property <bool> missing;
+    in property <string> note;
+    spacing: 8px;
+    if root.missing: Rectangle {
+        height: 40px;
+        vertical-stretch: 0;
+        border-radius: Theme.radius-small;
+        background: Theme.subtle;
+        Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: root.note;
+            color: Theme.text;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        body := VerticalLayout {
+            opacity: root.missing ? 0.4 : 1;
+            @children
+        }
+        if root.missing: TouchArea { }
+    }
+}
+
 // Yalnız simgeli düğme (Segoe Fluent Icons)
 export component IconButton inherits Rectangle {
     in property <string> icon;

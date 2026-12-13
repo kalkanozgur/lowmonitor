@@ -329,7 +329,7 @@ clear    = { below = 85.0, for_s = 30 }
 > **ADR-0054:** Slint kalır; sol gezinme menüsü (Canlı, Olaylar, Geçmiş, Süreçler, AI; altta Ayarlar; pencere ≥ 900 px etiketli 140 px, altında 48 px simge rayı; menü üzerinde tekerlek = önceki / sonraki sekme; `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri / panel kapat), Fluent renkleri sistem teması + vurgu renginden, Segoe Fluent Icons. Grafikler Rust'ta tiny-skia ile fiziksel piksel boyutunda çizilir. Liste modelleri yerinde güncellenir. Pencere boyutu, konumu ve son sekme kapanışta `%LOCALAPPDATA%\LowMonitor\ui-state.txt`'e yazılır (yönetici kopyası yazmaz).
 
 **Ekranlar.** Menünün altında bağlantı noktası (yeşil / sorunda turuncu, metni başlığın altında). Aktif alarm bandı tüm sekmelerde üstte (Olaylar hariç), tıklayınca Olaylar, ✕ aktif alarmları listeden kaldırır (ADR-0056).
-1. **Canlı:** CPU (toplam + çekirdek) + CPU °C, GPU % + °C, RAM/commit, disk (+ en sıcak disk °C), ağ (son 5 dk). 5 kart: CPU / GPU / bellek / disk / ağ; sıcaklık ilgili kartta (değer + çizgi), ayrı sıcaklık kartı yok; ortak imleç tüm kartlarda o anın değerini gösterir. Arayüz açılınca ve küçültmeden dönünce son 5 dk servis kaydından doldurulur (tek sorgu; diske henüz yazılmamış ≤ 60 örnek için 65 s sonra bir kez daha); karta tık Geçmiş'te aynı metriği büyük açar. Sıcaklık/GPU tray sensörlerinden deck `TOPIC_SENSORS` ile (ADR-0033 Faz 4a). — ilk teslimat. Üstte AI bandı: Claude oturum/hafta %, kalan süre, seviye rengi (ADR-0032; veri yoksa gizli).
+1. **Canlı:** CPU (toplam + çekirdek) + CPU °C, GPU % + °C, RAM/commit, disk (+ en sıcak disk °C), ağ (son 5 dk). 5 kart: CPU / GPU / bellek / disk / ağ; sıcaklık ilgili kartta (değer + çizgi), ayrı sıcaklık kartı yok; ortak imleç tüm kartlarda o anın kutucuğunu (değer + sıcaklık) gösterir. Arayüz açılınca ve küçültmeden dönünce son 5 dk servis kaydından doldurulur (tek sorgu; diske henüz yazılmamış ≤ 60 örnek için 65 s sonra bir kez daha); karta tık Geçmiş'te aynı metriği büyük açar. Sıcaklık/GPU tray sensörlerinden deck `TOPIC_SENSORS` ile (ADR-0033 Faz 4a). — ilk teslimat. Üstte AI bandı: Claude oturum/hafta %, kalan süre, seviye rengi (ADR-0032; veri yoksa gizli).
 2. **Olaylar:** `CH_EVENT` canlı + `QueryRange` `RangeItem::Event` geçmişi (son 24 sa); aktif alarm kartları, filtre + arama; her olayın altında okunur açıklama (sistem olayları adına göre, alarm metrik önekine göre).
 3. **Geçmiş:** zaman aralığı → `QueryRange`, otomatik çözünürlük (aralık > 6 saat → 1 dk; nokta aralığı 1 dk'nın altına inmez), en geniş 30 gün; aralık çipleri, kaydırma, tekerlekle yakınlaştırma, kartlarda ortak imleç (kutucuk: zaman, değerler, sıcaklık), karta tık = büyüt. CPU °C, GPU % + °C, disk en yüksek °C tray'in dakikalık dosyasından (`%LOCALAPPDATA%\LowMonitor\sensors.bin`, 7 g halka, ort + max; ADR-0035).
 4. **Süreçler:** `lowmon-ui` süreçleri kendisi tarar (2 s, yalnız sekme açıkken; Top-N kullanılmaz); ada göre gruplu tablo, satırda bilgi (ayrıntı paneli: yol, komut satırı) ve sonlandır düğmeleri, grup başlığında hepsini sonlandır (§10, ADR-0030, ADR-0057).
@@ -368,6 +368,8 @@ clear    = { below = 85.0, for_s = 30 }
 ---
 
 ## 11. Kurulum
+> **Setup exe (ADR-0058):** temiz kurulumda profil (Temel / Claude kullanıcısı / Telefonlu / Tam) ve sade sorular; bileşen listesi "Gelişmiş" altında. Güncellemede mevcut yanıtlar işaretli gelir, değişmeyen ayara dokunulmaz. Kurulmayan telefon / AI bölümü tray menüsünde ve arayüzde gri (`HKLM\Software\LowMonitor` `Phone` / `Claude`).
+
 
 ```powershell
 # Admin PowerShell

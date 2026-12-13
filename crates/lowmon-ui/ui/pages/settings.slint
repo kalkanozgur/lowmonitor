@@ -5,7 +5,7 @@ import { LineEdit, ComboBox, Button, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Lang } from "../lang.slint";
 import { NavItem, WheelArea } from "../components/nav.slint";
-import { Chip, Toggle } from "../components/controls.slint";
+import { Chip, Toggle, Installable } from "../components/controls.slint";
 
 // Servis config.toml alanları (yalnız yükseltilmiş kopya, ADR-0030 eki)
 export struct SvcForm {
@@ -33,6 +33,7 @@ export struct TrayState {
     running: bool,
     autostart: bool, balloons: bool, mute: bool,
     update: string, update-busy: bool, update-avail: bool, update-check: bool,
+    no-phone: bool, no-ai: bool, // kurulumda seçilmedi (ADR-0058)
     phone: string, phone-listening: bool, lan: bool,
     ai-status: string, ai-hint: string, ai-side: bool,
     prov-names: [string], providers: [bool],
@@ -128,6 +129,7 @@ export component SettingsPage inherits Rectangle {
             ]: NavItem {
                 icon: c.icon;
                 label: c.label;
+                faded: (i == 2 && root.tray.no-ai) || (i == 3 && root.tray.no-phone);
                 active: root.cat == i;
                 clicked => { root.cat = i; }
             }
@@ -201,7 +203,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: Lang.t("AI göstergesi", "AI meter");
                             sub: Lang.t("Taskbar'da kullanım limiti", "Usage limit on the taskbar");
-                            Toggle { checked: root.st.ai-on; toggled => { root.st.ai-on = !root.st.ai-on; } }
+                            Toggle { checked: root.st.ai-on && !root.tray.no-ai; enabled: !root.tray.no-ai; toggled => { root.st.ai-on = !root.st.ai-on; } }
                         }
                         Row {
                             title: Lang.t("AI göstergesi monitörü", "AI meter monitor");
@@ -210,7 +212,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: Lang.t("Claude Code balonu", "Claude Code bubble");
                             sub: Lang.t("Etkinlik balonu (hook'lar gerekir)", "Activity bubble (needs hooks)");
-                            Toggle { checked: root.st.bubble; toggled => { root.st.bubble = !root.st.bubble; } }
+                            Toggle { checked: root.st.bubble && !root.tray.no-ai; enabled: !root.tray.no-ai; toggled => { root.st.bubble = !root.st.bubble; } }
                         }
                         Group { text: Lang.t("Sistem göstergesi", "System meter"); }
                         Row {
@@ -259,91 +261,99 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- AI ---
-                    if root.cat == 2: VerticalLayout {
-                        spacing: 4px;
-                        Row {
-                            title: Lang.t("Durum", "Status");
-                            sub: root.tray.ai-hint != "" ? root.tray.ai-status + "\n" + root.tray.ai-hint : root.tray.ai-status;
-                            Button { text: Lang.t("Şimdi yenile", "Refresh now"); enabled: root.on; clicked => { root.cmd(20); } }
-                        }
-                        Row {
-                            title: Lang.t("Sorgu aralığı", "Query interval");
-                            sub: Lang.t("saniye, ≥ 30", "seconds, ≥ 30");
-                            Small { text <=> root.st.refresh; }
-                        }
-                        Row {
-                            title: Lang.t("Kimlik", "Auth");
-                            sub: Lang.t("auto: önce OAuth, sonra sessionKey", "auto: OAuth first, then sessionKey");
-                            ComboBox { width: 160px; model: ["auto", "oauth", "session"]; current-index <=> root.st.auth; }
-                        }
-                        Row {
-                            title: Lang.t("Rapor oturum sayısı", "Report sessions");
-                            sub: "1–200";
-                            Small { text <=> root.st.report; }
-                        }
-                        Row {
-                            title: Lang.t("Her sorguyu CSV'ye yaz", "Log every query to CSV");
-                            Toggle { checked: root.st.csv; toggled => { root.st.csv = !root.st.csv; } }
-                        }
-                        Group { text: Lang.t("Taskbar görünümü", "Taskbar view"); }
-                        Row {
-                            title: Lang.t("Sağlayıcılar birlikte", "Providers together");
-                            Chip { label: Lang.t("Yan yana", "Side by side"); active: root.tray.ai-side; clicked => { if root.on { root.cmd(28); } } }
-                            Chip { label: Lang.t("Dönüşümlü", "Rotating"); active: !root.tray.ai-side; clicked => { if root.on { root.cmd(29); } } }
-                        }
-                        for p[i] in root.tray.prov-names: Row {
-                            title: p;
-                            sub: i == 0 ? Lang.t("Son açık sağlayıcı kapatılamaz", "The last enabled provider stays on") : "";
-                            Toggle { checked: root.tray.providers[i]; enabled: root.on; toggled => { root.cmd(50 + i); } }
-                        }
-                        Group { text: Lang.t("Kimlik bilgileri", "Credentials"); }
-                        Row {
-                            title: "sessionKey";
-                            sub: root.tray.ai-key ? Lang.t("Kayıtlı (DPAPI)", "Saved (DPAPI)") : Lang.t("Yok: claude.ai çerezini panoya kopyalayıp kaydedin", "None: copy the claude.ai cookie to the clipboard and save");
-                            Button { text: Lang.t("Panodan kaydet", "Save from clipboard"); enabled: root.on; clicked => { root.cmd(23); } }
-                            Button { text: Lang.t("Sil", "Delete"); enabled: root.on && root.tray.ai-key; clicked => { root.cmd(24); } }
-                        }
-                        Row {
-                            title: Lang.t("Claude Code hook'ları", "Claude Code hooks");
-                            sub: root.tray.ai-hooks ? Lang.t("Kurulu (~/.claude/settings.json)", "Installed (~/.claude/settings.json)") : Lang.t("Kurulu değil", "Not installed");
-                            Button { text: root.tray.ai-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on; clicked => { root.cmd(26); } }
-                            Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && root.tray.ai-hooks; clicked => { root.cmd(27); } }
-                        }
-                        Row {
-                            title: "ai.toml";
-                            Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on; clicked => { root.cmd(21); } }
-                            Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on; clicked => { root.cmd(22); } }
+                    if root.cat == 2: Installable {
+                        missing: root.tray.no-ai;
+                        note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Claude Code / Codex” seçin.", "Not installed. To add it, run setup again and choose “Claude Code / Codex”.");
+                        VerticalLayout {
+                            spacing: 4px;
+                            Row {
+                                title: Lang.t("Durum", "Status");
+                                sub: root.tray.ai-hint != "" ? root.tray.ai-status + "\n" + root.tray.ai-hint : root.tray.ai-status;
+                                Button { text: Lang.t("Şimdi yenile", "Refresh now"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(20); } }
+                            }
+                            Row {
+                                title: Lang.t("Sorgu aralığı", "Query interval");
+                                sub: Lang.t("saniye, ≥ 30", "seconds, ≥ 30");
+                                Small { text <=> root.st.refresh; }
+                            }
+                            Row {
+                                title: Lang.t("Kimlik", "Auth");
+                                sub: Lang.t("auto: önce OAuth, sonra sessionKey", "auto: OAuth first, then sessionKey");
+                                ComboBox { width: 160px; model: ["auto", "oauth", "session"]; current-index <=> root.st.auth; }
+                            }
+                            Row {
+                                title: Lang.t("Rapor oturum sayısı", "Report sessions");
+                                sub: "1–200";
+                                Small { text <=> root.st.report; }
+                            }
+                            Row {
+                                title: Lang.t("Her sorguyu CSV'ye yaz", "Log every query to CSV");
+                                Toggle { checked: root.st.csv; toggled => { root.st.csv = !root.st.csv; } }
+                            }
+                            Group { text: Lang.t("Taskbar görünümü", "Taskbar view"); }
+                            Row {
+                                title: Lang.t("Sağlayıcılar birlikte", "Providers together");
+                                Chip { label: Lang.t("Yan yana", "Side by side"); active: root.tray.ai-side; clicked => { if root.on { root.cmd(28); } } }
+                                Chip { label: Lang.t("Dönüşümlü", "Rotating"); active: !root.tray.ai-side; clicked => { if root.on { root.cmd(29); } } }
+                            }
+                            for p[i] in root.tray.prov-names: Row {
+                                title: p;
+                                sub: i == 0 ? Lang.t("Son açık sağlayıcı kapatılamaz", "The last enabled provider stays on") : "";
+                                Toggle { checked: root.tray.providers[i]; enabled: root.on && !root.tray.no-ai; toggled => { root.cmd(50 + i); } }
+                            }
+                            Group { text: Lang.t("Kimlik bilgileri", "Credentials"); }
+                            Row {
+                                title: "sessionKey";
+                                sub: root.tray.ai-key ? Lang.t("Kayıtlı (DPAPI)", "Saved (DPAPI)") : Lang.t("Yok: claude.ai çerezini panoya kopyalayıp kaydedin", "None: copy the claude.ai cookie to the clipboard and save");
+                                Button { text: Lang.t("Panodan kaydet", "Save from clipboard"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(23); } }
+                                Button { text: Lang.t("Sil", "Delete"); enabled: root.on && !root.tray.no-ai && root.tray.ai-key; clicked => { root.cmd(24); } }
+                            }
+                            Row {
+                                title: Lang.t("Claude Code hook'ları", "Claude Code hooks");
+                                sub: root.tray.ai-hooks ? Lang.t("Kurulu (~/.claude/settings.json)", "Installed (~/.claude/settings.json)") : Lang.t("Kurulu değil", "Not installed");
+                                Button { text: root.tray.ai-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(26); } }
+                                Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && !root.tray.no-ai && root.tray.ai-hooks; clicked => { root.cmd(27); } }
+                            }
+                            Row {
+                                title: "ai.toml";
+                                Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(21); } }
+                                Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(22); } }
+                            }
                         }
                     }
 
                     // --- Telefon ---
-                    if root.cat == 3: VerticalLayout {
-                        spacing: 4px;
-                        Row { title: Lang.t("Durum", "Status"); sub: root.tray.phone; }
-                        Row {
-                            title: Lang.t("Yerel ağda dinle", "Listen on local network");
-                            sub: Lang.t("Kapalıyken yalnız bu bilgisayar (127.0.0.1)", "Off: this computer only (127.0.0.1)");
-                            Toggle { checked: root.tray.lan; enabled: root.on; toggled => { root.cmd(34); } }
-                        }
-                        Row {
-                            title: Lang.t("Dinleme adresi", "Bind address");
-                            LineEdit { width: 160px; text <=> root.st.bind; }
-                        }
-                        Row {
-                            title: "Port";
-                            sub: "1024–65535";
-                            Small { text <=> root.st.port; }
-                        }
-                        Row {
-                            title: Lang.t("Güvenlik duvarı kuralı", "Firewall rule");
-                            sub: Lang.t("Yönetici onayı (UAC) ister", "Asks for administrator approval (UAC)");
-                            Button { text: Lang.t("Ekle…", "Add…"); enabled: root.on && root.tray.phone-listening; clicked => { root.cmd(8); } }
-                        }
-                        Row {
-                            title: "deck.toml";
-                            Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on; clicked => { root.cmd(5); } }
-                            Button { text: "Log"; enabled: root.on; clicked => { root.cmd(7); } }
-                            Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on; clicked => { root.cmd(6); } }
+                    if root.cat == 3: Installable {
+                        missing: root.tray.no-phone;
+                        note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Telefondan izleyeceğim” seçin.", "Not installed. To add it, run setup again and choose “Watch from my phone”.");
+                        VerticalLayout {
+                            spacing: 4px;
+                            Row { title: Lang.t("Durum", "Status"); sub: root.tray.phone; }
+                            Row {
+                                title: Lang.t("Yerel ağda dinle", "Listen on local network");
+                                sub: Lang.t("Kapalıyken yalnız bu bilgisayar (127.0.0.1)", "Off: this computer only (127.0.0.1)");
+                                Toggle { checked: root.tray.lan; enabled: root.on && !root.tray.no-phone; toggled => { root.cmd(34); } }
+                            }
+                            Row {
+                                title: Lang.t("Dinleme adresi", "Bind address");
+                                LineEdit { width: 160px; text <=> root.st.bind; }
+                            }
+                            Row {
+                                title: "Port";
+                                sub: "1024–65535";
+                                Small { text <=> root.st.port; }
+                            }
+                            Row {
+                                title: Lang.t("Güvenlik duvarı kuralı", "Firewall rule");
+                                sub: Lang.t("Yönetici onayı (UAC) ister", "Asks for administrator approval (UAC)");
+                                Button { text: Lang.t("Ekle…", "Add…"); enabled: root.on && !root.tray.no-phone && root.tray.phone-listening; clicked => { root.cmd(8); } }
+                            }
+                            Row {
+                                title: "deck.toml";
+                                Button { text: Lang.t("Dosyayı aç", "Open file"); enabled: root.on && !root.tray.no-phone; clicked => { root.cmd(5); } }
+                                Button { text: "Log"; enabled: root.on && !root.tray.no-phone; clicked => { root.cmd(7); } }
+                                Button { text: Lang.t("Yeniden yükle", "Reload"); enabled: root.on && !root.tray.no-phone; clicked => { root.cmd(6); } }
+                            }
                         }
                     }
 

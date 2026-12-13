@@ -26,6 +26,9 @@ export component MetricCard inherits Rectangle {
     in property <bool> live: true; // false → değer "—", gri
     in property <bool> track; // ortak imleç (+ Geçmiş'te tekerlek)
     in property <float> cursor: -1;
+    in property <string> axis-from; // grafiğin altında: sol uç, genişlik, sağ uç
+    in property <string> axis-span;
+    in property <string> axis-to;
     callback clicked();
     background: Theme.surface;
     border-radius: Theme.radius;
@@ -79,6 +82,12 @@ export component MetricCard inherits Rectangle {
             clicked => { root.clicked(); }
             vertical-stretch: 1;
             min-height: 60px;
+        }
+        HorizontalLayout {
+            height: 14px;
+            Text { text: root.axis-from; color: Theme.dim; font-size: 11px; width: 33%; overflow: elide; }
+            Text { text: root.axis-span; color: Theme.dim; font-size: 11px; horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Text { text: root.axis-to; color: Theme.dim; font-size: 11px; width: 33%; horizontal-alignment: right; overflow: elide; }
         }
     }
 }

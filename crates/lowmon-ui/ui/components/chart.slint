@@ -79,13 +79,15 @@ export component Chart inherits Rectangle {
         width: 1px;
         background: Theme.dim;
     }
-    if (root.kind >= 0 || root.track) && ta.has-hover: tip := Rectangle {
+    // Ortak imleçte kutucuk tüm kartlarda aynı anda
+    if (root.track && root.cursor >= 0) || (root.kind >= 0 && ta.has-hover): tip := Rectangle {
+        property <length> at: root.track ? root.cursor * root.width : ta.mouse-x;
         property <string> s: root.track ? root.tip-text : Hover.text(root.kind, ta.mouse-x / max(1px, root.width), Hover.rev);
         visible: self.s != "";
         width: t.preferred-width + 16px;
         height: t.preferred-height + 8px;
         // Sağ yarıda imlecin soluna geçer (kart dışına taşmasın)
-        x: max(0px, min(root.width - self.width, ta.mouse-x > root.width / 2 ? ta.mouse-x - self.width - 8px : ta.mouse-x + 8px));
+        x: max(0px, min(root.width - self.width, self.at > root.width / 2 ? self.at - self.width - 8px : self.at + 8px));
         y: 0;
         background: Theme.surface;
         border-color: Theme.stroke;

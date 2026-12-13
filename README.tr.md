@@ -34,7 +34,7 @@ English: [README.md](README.md)
 - Taskbar: sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓) ve Claude kullanım göstergesi; ikisi de tray menüsünden açılıp kapanır
 - Taskbar'da AI kullanımı: Claude ve Codex (yerel oturum dosyasından, belirteçsiz ve ağsız); pencere süresi `S` (≤ 12 sa) ya da `W` (≥ 1 gün) belirler; yan yana ya da dönüşümlü görünüm ve sağlayıcılar tray menüsünden (`taskbar.toml` `[ai]`); Gemini henüz yok
 - GitHub'dan güncelleme: tray açılışta ve 24 saatte bir yeni sürümü denetler (yalnız v1.5 / v1.6 gibi MINOR/MAJOR sürümleri duyurur, yama sürümleri elle "Güncellemeyi denetle" ile görünür; kapatılabilir), Güncelleme > GitHub'dan güncelle onayınızla indirir, SHA-256'yı doğrular ve kurulumu başlatır
-- Tray menüsünde gizlilik/ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); kurulum temiz kurulumda sorar, hepsi varsayılan kapalı
+- Tray menüsünde gizlilik/ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); temiz kurulum sade sorularla sorar (profiller: Temel, Claude kullanıcısı, Telefonlu, Tam); bildirim ve güncelleme denetimi varsayılan kapalı
 - AI göstergesinin üstünde Claude Code etkinlik balonu (hook'lar tray menüsünden kurulur)
 - Claude Code etkinlik balonu: proje, güvenli özet (Bash açıklaması, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı; bekliyor / bitti / hata balonuna (ya da balon görünürken AI göstergesine) tıklayınca o oturumun penceresi öne gelir; `[ai] bubble_pt` yazı boyunu ayarlar
 - Taskbar logosunda Claude durum renkleri (işlemde sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil); bitti/hata balonu 30 sn sonra solar; AI göstergesine tık oturumu açar (Claude masaüstü: `claude://code/continue`)
@@ -72,7 +72,7 @@ Kurulum / güncelleme **yönetici PowerShell**'inden (`C:\Program Files\LowMonit
 ```powershell
 pwsh -File scripts\install.ps1 -Src target\release -UiSrc target\release-ui
 ```
-Kurulum: GitHub Releases'tan `LowMonitor-Setup-<sürüm>.exe` (bileşenler seçilebilir; tray + taskbar zorunlu). Geliştirici yolu: `scripts\install.ps1`.
+Kurulum: GitHub Releases'tan `LowMonitor-Setup-<sürüm>.exe` (profil seçip birkaç soruyu yanıtla; bileşen listesi Gelişmiş altında; seçilmeyen bölümler uygulamada gri görünür). Geliştirici yolu: `scripts\install.ps1`.
 
 Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, `net.toml`); servis ayarları: `%ProgramData%\LowMonitor\config.toml`.
 

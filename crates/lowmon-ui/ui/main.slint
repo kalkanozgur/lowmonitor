@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { Lang, Keys } from "lang.slint";
 import { NavItem, WheelArea } from "components/nav.slint";
-import { IconButton } from "components/controls.slint";
+import { Installable, IconButton } from "components/controls.slint";
 import { Hover, Charts } from "components/chart.slint";
 import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
@@ -99,7 +99,7 @@ export component MainWindow inherits Window {
             NavItem { icon: "\u{E7E7}"; label: Lang.t("Olaylar", "Events"); compact: !root.wide; active: root.tab == 1; clicked => { root.tab = 1; } }
             NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
             NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 3; clicked => { root.tab = 3; } }
-            NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; active: root.tab == 4; clicked => { root.tab = 4; } }
+            NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 4; clicked => { root.tab = 4; } }
             Rectangle { vertical-stretch: 1; }
             // Bağlantı: yeşil nokta; sorunda turuncu + metin başlığın altında
             Rectangle {
@@ -199,7 +199,12 @@ export component MainWindow inherits Window {
         if root.tab == 3: ProcessesPage { vertical-stretch: 1; }
 
         // --- AI (ADR-0054): limit göstergeleri + yakım hızı, grafik, model / grup / proje özeti ---
-        if root.tab == 4: AiPage { vertical-stretch: 1; }
+        if root.tab == 4: Installable {
+            vertical-stretch: 1;
+            missing: root.tray.no-ai;
+            note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Claude Code / Codex” seçin.", "Not installed. To add it, run setup again and choose “Claude Code / Codex”.");
+            AiPage { vertical-stretch: 1; }
+        }
 
         // --- Ayarlar (ADR-0054, ADR-0055): dosya formu + tray komutları ---
         if root.tab == 5: SettingsPage {

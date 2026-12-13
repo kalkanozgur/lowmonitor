@@ -327,6 +327,7 @@ fn procs_init(ui: &MainWindow, offset: i64) {
             hist_query(&ui, offset); // her açılışta güncel veri (hazır aralıkta bitiş = şimdi)
         }
         if t == 4 {
+            tray_refresh(&ui, 0, false); // kurulu değil bilgisi (ADR-0058)
             aitab::refresh(&ui, offset);
         }
         if t == 5 {
@@ -855,6 +856,7 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
             ui.set_status(format!("{}: {server}", tr("Bağlı", "Connected")).into());
             QUERY.with(|q| q.borrow().as_ref().map(|f| f()));
             FILL_DUE.set(true);
+            tray_refresh(ui, 0, false); // menüde kurulu olmayan bölüm gri (ADR-0058)
         }
         Event::Disconnected { reason } => {
             ui.set_connected(false);
@@ -1147,9 +1149,9 @@ fn fmt_event_value(e: &EventItem) -> String {
     format!("{:.1}{unit}", e.value as f64 / 100.0)
 }
 
-/// Geçmiş görünümü (ADR-0054): yuva 5–10, aralık `histview::View`.
+/// Geçmiş görünümü (ADR-0054): yuva 5–9, aralık `histview::View`.
 const HIST_SLOT0: usize = LIVE_SLOTS;
-const HIST_END: usize = HIST_SLOT0 + 6;
+const HIST_END: usize = HIST_SLOT0 + 5;
 /// Süreç ayrıntısı CPU grafiği.
 const PROC_SLOT: usize = HIST_END;
 /// AI limit grafiği.
@@ -1166,7 +1168,7 @@ thread_local! {
 
 fn hist_init(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Hist>();
-    g.set_cards(ModelRc::new(VecModel::from(vec![MetricData::default(); 6])));
+    g.set_cards(ModelRc::new(VecModel::from(vec![MetricData::default(); 5])));
     let w = ui.as_weak();
     g.on_choose(move |i| {
         HVIEW.set(Some(histview::View::preset(i, now_ms(), offset)));
@@ -1233,7 +1235,11 @@ fn hist_labels(ui: &MainWindow, v: histview::View, offset: i64) {
     } else {
         t(v.to_ms)
     };
-    g.set_range(format!("{} – {end}", t(v.from_ms)).into());
+    let span = histview::span_text(v.span());
+    g.set_range(format!("{} – {end}  ({span})", t(v.from_ms)).into());
+    g.set_axis_from(t(v.from_ms).into());
+    g.set_axis_span(span.into());
+    g.set_axis_to(end.into());
 }
 
 /// Görünüm aralığını sorgular (geçmiş + olaylar; olaylar bant için).
@@ -1310,7 +1316,7 @@ fn hist_scales(h: &HistRx) -> (f32, f32, f32) {
     )
 }
 
-/// 6 grafik (yuva 5–10) + alarm bantları + kart metinleri.
+/// 5 grafik (yuva 5–9) + alarm bantları + kart metinleri.
 fn hist_draw(ui: &MainWindow, offset: i64) {
     let bands = HVIEW.get().map(hist_bands).unwrap_or_default();
     HQ.with_borrow(|h| {
@@ -1343,9 +1349,9 @@ fn hist_draw(ui: &MainWindow, offset: i64) {
             (3, 1, false, p(&|q| q.disk_w_kbps as f32 / disk)),
             (4, 0, true, p(&|q| q.net_rx_kbps as f32 / net)),
             (4, 1, false, p(&|q| q.net_tx_kbps as f32 / net)),
-            (5, 0, false, t(&|r| r.cpu.avg.map(|v| v / 100.0))),
-            (5, 1, false, t(&|r| r.gpu_c.avg.map(|v| v / 100.0))),
-            (5, 2, false, t(&|r| r.disk.avg.map(|v| v / 100.0))),
+            (0, 2, false, t(&|r| r.cpu.avg.map(|v| v / 100.0))), // °C, eksen 0..100
+            (1, 2, false, t(&|r| r.gpu_c.avg.map(|v| v / 100.0))), // °C, eksen 0..100
+            (3, 2, false, t(&|r| r.disk.avg.map(|v| v / 100.0))), // °C, eksen 0..100
         ];
         CHARTS.with_borrow_mut(|(slots, _)| {
             for s in &mut slots[HIST_SLOT0..HIST_END] {
@@ -1439,9 +1445,6 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
         let cpu_c = avg(&mut recs().filter_map(|r| r.cpu.avg));
         let gpu_c = avg(&mut recs().filter_map(|r| r.gpu_c.avg));
         let disk_c = avg(&mut recs().filter_map(|r| r.disk.avg));
-        let hottest = mx(&mut recs()
-            .flat_map(|r| [r.cpu.max, r.gpu_c.max, r.disk.max])
-            .flatten());
         let (_, disk, net) = hist_scales(h);
         let gb = |v: Option<f32>| v.map(|v| format!("{v:.1} GB")).unwrap_or_default();
         Some([
@@ -1483,26 +1486,6 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
                 l0: ln("↓", rk(rx)).into(),
                 l1: ln("↑", rk(tx)).into(),
                 scale: rate(net as u32).into(),
-                ..Default::default()
-            },
-            MetricData {
-                label: tr("Sıcaklık", "Temperature").into(),
-                value: c(hottest)
-                    .map(|v| format!("{max_s} {v}"))
-                    .unwrap_or_default()
-                    .into(),
-                l0: c(cpu_c)
-                    .map(|v| format!("CPU {v}"))
-                    .unwrap_or_default()
-                    .into(),
-                l1: c(gpu_c)
-                    .map(|v| format!("GPU {v}"))
-                    .unwrap_or_default()
-                    .into(),
-                l2: c(disk_c)
-                    .map(|v| format!("Disk {v}"))
-                    .unwrap_or_default()
-                    .into(),
                 ..Default::default()
             },
         ])
@@ -1940,6 +1923,8 @@ fn tray_state(m: Option<&std::collections::HashMap<String, String>>) -> TrayStat
         update_busy: b("update_busy"),
         update_avail: b("update_avail"),
         update_check: b("update_check"),
+        no_phone: b("no_phone"),
+        no_ai: b("no_ai"),
         phone: s("phone"),
         phone_listening: b("phone_listening"),
         lan: b("lan"),
@@ -2218,6 +2203,238 @@ mod tests {
         let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         lowmon_ai::text::set_lang(l);
         g
+    }
+
+    /// Penceresiz arayüz: yazılım çizici + gerçek fare olayları. `LOWMON_SHOTS=<klasör>` ise PPM yazar.
+    #[cfg(windows)]
+    struct Headless(Rc<slint::platform::software_renderer::MinimalSoftwareWindow>);
+
+    #[cfg(windows)]
+    impl Headless {
+        const W: u32 = 1100;
+        const H: u32 = 700;
+
+        fn new() -> (Self, MainWindow) {
+            use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+            struct P(Rc<MinimalSoftwareWindow>);
+            impl slint::platform::Platform for P {
+                fn create_window_adapter(
+                    &self,
+                ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError>
+                {
+                    Ok(self.0.clone())
+                }
+            }
+            let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+            slint::platform::set_platform(Box::new(P(win.clone()))).unwrap();
+            let ui = MainWindow::new().unwrap();
+            charts_init(&ui);
+            hist_init(&ui, 0);
+            procs_init(&ui, 0);
+            ui.show().unwrap();
+            win.set_size(slint::PhysicalSize::new(Self::W, Self::H));
+            (Self(win), ui)
+        }
+
+        fn draw(&self, name: &str) {
+            let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(Self::W, Self::H);
+            // Yerleşim → grafik boyutu → yeniden çizim: birkaç tur
+            for _ in 0..4 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                slint::platform::update_timers_and_animations();
+                self.0.request_redraw();
+                self.0.draw_if_needed(|r| {
+                    r.render(buf.make_mut_slice(), Self::W as usize);
+                });
+            }
+            if let Some(d) = std::env::var_os("LOWMON_SHOTS") {
+                let mut f = format!("P6 {} {} 255\n", Self::W, Self::H).into_bytes();
+                f.extend(buf.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
+                std::fs::write(std::path::Path::new(&d).join(format!("{name}.ppm")), f).unwrap();
+            }
+        }
+
+        fn mv(&self, x: f32, y: f32) {
+            let position = slint::LogicalPosition::new(x, y);
+            self.0
+                .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+        }
+
+        fn click(&self, x: f32, y: f32) {
+            use slint::platform::{PointerEventButton::Left as button, WindowEvent as E};
+            let position = slint::LogicalPosition::new(x, y);
+            self.mv(x, y);
+            self.0
+                .dispatch_event(E::PointerPressed { position, button });
+            // Kaydırılabilir listede basış kısa süre bekletilir
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            slint::platform::update_timers_and_animations();
+            self.0
+                .dispatch_event(E::PointerReleased { position, button });
+        }
+    }
+
+    /// Bir grafikte gezerken tüm kartların kutucuğunda o anın değeri, sıcaklıklı kartta sıcaklık da yazar.
+    #[cfg(windows)]
+    #[test]
+    fn shared_cursor_tips() {
+        use lowmon_sensors::log::{Agg, Rec};
+        let (h, ui) = Headless::new();
+        let now = now_ms();
+        let wave = |i: u64, a: f32, b: f32| a + b * (i as f32 / 17.0).sin();
+        let agg = |v: f32| Agg {
+            avg: Some(v),
+            max: Some(v),
+        };
+        LAST_M.set((16, 32_768));
+        HIST.with_borrow_mut(|(hist, _)| {
+            hist.merge((0..300).map(|i| Sample {
+                ts_s: now / 1000 - 300 + i,
+                cpu: wave(i, 3000.0, 1500.0) as u16,
+                ram: 0.6,
+                dr: 900,
+                dw: 400,
+                rx: 300,
+                tx: 50,
+                cpu_c: Some(wave(i, 60.0, 8.0) as i16),
+                gpu_pct: Some(20),
+                gpu_c: Some(48),
+                disk_c: Some(41),
+            }))
+        });
+        graphs(&ui, &Metrics::default(), now / 1000);
+        live_cards(&ui, 0);
+        h.draw("live-0");
+        h.mv(300.0, 280.0);
+        h.draw("live-1-cursor");
+        let check = |cards: ModelRc<MetricData>| {
+            let t: Vec<String> = cards.iter().map(|c| c.tip.to_string()).collect();
+            assert_eq!(t.len(), 5);
+            assert!(t.iter().all(|t| !t.is_empty()), "{t:?}");
+            for i in [0, 1, 3] {
+                assert!(t[i].contains("°C"), "{i}: {t:?}");
+            }
+        };
+        check(ui.global::<Live>().get_cards());
+
+        let v = histview::View {
+            from_ms: now - 500 * 60_000,
+            to_ms: now,
+            preset: -1,
+        };
+        HVIEW.set(Some(v));
+        HQ.with_borrow_mut(|q| {
+            (q.from_ms, q.step_ms, q.ram_total_mb) = (v.from_ms, 60_000, 32_768);
+            q.pts = (0..500)
+                .map(|i| {
+                    Some(HistPoint {
+                        cpu_avg: wave(i, 3000.0, 1500.0) as u16,
+                        cpu_max: 6000,
+                        ram_mb: 18_000,
+                        disk_r_kbps: 900,
+                        disk_w_kbps: 400,
+                        net_rx_kbps: 300,
+                        net_tx_kbps: 50,
+                    })
+                })
+                .collect();
+            q.temps = (0..500)
+                .map(|i| {
+                    Some(Rec {
+                        ts_min: (v.from_ms / 60_000 + i) as u32,
+                        cpu: agg(wave(i, 60.0, 8.0)),
+                        gpu_pct: agg(20.0),
+                        gpu_c: agg(48.0),
+                        disk: agg(41.0),
+                    })
+                })
+                .collect();
+        });
+        h.mv(-1.0, -1.0);
+        ui.set_tab(2);
+        h.draw("hist-0");
+        hist_labels(&ui, v, 0);
+        hist_draw(&ui, 0);
+        h.draw("hist-1");
+        h.mv(300.0, 300.0);
+        h.draw("hist-2-cursor");
+        check(ui.global::<Hist>().get_cards());
+        assert_ne!(ui.global::<Hist>().get_axis_span(), "");
+    }
+
+    /// Kurulmamış bölüm gri ve tıklanamaz; kuruluyken aynı tık komutu gönderir (ADR-0058).
+    #[cfg(windows)]
+    #[test]
+    fn missing_section_is_passive() {
+        let (h, ui) = Headless::new();
+        let sent = Rc::new(std::cell::Cell::new(0));
+        let n = sent.clone();
+        ui.on_tray_cmd(move |id| {
+            assert_eq!(id, 34);
+            n.set(n.get() + 1);
+        });
+        let mut st = tray_state(Some(&Default::default()));
+        ui.set_settings_cat(3);
+        ui.set_tab(5);
+        for (missing, y) in [(false, 187.0), (true, 235.0)] {
+            (st.no_phone, st.no_ai) = (missing, missing);
+            ui.set_tray(st.clone());
+            h.mv(-1.0, -1.0);
+            h.draw(&format!("phone-missing-{missing}"));
+            h.click(1023.0, y);
+            h.draw("phone-click");
+            assert_eq!(sent.get(), 1, "missing={missing}");
+        }
+        ui.set_tab(4);
+        h.draw("ai-missing");
+    }
+
+    /// Grup başlığındaki düğme fare üstündeyken kaybolmaz; iki tık gruptaki tüm süreçleri kapatır.
+    #[cfg(windows)]
+    #[test]
+    fn group_end_by_mouse() {
+        const NAME: &str = "lowmon-endtest.exe";
+        let dir = std::env::temp_dir().join(format!("lowmon-endtest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(NAME);
+        std::fs::copy(r"C:\Windows\System32\ping.exe", &exe).unwrap();
+        let mut kids: Vec<_> = (0..3)
+            .map(|_| {
+                std::process::Command::new(&exe)
+                    .args(["-n", "60", "127.0.0.1"])
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        let (h, ui) = Headless::new();
+        ui.global::<Procs>().invoke_filter_changed(NAME.into());
+        ui.set_tab(3);
+        ui.invoke_tab_changed(3);
+        h.draw("procs-0");
+        let (x, y) = (1046.0, 172.0);
+        h.mv(600.0, y);
+        h.draw("procs-1-hover");
+        h.mv(x, y);
+        h.draw("procs-2-button");
+        h.click(x, y);
+        h.draw("procs-3-confirm");
+        let armed = ui.global::<Procs>().get_confirm();
+        h.click(x - 20.0, y);
+        h.draw("procs-4-ended");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let left = kids
+            .iter_mut()
+            .map(|k| matches!(k.try_wait(), Ok(None)))
+            .filter(|alive| *alive)
+            .count();
+        for k in &mut kids {
+            let _ = k.kill();
+            let _ = k.wait();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(armed, "ilk tık onay istemedi");
+        assert_eq!(left, 0, "kapanmayan süreç");
     }
 
     #[test]

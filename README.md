@@ -34,7 +34,7 @@ Türkçe: [README.tr.md](README.tr.md)
 - Taskbar: system grid (CPU / GPU / MEM / ↑, °C / ↓) and Claude usage meter; each can be toggled from the tray menu
 - AI usage on the taskbar: Claude, and Codex from its local session file (no token, no network); window length decides `S` (≤ 12 h) or `W` (≥ 1 day); side-by-side or rotating view and providers from the tray menu (`taskbar.toml` `[ai]`); Gemini is not supported yet
 - Update from GitHub: the tray checks at startup and every 24 hours (announces only new MAJOR.MINOR releases such as v1.5 or v1.6; patch releases appear via the manual "Check for updates"; can be turned off), Update > Update from GitHub downloads, verifies the SHA-256 and starts setup after you confirm
-- Privacy/network switches in the tray menu (alarm balloons, phone server on the local network, update check); the installer asks on a fresh install, all off by default
+- Privacy/network switches in the tray menu (alarm balloons, phone server on the local network, update check); the installer asks plain questions on a fresh install (profiles: Basic, Claude user, With phone, Full); notifications and update check are off by default
 - Claude Code activity bubble over the AI meter (hooks installed from the tray menu)
 - Claude Code activity bubble: project, safe summary (Bash description, file name), `Claude.Input` alarm when Claude waits for you; click the bubble when Claude is waiting, done or failed (or the AI meter while it shows; clicks pass through while working) to bring that session's window forward; `[ai] bubble_pt` sets its font size
 - Claude state colours on the taskbar logo (working: yellow/white blink, waiting: orange, error: red, done: green); done/error bubbles fade after 30 s; clicking the AI meter opens the session (Claude desktop: `claude://code/continue`)
@@ -72,7 +72,7 @@ Install / update from an **administrator PowerShell** (copies to `C:\Program Fil
 ```powershell
 pwsh -File scripts\install.ps1 -Src target\release -UiSrc target\release-ui
 ```
-Install: download `LowMonitor-Setup-<version>.exe` from GitHub Releases (components selectable; tray + taskbar required). Developer path: `scripts\install.ps1`.
+Install: download `LowMonitor-Setup-<version>.exe` from GitHub Releases (pick a profile and answer a few questions; the component list is under Advanced; parts you leave out are greyed out in the app). Developer path: `scripts\install.ps1`.
 
 User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, `net.toml`); service settings: `%ProgramData%\LowMonitor\config.toml`.
 

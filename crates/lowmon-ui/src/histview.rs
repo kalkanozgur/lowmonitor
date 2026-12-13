@@ -11,6 +11,25 @@ pub const SPAN_MAX_MS: u64 = 30 * DAY_MS;
 /// Bitiş şimdiden bu kadar gerideyse hâlâ "şimdi" sayılır.
 const NOW_SLACK_MS: u64 = MIN_MS;
 
+/// Aralık genişliği: "45 dk", "8 sa 20 dk", "3 g 4 sa" (dakikaya yuvarlanır).
+pub fn span_text(ms: u64) -> String {
+    use lowmon_ai::text::tr;
+    let m = (ms + MIN_MS / 2) / MIN_MS;
+    let two = |a: u64, ua: &str, b: u64, ub: &str| {
+        if b == 0 {
+            format!("{a} {ua}")
+        } else {
+            format!("{a} {ua} {b} {ub}")
+        }
+    };
+    let (min, h, d) = (tr("dk", "min"), tr("sa", "h"), tr("g", "d"));
+    match m {
+        0..60 => format!("{m} {min}"),
+        60..2880 => two(m / 60, h, m % 60, min),
+        _ => two(m / 1440, d, m % 1440 / 60, h),
+    }
+}
+
 /// İstenecek kova sayısı. Dakika özetinde (> 6 sa ya da ham kaydı silinmiş eski aralık) kova 1 dakikadan
 /// kısa olmamalı: aradaki kovalar boş kalır, çizgi parçalanır.
 // shortcut: ham saklama 7 gün varsayılır (`raw_days` arayüze kapalı), kısaltılırsa 7 günden yeni aralıkta boşluk kalır.
@@ -151,6 +170,22 @@ mod tests {
                 preset: -1
             }
         );
+    }
+
+    #[test]
+    fn spans() {
+        // Birim dili başka testte değişebilir: yalnız sayılar
+        let n = |ms| {
+            span_text(ms)
+                .split(' ')
+                .filter_map(|x| x.parse().ok())
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(n(45 * MIN_MS), [45]);
+        assert_eq!(n(HOUR_MS), [1]);
+        assert_eq!(n(8 * HOUR_MS + 20 * MIN_MS + 10_000), [8, 20]);
+        assert_eq!(n(30 * DAY_MS), [30]);
+        assert_eq!(n(3 * DAY_MS + 4 * HOUR_MS), [3, 4]);
     }
 
     #[test]

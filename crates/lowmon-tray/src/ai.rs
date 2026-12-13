@@ -106,7 +106,7 @@ pub fn start(hwnd: HWND) {
         errs.push(e);
         Config::default()
     });
-    let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_else(|e| {
+    let mut tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_else(|e| {
         errs.push(format!("taskbar.toml: {e}"));
         lowmon_taskbar::Config::default()
     });
@@ -120,8 +120,13 @@ pub fn start(hwnd: HWND) {
     let on_change = Box::new(move |_: &State| unsafe {
         PostMessageW(owner as HWND, WM_AI, 0, 0);
     });
-    let run = lowmon_ai::start(cfg.clone(), on_change, log);
-    AI.set(Some((cfg, run)));
+    // Kurulumda Claude / Codex seçilmediyse (ADR-0058) sorgu ve gösterge yok
+    if crate::autostart::installed("Claude") {
+        let run = lowmon_ai::start(cfg.clone(), on_change, log);
+        AI.set(Some((cfg, run)));
+    } else {
+        tb.ai.enabled = false;
+    }
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
     OWNER.set(hwnd as usize);

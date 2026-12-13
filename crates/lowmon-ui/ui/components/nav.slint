@@ -21,8 +21,10 @@ export component NavItem inherits Rectangle {
     in property <string> label;
     in property <bool> active;
     in property <bool> compact;
+    in property <bool> faded; // bölüm kurulu değil
     callback clicked();
     height: 36px;
+    opacity: root.faded ? 0.4 : 1;
     accessible-role: button;
     accessible-label: root.label;
     border-radius: Theme.radius-small;

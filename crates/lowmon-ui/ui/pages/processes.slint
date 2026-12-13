@@ -206,45 +206,46 @@ export component ProcessesPage inherits HorizontalLayout {
                                 border-radius: 1.5px;
                                 background: Theme.accent;
                             }
+                            // İçerik TouchArea'nın çocuğu: fare satırdaki düğmeye geçince satır hover'ı düşmez
                             row-ta := TouchArea {
                                 clicked => {
                                     if p.count > 1 {
                                         Procs.toggle(p.name);
                                     }
                                 }
-                            }
-                            HorizontalLayout {
-                                padding-left: p.count == 0 ? 36px : 12px;
-                                padding-right: 12px;
-                                spacing: 8px;
-                                Text {
-                                    width: 12px;
-                                    text: p.count > 1 ? (p.expanded ? "\u{E70D}" : "\u{E76C}") : "";
-                                    font-family: Theme.icon-font;
-                                    font-size: 10px;
-                                    color: Theme.dim;
-                                    vertical-alignment: center;
+                                HorizontalLayout {
+                                    padding-left: p.count == 0 ? 36px : 12px;
+                                    padding-right: 12px;
+                                    spacing: 8px;
+                                    Text {
+                                        width: 12px;
+                                        text: p.count > 1 ? (p.expanded ? "\u{E70D}" : "\u{E76C}") : "";
+                                        font-family: Theme.icon-font;
+                                        font-size: 10px;
+                                        color: Theme.dim;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: p.count > 1 ? p.name + "  (" + p.count + ")" : p.name;
+                                        color: p.protected ? Theme.dim : Theme.text;
+                                        font-size: Theme.font-body;
+                                        font-weight: p.count > 1 ? 600 : 400;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: p.count > 1 ? "" : p.pid;
+                                        color: Theme.dim;
+                                        font-size: Theme.font-caption;
+                                        width: 56px;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    Meter { text: p.cpu; frac: p.cpu-frac; bar: Theme.series0; width: 64px; }
+                                    Meter { text: p.ws; frac: p.ws-frac; bar: Theme.series1; width: 80px; }
+                                    RowActions { p: p; shown: row-ta.has-hover; }
                                 }
-                                Text {
-                                    text: p.count > 1 ? p.name + "  (" + p.count + ")" : p.name;
-                                    color: p.protected ? Theme.dim : Theme.text;
-                                    font-size: Theme.font-body;
-                                    font-weight: p.count > 1 ? 600 : 400;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                }
-                                Text {
-                                    text: p.count > 1 ? "" : p.pid;
-                                    color: Theme.dim;
-                                    font-size: Theme.font-caption;
-                                    width: 56px;
-                                    horizontal-alignment: right;
-                                    vertical-alignment: center;
-                                }
-                                Meter { text: p.cpu; frac: p.cpu-frac; bar: Theme.series0; width: 64px; }
-                                Meter { text: p.ws; frac: p.ws-frac; bar: Theme.series1; width: 80px; }
-                                RowActions { p: p; shown: row-ta.has-hover; }
                             }
                         }
                     }
@@ -278,7 +279,7 @@ export component ProcessesPage inherits HorizontalLayout {
                 Field { label: "CPU"; value: Procs.detail.cpu; }
                 Field { label: Lang.t("Bellek", "Memory"); value: Procs.detail.ws; }
             }
-            Chart { slot: 11; height: 72px; scale: Procs.detail.scale; }
+            Chart { slot: 10; height: 72px; scale: Procs.detail.scale; }
             Text { text: Lang.t("CPU · son 2 dk", "CPU · last 2 min"); color: Theme.dim; font-size: Theme.font-caption; }
             Field { label: Lang.t("Başlangıç", "Started"); value: Procs.detail.started; }
             Field { label: Lang.t("Yol", "Path"); value: Procs.detail.path; wrap: true; }

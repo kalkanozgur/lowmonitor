@@ -832,13 +832,17 @@ pub fn load_or_create(path: &std::path::Path, legacy: &std::path::Path) -> std::
     Ok(c)
 }
 
-/// Yeni kurulum, "telefon sunucusu (LAN)" kapalı: `deck.toml` yoksa `bind = "127.0.0.1"` ile oluşturur
-/// (yalnız loopback dinlenir, keşif ve güvenlik duvarı kuralı yok; PC arayüzü çalışır). Varsa dokunmaz.
-pub fn create_loopback(path: &std::path::Path, legacy: &std::path::Path) -> std::io::Result<()> {
-    if path.exists() {
+/// Kurulumdaki telefon yanıtı (ADR-0058): kapalı → `bind = "127.0.0.1"` (yalnız loopback, keşif yok; PC
+/// arayüzü çalışır), açık → LAN IP'si. Dosya zaten o durumdaysa dokunmaz (elle yazılmış `bind` kalır).
+pub fn setup_lan(
+    path: &std::path::Path,
+    legacy: &std::path::Path,
+    on: bool,
+) -> std::io::Result<()> {
+    if path.exists() && lan_enabled(path) == on {
         return Ok(());
     }
-    set_lan(path, legacy, false)
+    set_lan(path, legacy, on)
 }
 
 /// `deck.toml`'da `bind`'i yazar (yorumlar korunur; dosya yoksa önce oluşturulur). `on` → bu PC'nin
@@ -871,14 +875,14 @@ mod loopback_tests {
     use super::*;
 
     #[test]
-    fn loopback_setup_creates_once() {
+    fn setup_lan_creates_and_keeps() {
         let d = std::env::temp_dir().join(format!("lowmon-deck-lb-{}", std::process::id()));
         let (p, legacy) = (d.join("deck.toml"), d.join("none.cfg"));
-        create_loopback(&p, &legacy).unwrap();
+        setup_lan(&p, &legacy, false).unwrap();
         let c = load(&p).unwrap();
         assert_eq!(c.bind, "127.0.0.1");
         assert!(!lan_enabled(&p));
-        create_loopback(&p, &legacy).unwrap(); // var olana dokunmaz
+        setup_lan(&p, &legacy, false).unwrap(); // aynı durumdaki dosyaya dokunmaz
         assert_eq!(load(&p).unwrap().token, c.token);
         // anahtar: LAN aç → loopback dışı, kapat → loopback; token ve yorumlar korunur
         set_lan(&p, &legacy, true).unwrap();
@@ -887,6 +891,13 @@ mod loopback_tests {
         assert!(std::fs::read_to_string(&p).unwrap().starts_with("# bind"));
         set_lan(&p, &legacy, false).unwrap();
         assert!(!lan_enabled(&p));
+        // elle yazılmış LAN adresi "açık" yanıtında korunur, "kapalı" yanıtında loopback olur
+        let t = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, t.replace("127.0.0.1", "10.1.2.3")).unwrap();
+        setup_lan(&p, &legacy, true).unwrap();
+        assert_eq!(load(&p).unwrap().bind, "10.1.2.3");
+        setup_lan(&p, &legacy, false).unwrap();
+        assert_eq!(load(&p).unwrap().bind, "127.0.0.1");
         let _ = std::fs::remove_dir_all(d);
     }
 }
