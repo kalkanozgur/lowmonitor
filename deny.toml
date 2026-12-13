@@ -1,0 +1,40 @@
+# cargo-deny (ADR-0063): haftalık tarama + PR CI. `cargo deny check`
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+# RustSec: güvenlik açığı hata; bakımsız / geri çekilmiş sürüm uyarı
+unmaintained = "workspace"
+yanked = "warn"
+ignore = []
+
+[licenses]
+# İzinli lisanslar (OR ifadesinde biri yeterli). Slint: Royalty-free 2.0 (README atfı, spek §2)
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "BSL-1.0",
+    "Unlicense",
+    "CC0-1.0",
+    "0BSD",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+# iç crate'ler sürümsüz path bağımlılığı; yayınlanmıyor
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# kendi repolarımız: lowvolume (ADR-0039), lowdeck-proto / lowdeck-client
+[sources.allow-org]
+github = ["kalkanozgur"]

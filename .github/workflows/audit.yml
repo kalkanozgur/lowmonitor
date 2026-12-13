@@ -1,0 +1,39 @@
+name: audit
+# Haftalık güvenlik / lisans taraması (ADR-0063): cargo-deny (RustSec, lisans, kaynak).
+# Bulgu varsa "audit" etiketli issue açılır; açık olan varsa yorum eklenir.
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Pazartesi 07:17 TSİ
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo-deny
+        id: deny
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
+      - name: Issue
+        if: steps.deny.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create audit --color B60205 --description "cargo-deny bulgusu" 2>/dev/null || true
+          n=$(gh issue list --label audit --state open --json number -q '.[0].number')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "Tarama yine başarısız: $RUN_URL"
+          else
+            gh issue create --label audit --title "audit: cargo-deny bulgusu ($(date -u +%F))" \
+              --body "Haftalık cargo-deny taraması başarısız (güvenlik açığı, lisans ya da kaynak). Ayrıntı: $RUN_URL"
+          fi
+          exit 1
