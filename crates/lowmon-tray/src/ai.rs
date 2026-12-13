@@ -255,20 +255,31 @@ pub fn on_hook(lp: isize) -> bool {
     true
 }
 
-/// Oturumun hesabı (ADR-0059): oturum başına bir satır, AI sekmesi hesaba göre süzer.
-fn remember_session(session: &str, org: &str) {
+/// Oturumun hesabı (ADR-0059): AI sekmesi hesaba göre süzer. Hook org'u yalnız pencere olaylarında
+/// yollar; araç olayındaki boş org bilinenle doldurulur, yoksa tray yeniden açılınca iş oturumu
+/// varsayılan hesabın bloğunda yanıyordu (kullanıcı, 2026-12-13).
+fn remember_session(ev: &mut lowmon_ai::activity::Event) {
     thread_local! {
-        static SEEN: RefCell<std::collections::HashSet<String>> = RefCell::default();
+        static KNOWN: RefCell<Option<std::collections::HashMap<String, String>>> = RefCell::default();
     }
     // Hook'tan gelen değerler dosyaya satır olarak girer: sekme / satır sonu taşıyan reddedilir
-    if session.is_empty()
-        || session.contains(['\t', '\n', '\r'])
-        || org.contains(['\t', '\n', '\r'])
+    if ev.session.is_empty()
+        || ev.session.contains(['\t', '\n', '\r'])
+        || ev.org.contains(['\t', '\n', '\r'])
     {
         return;
     }
-    // shortcut: dosya oturum başına ~50 B büyür, budanmaz; binlerce oturumda ayda bir kırpma eklenir
-    if !SEEN.with_borrow_mut(|s| s.insert(session.to_string())) {
+    let known = KNOWN.with_borrow_mut(|k| {
+        let k = k.get_or_insert_with(lowmon_ai::session_orgs);
+        let old = k.get(&ev.session).cloned();
+        if ev.org.is_empty() {
+            ev.org = old.clone().unwrap_or_default();
+        }
+        k.insert(ev.session.clone(), ev.org.clone());
+        old
+    });
+    // Yeni oturum ya da ilk kez öğrenilen org; shortcut: dosya oturum başına ~50 B büyür, budanmaz
+    if known.is_some_and(|o| !o.is_empty() || ev.org.is_empty()) {
         return;
     }
     use std::io::Write;
@@ -278,14 +289,14 @@ fn remember_session(session: &str, org: &str) {
         .append(true)
         .open(lowmon_ai::session_org_file())
     {
-        let _ = writeln!(f, "{session}\t{org}");
+        let _ = writeln!(f, "{}\t{}", ev.session, ev.org);
     }
 }
 
 /// `WM_HOOK`: kuyruktaki hook olaylarını etkinlik durumuna işler (kuyruk mesajı: yeniden giriş yok).
 pub fn drain_hooks() {
-    for ev in HOOKS.take() {
-        remember_session(&ev.session, &ev.org);
+    for mut ev in HOOKS.take() {
+        remember_session(&mut ev);
         // ADR-0052: kullanıcının yazdığı oturumun hesabı aktif (org'suz = terminal CLI, OAuth hesabı)
         if ev.hook == lowmon_ai::activity::Hook::UserPromptSubmit {
             AI.with_borrow(|a| {

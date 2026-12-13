@@ -224,14 +224,29 @@ impl Config {
     }
 }
 
+/// Oturum → org (`session-org.txt`). Hook org'u yalnız pencere olaylarında yollar: org'suz satır
+/// bilinen org'u silmez.
+pub fn session_orgs() -> std::collections::HashMap<String, String> {
+    session_orgs_from(&std::fs::read_to_string(session_org_file()).unwrap_or_default())
+}
+
+fn session_orgs_from(text: &str) -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    for (s, org) in text.lines().filter_map(|l| l.split_once('\t')) {
+        if !org.is_empty() || !m.contains_key(s) {
+            m.insert(s.to_string(), org.to_string());
+        }
+    }
+    m
+}
+
 fn session_accounts_from(
     sessions: &str,
     labels: &std::collections::HashMap<String, String>,
     default: &str,
 ) -> std::collections::HashMap<String, String> {
-    sessions
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
+    session_orgs_from(sessions)
+        .iter()
         .filter_map(|(s, org)| {
             let label = if org.is_empty() {
                 default
@@ -560,9 +575,14 @@ mod tests {
     #[test]
     fn session_accounts_map() {
         let labels = org_labels_from("org2\twork\n", "claude");
-        let m = session_accounts_from("a\t\nb\torg2\nc\torg9\n", &labels, "claude");
+        let m = session_accounts_from(
+            "a\t\nb\torg2\nc\torg9\nd\t\nd\torg2\nb\t\n",
+            &labels,
+            "claude",
+        );
         assert_eq!(m["a"], "claude");
-        assert_eq!(m["b"], "work");
+        assert_eq!(m["b"], "work"); // sonraki org'suz satır silmez
+        assert_eq!(m["d"], "work"); // sonradan öğrenilen org geçerli
         assert!(!m.contains_key("c"));
     }
 
