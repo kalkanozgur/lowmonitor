@@ -19,6 +19,8 @@ thread_local! {
     /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
     static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// Canlı bandı için son rapor kurulumu (Unix s)
+    static LIVE_AT: Cell<i64> = const { Cell::new(0) };
     /// Son çizilen grafik aralığı (unix s); hover bunu kullanır.
     static RANGE: Cell<(i64, i64)> = const { Cell::new((0, 0)) };
 }
@@ -38,11 +40,27 @@ pub fn init(ui: &MainWindow, offset: i64) {
 
 /// Raporu arka planda kurar; sürerken ikinci istek yok sayılır.
 pub fn refresh(ui: &MainWindow, offset: i64) {
+    ui.global::<Ai>()
+        .set_status(tr("Yükleniyor…", "Loading…").into());
+    build(ui, move |ui| render(ui, offset));
+}
+
+/// Canlı sekmesi: en fazla 2 dakikada bir raporu arka planda yeniden kurar (önbellekli; yalnız değişen
+/// döküm ayrıştırılır). Bitince `done` (bant metni) çağrılır.
+pub fn poll_live(ui: &MainWindow, done: fn(&MainWindow)) {
+    let now = unix_now();
+    // Kurulum ~20–60 ms (2026-12-13 ölçümü); harcama kovası 10 dk olduğundan 2 dk yeterli
+    if now - LIVE_AT.get() < 120 {
+        return;
+    }
+    LIVE_AT.set(now);
+    build(ui, done);
+}
+
+fn build(ui: &MainWindow, then: impl FnOnce(&MainWindow) + Send + 'static) {
     if BUSY.replace(true) {
         return;
     }
-    ui.global::<Ai>()
-        .set_status(tr("Yükleniyor…", "Loading…").into());
     let w = ui.as_weak();
     std::thread::spawn(move || {
         // ai.toml bozuksa tray zaten hata gösterir; rapor varsayılanla çıkar.
@@ -55,9 +73,83 @@ pub fn refresh(ui: &MainWindow, offset: i64) {
         let _ = w.upgrade_in_event_loop(move |ui| {
             BUSY.set(false);
             DATA.set(Some(d));
-            render(&ui, offset);
+            then(&ui);
         });
     });
+}
+
+/// Canlı bandı: "Tüketim 12,3 K/dk · bugün 14,3 M" (tüm hesaplar, efektif token). Rapor yoksa "".
+pub fn live_rate(now: i64, offset: i64) -> String {
+    DATA.with_borrow(|d| {
+        let Some(d) = d else { return String::new() };
+        let spend = || d.sessions.iter().flat_map(|s| &s.spend);
+        // Son ~10–20 dk: içinde bulunulan 10 dk kova + bir önceki
+        let from = now
+            - now.rem_euclid(lowmon_ai::breakdown::BUCKET_SEC)
+            - lowmon_ai::breakdown::BUCKET_SEC;
+        let recent: f64 = spend().filter(|b| b.at >= from).map(|b| b.effective).sum();
+        let today = report::range_from(View::Today, now, offset);
+        let total: f64 = spend().filter(|b| b.at >= today).map(|b| b.effective).sum();
+        let t = |v: f64| format_tokens(v, lang());
+        format!(
+            "{} {}/{} · {} {}",
+            tr("Tüketim", "Spend"),
+            t(recent / ((now - from).max(60) as f64 / 60.0)),
+            tr("dk", "min"),
+            tr("bugün", "today"),
+            t(total)
+        )
+    })
+}
+
+/// Limite kalan süre (s): `win` içindeki yüzde artışından doğrusal. Artış yok, veri
+/// az ya da pencerede sıfırlanma varsa None. `live`: tray'in şu anki yüzdesi; örnekle uyuşmazsa
+/// (başka hesap) tahmin yok.
+fn eta(
+    samples: &[report::Sample],
+    pick: fn(&report::Sample) -> Option<f64>,
+    live: f64,
+    now: i64,
+    win: i64,
+) -> Option<i64> {
+    let pts: Vec<(i64, f64)> = samples
+        .iter()
+        .filter(|s| s.ts >= now - win)
+        .filter_map(|s| pick(s).map(|p| (s.ts, p)))
+        .collect();
+    let (&(t0, p0), &(t1, p1)) = (pts.first()?, pts.last()?);
+    if t1 - t0 < win / 3 || p1 <= p0 || (p1 - live).abs() > 3.0 {
+        return None;
+    }
+    if pts.windows(2).any(|w| w[1].1 < w[0].1 - 1.0) {
+        return None;
+    }
+    let rate = (p1 - p0) / (t1 - t0) as f64;
+    Some(((100.0 - live).max(0.0) / rate) as i64)
+}
+
+/// Bant satırı eki: " · ~1s20dk'da dolar" / " · sıfırlanmaya dek yeter"; tahmin yoksa "".
+/// `session`: true = 5 sa penceresi (son 1 sa'e bakılır), false = hafta (son 24 sa).
+pub fn eta_text(session: bool, pct: f64, resets_at: i64, now: i64) -> String {
+    DATA.with_borrow(|d| {
+        let Some(d) = d else { return String::new() };
+        let (pick, win): (fn(&report::Sample) -> Option<f64>, i64) = if session {
+            (|s| s.session_pct, 3600)
+        } else {
+            (|s| s.week_pct, 86_400)
+        };
+        match eta(&d.samples, pick, pct, now, win) {
+            Some(e) if resets_at > 0 && now + e >= resets_at => {
+                format!(" · {}", tr("sıfırlanmaya dek yeter", "lasts until reset"))
+            }
+            Some(e) => format!(
+                " · ~{} {}",
+                lowmon_ai::text::remaining(lang(), e),
+                tr("sonra dolar", "to limit")
+            ),
+            None => String::new(),
+        }
+    })
 }
 
 /// "%47,7" / "47.7%"
@@ -520,6 +612,29 @@ pub fn hover_text(frac: f32, offset: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eta_linear() {
+        let s = |ts: i64, p: f64| report::Sample {
+            ts,
+            session_pct: Some(p),
+            week_pct: None,
+        };
+        let pick: fn(&report::Sample) -> Option<f64> = |s| s.session_pct;
+        // 60 dk'da %10 → %40: kalan %60 = 120 dk
+        let v = [s(0, 10.0), s(1800, 25.0), s(3600, 40.0)];
+        assert_eq!(eta(&v, pick, 40.0, 3600, 3600), Some(7200));
+        // sıfırlanma, artış yok, başka hesabın yüzdesi
+        assert_eq!(
+            eta(&[s(0, 80.0), s(3600, 5.0)], pick, 5.0, 3600, 3600),
+            None
+        );
+        assert_eq!(
+            eta(&[s(0, 10.0), s(3600, 10.0)], pick, 10.0, 3600, 3600),
+            None
+        );
+        assert_eq!(eta(&v, pick, 70.0, 3600, 3600), None);
+    }
 
     #[test]
     fn names() {

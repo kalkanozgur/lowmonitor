@@ -40,6 +40,7 @@ export component MainWindow inherits Window {
     in property <int> ai-session-level; // 0 normal, 1 uyarı, 2 kritik, 3 eski
     in property <int> ai-week-level;
     in property <string> ai-note;
+    in property <string> ai-rate; // token tüketimi (rapor varsa)
     in-out property <int> tab: 0; // 0 = Canlı, 1 = Olaylar, 2 = Geçmiş, 3 = Süreçler, 4 = AI
     // Süreçler (LM spek §9.4): tarama Rust'ta, yalnız bu sekme görünürken 2 s'de bir
     callback tab-changed(int);
@@ -179,6 +180,7 @@ export component MainWindow inherits Window {
                     for row in [
                         { text: root.ai-session, level: root.ai-session-level },
                         { text: root.ai-week, level: root.ai-week-level },
+                        { text: root.ai-rate, level: 0 },
                     ]: Text {
                         text: row.text;
                         color: row.level == 3 ? Theme.dim : row.level == 2 ? Theme.critical : row.level == 1 ? Theme.caution : Theme.text;
