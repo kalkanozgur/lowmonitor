@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Düzeltildi
+- Güncelle'ye ikinci kez basınca setup yeniden indirilip açık dosyanın üzerine yazılmaya çalışılıyor, hata veriyor ve iki setup açılıyordu: setup başlayınca durum "kurulum başlatıldı", menü düğmesi gri; UAC iptal edilirse yeniden denenebilir
 
 ## [1.5.0] - 2026-12-13
 Tüm Claude hesapları aynı anda (ADR-0059), Claude sekmesi, Canlı'da token tüketimi ve limit tahmini.

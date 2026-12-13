@@ -41,6 +41,8 @@ pub enum Status {
     UpToDate,
     Available(Release),
     Downloading,
+    /// Setup başlatıldı (UAC / kurulum sürüyor); ikinci istek aynı dosyayı yeniden indirip yazamasın
+    Installing,
     Failed(String),
 }
 
@@ -166,7 +168,10 @@ fn post(hwnd: usize, msg: u32, wp: usize) {
 pub fn start_check(hwnd: HWND, msg: u32, manual: bool) {
     {
         let mut s = lock(&STATE);
-        if matches!(*s, Status::Checking | Status::Downloading) {
+        if matches!(
+            *s,
+            Status::Checking | Status::Downloading | Status::Installing
+        ) {
             return;
         }
         *s = Status::Checking;
@@ -190,7 +195,13 @@ pub fn start_check(hwnd: HWND, msg: u32, manual: bool) {
 
 /// Arka planda indirip doğrular; bitince `msg` gelir (`take_ready` doluysa kurulum başlatılabilir).
 pub fn start_download(hwnd: HWND, msg: u32, rel: Release) {
-    *lock(&STATE) = Status::Downloading;
+    {
+        let mut s = lock(&STATE);
+        if matches!(*s, Status::Downloading | Status::Installing) {
+            return;
+        }
+        *s = Status::Downloading;
+    }
     let h = hwnd as usize;
     let spawned = thread::Builder::new()
         .name("update-download".into())
@@ -219,6 +230,7 @@ pub fn describe(s: &Status, tr: fn(&'static str, &'static str) -> &'static str) 
         Status::UpToDate => format!("{v} · {}", tr("güncel", "up to date")),
         Status::Available(r) => format!("{v} · {} {}", r.tag, tr("mevcut", "available")),
         Status::Downloading => format!("{v} · {}", tr("indiriliyor…", "downloading…")),
+        Status::Installing => format!("{v} · {}", tr("kurulum başlatıldı", "setup started")),
         Status::Failed(e) => format!(
             "{v} · {}: {}",
             tr("denetlenemedi", "check failed"),
@@ -231,16 +243,28 @@ pub fn describe(s: &Status, tr: fn(&'static str, &'static str) -> &'static str) 
 /// Dosya yalnız-okuma paylaşımıyla açık tutulur, özet yeniden doğrulanır: doğrulama ile UAC onayı arasında
 /// başka süreç `%TEMP%`'teki exe'yi yazamaz / silemez / yeniden adlandıramaz (TOCTOU).
 pub fn launch(hwnd: HWND, path: &std::path::Path, sha256: &str) {
+    // Başarısızsa durum `Failed`: sonraki "Güncelle" yeniden denetleyip indirir
+    let ok = run_setup(hwnd, path, sha256);
+    *lock(&STATE) = if ok {
+        Status::Installing
+    } else {
+        Status::Failed("kurulum başlatılamadı (UAC iptal ya da dosya doğrulanamadı)".into())
+    };
+}
+
+fn run_setup(hwnd: HWND, path: &std::path::Path, sha256: &str) -> bool {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     const FILE_SHARE_READ: u32 = 1;
+    // ShellExecuteW UAC sürerken ileti döngüsünü çalıştırır: ikinci tık bu arada yeni indirme başlatmasın
+    *lock(&STATE) = Status::Installing;
     let Ok(mut f) = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(path)
     else {
-        return;
+        return false;
     };
     let mut h = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -248,16 +272,17 @@ pub fn launch(hwnd: HWND, path: &std::path::Path, sha256: &str) {
         match f.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => h.update(&buf[..n]),
-            Err(_) => return,
+            Err(_) => return false,
         }
     }
     if hex(&h.finalize()) != sha256 {
         drop(f);
         let _ = std::fs::remove_file(path);
-        return;
+        return false;
     }
     // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar; `f` UAC onayı bitene dek (ShellExecuteW dönene dek) açık kalır.
-    unsafe {
+    // > 32 = başladı (ShellExecuteW sözleşmesi); UAC iptali 5 döner
+    let r = unsafe {
         ShellExecuteW(
             hwnd,
             wide("open").as_ptr(),
@@ -265,9 +290,10 @@ pub fn launch(hwnd: HWND, path: &std::path::Path, sha256: &str) {
             std::ptr::null(),
             std::ptr::null(),
             SW_SHOWNORMAL,
-        );
-    }
+        )
+    };
     drop(f);
+    r as usize > 32
 }
 
 #[cfg(test)]
