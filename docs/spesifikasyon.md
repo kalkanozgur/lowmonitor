@@ -33,7 +33,7 @@
 - **Referans:** Görev Yöneticisi ~%1 / 30–50 MB, HWiNFO ~%0.5–1 / 30–60 MB.
 
 **Prensipler**
-- PDH, WMI, .NET, WebView yok. Doğrudan Win32/NT API. Tek istisna (ADR-0033): tray'de ACPI termal bölge sayacı PDH ile okunur (CPU °C; başka sürücüsüz yol yok). Servise PDH girmez. Termal bölge değer vermezse CPU °C, açıksa HWiNFO'nun paylaşılan belleğinden salt okunur alınır (ADR-0048; sürücü / yükseltme yok).
+- PDH, WMI, .NET, WebView yok. Doğrudan Win32/NT API. Tek istisna (ADR-0033): tray'de ACPI termal bölge sayacı PDH ile okunur (CPU °C; başka sürücüsüz yol yok). Servise PDH girmez. Termal bölge değer vermezse CPU °C (AMD Zen), PawnIO kuruluysa servisin SMN okumasından `Global\LowMonitorCpuTemp` paylaşılan belleğiyle, yalnız tray istediğinde alınır (ADR-0061; tek izinli çekirdek sürücüsü PawnIO, isteğe bağlı, yalnız serviste); o da yoksa, açıksa HWiNFO'nun paylaşılan belleğinden salt okunur alınır (ADR-0048).
 - Async runtime (tokio) yok; tek toplayıcı thread + olay tabanlı pipe thread.
 - Kimse dinlemiyorsa canlı akış **üretilmez**.
 - En az yetki: servis LocalService, müdahale kullanıcı token'ı / UAC ile.
@@ -54,7 +54,7 @@
 | `lowmon-hook` | Claude Code hook komutu: stdin'deki olaydan `hook_event_name`, `session_id`, `tool_name`, proje adı, güvenli özet; bekleme ve tur başı / sonu olaylarında oturum penceresinin tutamacı (`hwnd`, ADR-0048, ADR-0051); `StopFailure` hata türü (yalnız `[a-z_]`); Claude masaüstü oturum kimliği (`host`, `CLAUDE_CODE_HOST_SESSION_ID`, yalnız `local_…` biçimi) → tray'e `WM_COPYDATA`, çıkar (ADR-0034) | Kullanıcı (Claude Code başlatır) | Yalnız `kernel32` + `user32`; her zaman sessiz, çıkış 0 |
 | `lowmon-launch` (`LowMonitor.exe`) | Başlat menüsü başlatıcısı (ADR-0049, ADR-0053): tray yok / askıdaysa yalnız tray'i, tray sağlıklıysa arayüzü açar; LAN açıksa `lowmon-net`; servis durmuşsa uyarır; çıkar. Kurucu `{autoprograms}\LowMonitor` kısayolunu koyar. Uygulama simgesi `assets/lowmonitor.ico` exe kaynağında (ADR-0050) | Kullanıcı (Başlat menüsü) | Yalnız `windows-sys` |
 | `lowmon-ui` | Grafikler, olaylar, geçmiş, süreçler (ADR-0031; eski LowDeck masaüstü) | Kullanıcı (asInvoker), tray'deki deck'e loopback | Slint (Royalty-free 2.0, README atfı) |
-| `lowmon-sensors` (lib) | Servisin ölçmediği sensörler, tray içinde (ADR-0033): GPU % + °C (D3DKMT, ayrık GPU), disk °C (`StorageDeviceTemperatureProperty`), CPU °C (ACPI termal bölge, PDH; yoksa HWiNFO paylaşılan belleği, ADR-0048). Yalnız taskbar sistem bloğu açıkken okunur; geçmişe yazılmaz | — | `windows-sys` (D3DKMT, PDH, Ioctl, Memory) |
+| `lowmon-sensors` (lib) | Servisin ölçmediği sensörler, tray içinde (ADR-0033): GPU % + °C (D3DKMT, ayrık GPU), disk °C (`StorageDeviceTemperatureProperty`), CPU °C (ACPI termal bölge, PDH; yoksa servisin PawnIO Tctl okuması, ADR-0061; o da yoksa HWiNFO paylaşılan belleği, ADR-0048). Yalnız taskbar sistem bloğu açıkken okunur; geçmişe yazılmaz | — | `windows-sys` (D3DKMT, PDH, Ioctl, Memory) |
 | `lowmon-gpu` | GPU / sıcaklık üreticisi (geçmiş + telefon; `lowmon-sensors`'ı kullanır) | Kullanıcı | **Sonra tasarlanacak** (ADR-0033 Faz 4) |
 | `lowmon-net` | LAN veri yayıncısı (WebSocket), Mi Note 10 Lite vb. istemciler için | Kullanıcı | Bkz. §16 |
 

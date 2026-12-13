@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- CPU °C (ADR-0061): termal bölgesi olmayan AMD Zen kartlarda PawnIO kuruluysa (pawnio.eu) servis Tctl'yi okur; HWiNFO'nun açık olması gerekmez. PawnIO yoksa davranış değişmez. Katkı: @poyrazwq579
 
 ## [1.5.1] - 2026-12-13
 İki Claude profiliyle kullanım düzeltmeleri, kalıcı "bitti" balonu (ADR-0060).

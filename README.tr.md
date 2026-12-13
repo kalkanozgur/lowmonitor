@@ -66,7 +66,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 | `lowmon-deck` | Tray içindeki telefon / arayüz sunucusu: TCP 47810 + UDP 47811 keşif, ses / medya / kilit / güç, süreçler, geçmiş, AI raporu |
 | `lowmon-taskbar` | Taskbar'a gömülü gösterge blokları (sistem ızgarası + AI sağlayıcı / hesap başına blok), monitör başına |
 | `lowmon-ai` | Claude kullanımı (OAuth / sessionKey, birden çok hesap), Codex kullanımı, CSV geçmişi, token raporu, Claude Code etkinliği |
-| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI termal bölge; kartta yoksa HWiNFO paylaşılan belleği) |
+| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI termal bölge; kartta yoksa servisin isteğe bağlı PawnIO sürücüsüyle okuduğu AMD Tctl, o da yoksa HWiNFO paylaşılan belleği). Tctl bazı Ryzen'lerde gerçek çekirdek sıcaklığından yüksektir: Zen 1 X modellerinde (ör. 1700X, 1800X) +20 °C, 2700X'te +10 °C |
 | `lowmon-core`, `lowmon-proto` | Kayıt biçimi, kripto, ayar; pipe protokolü ve metrik tipleri |
 | `tools/lwm-dump`, `tools/lowmon-hook` | Log dışa aktarma / inceleme; Claude Code hook komutu |
 | `tools/lowmon-launch` | `LowMonitor.exe` Başlat menüsü başlatıcısı: tray çalışmıyorsa (ya da askıdaysa) tray'i, çalışıyorsa arayüzü açar |

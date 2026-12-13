@@ -1,7 +1,7 @@
 //! Win32 katmanı: D3DKMT (GPU), disk sıcaklık sorgusu, PDH termal bölge.
 use crate::{
     ADAPTER_SOFTWARE, Reading, Sources, hwinfo_cpu_c, kelvin_to_c, parse_disk_temp, pick_adapter,
-    usage_pct,
+    svc_value, usage_pct,
 };
 use std::ptr;
 use std::time::Instant;
@@ -29,6 +29,8 @@ use windows_sys::Win32::System::Performance::{
     PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_MORE_DATA, PdhAddEnglishCounterW,
     PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -329,7 +331,43 @@ impl Drop for Thermal {
     }
 }
 
-// ---------------- CPU sıcaklığı: HWiNFO paylaşılan belleği (ACPI termal bölge yoksa; ADR-0048) ----------------
+// ---------------- CPU sıcaklığı: servisin PawnIO okuması (ACPI termal bölge yoksa; ADR-0061) ----------------
+
+/// `lowmon-svc` (`cputemp.rs`) yazar: [tick ms: u64][°C: f32]; kullanıcılara salt okunur.
+const SVC_NAME: &str = r"Global\LowMonitorCpuTemp";
+/// Servis yalnız bu olay kurulunca okur: burası çağrılmadıkça (gösterge kapalı, ACPI var) IOCTL yok.
+const SVC_REQ_NAME: &str = r"Global\LowMonitorCpuTempReq";
+
+/// Yeni değer ister ve son yazılan CPU °C'yi döner; servis kapalı / PawnIO yok / değer bayatsa `None`
+/// (ilk çağrıda da: değer servisin sonraki örneğinde gelir). Nesneler her okumada açılıp kapanır.
+fn svc_cpu_c() -> Option<i32> {
+    // SAFETY: adlar NUL sonlu; olay yalnız kurulup kapatılır. Görünüm salt okunur ve 16 bayt (servis bu boyla oluşturur), yalnız bu
+    // blokta okunur, sonra görünüm ve tutamaç kapatılır.
+    unsafe {
+        let req = OpenEventW(EVENT_MODIFY_STATE, 0, wide(SVC_REQ_NAME).as_ptr());
+        if req.is_null() {
+            return None;
+        }
+        SetEvent(req);
+        CloseHandle(req);
+        let h = OpenFileMappingW(FILE_MAP_READ, 0, wide(SVC_NAME).as_ptr());
+        if h.is_null() {
+            return None;
+        }
+        let view = MapViewOfFile(h, FILE_MAP_READ, 0, 0, 16);
+        let out = (!view.Value.is_null()).then(|| {
+            let p = view.Value.cast::<u8>();
+            let tick = ptr::read_volatile(p.cast::<u64>());
+            let c = ptr::read_volatile(p.add(8).cast::<f32>());
+            UnmapViewOfFile(view);
+            svc_value(tick, c, GetTickCount64())
+        });
+        CloseHandle(h);
+        out.flatten()
+    }
+}
+
+// ---------------- CPU sıcaklığı: HWiNFO paylaşılan belleği (ACPI ve PawnIO yoksa; ADR-0048) ----------------
 
 /// HWiNFO "Shared Memory Support" açıkken oluşturduğu bellek.
 const HW_NAME: &str = r"Global\HWiNFO_SENS_SM2";
@@ -387,7 +425,9 @@ pub struct Sensors {
     gpu: Option<Gpu>,
     disks: Option<Disks>,
     thermal: Option<Thermal>,
-    /// ACPI termal bölge değer vermezse CPU °C kaynağı
+    /// CPU °C okunsun mu (ACPI termal bölge değer vermezse servisin PawnIO okuması)
+    cpu_temp: bool,
+    /// İkisi de değer vermezse CPU °C kaynağı
     hwinfo: Option<Hwinfo>,
     disk_c: Option<i32>,
     reads: u32,
@@ -401,6 +441,7 @@ impl Sensors {
             gpu: s.gpu.then(Gpu::open).flatten(),
             disks: s.disk_temp.then(Disks::open),
             thermal: s.cpu_temp.then(Thermal::open).flatten(),
+            cpu_temp: s.cpu_temp,
             hwinfo: s.cpu_temp.then_some(Hwinfo { found: None }),
             disk_c: None,
             reads: 0,
@@ -421,6 +462,7 @@ impl Sensors {
                 .thermal
                 .as_mut()
                 .and_then(Thermal::read)
+                .or_else(|| self.cpu_temp.then(svc_cpu_c).flatten())
                 .or_else(|| self.hwinfo.as_mut().and_then(Hwinfo::read)),
             disk_c: self.disk_c,
         }
