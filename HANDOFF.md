@@ -1,10 +1,12 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main, PR #115 (ADR-0060, v1.5.1)
+**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main, PR #116 (ADR-0061, v1.6.0)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
 ## Sırada (2026-12-13)
+**v1.6.0** (PR #116 @poyrazwq579 + release PR, tag `v1.6.0`, ADR-0061): ACPI termal bölgesi olmayan AMD Zen (17h–1Ah) kartlarda PawnIO kuruluysa servis Tctl'yi okur, tray `Global\LowMonitorCpuTemp`'ten alır; okuma yalnız tray `Global\LowMonitorCpuTempReq` olayını kurunca. Son hâli kurulu serviste denenmedi.
+- Açık: PawnIO aygıt iznini (`NT SERVICE\LowMonitor` SID'i) kurucu / `lowmon-svc install` vermiyor (ADR-0061 madde 3); izin sonradan verilirse servis yeniden başlatılmalı. IOCTL maliyeti ölçülmedi. ADR-0061 durumu hâlâ "Önerildi".
 **v1.5.0 yayında** (PR #112 → `f5167ee`, tag `v1.5.0`): tüm Claude hesapları (isteğe bağlı, hesap başına blok + harf rozeti, balon çalışan hesabın bloğunda), AI sekmesi → Claude (hesap seçici, yeniden adlandırma `[account_names]`), Canlı'da token tüketimi + limit tahmini. Kullanıcının PC'sinde dev build (`target\release`) çalışıyor; kuruluma dönüş: tray ▸ Çıkış, Başlat ▸ LowMonitor.
 - Açık: bu makinede hook `org` alanı hep boş geldi → bütün oturumlar varsayılan hesaba sayılıyor; iş hesabı oturumunda balonun `w` bloğuna geçtiği denenmedi.
 **v1.5.1** (PR #115, tag `v1.5.1`, ADR-0060): aynı hesabın girişleri tek blok, hesap blokları kendi oturumlarıyla aynı anda yanıp söner, ek masaüstü profilindeki (`%APPDATA%\Claude-*`) oturumun balonu `claude-desktop.exe --user-data-dir` ile o profilde açılır, org'suz hook olayı bilinen org'la dolar, bitti / hata balonu tıklanana dek kalır. Elle: kullanıcı dev build ile 2 blok + eş zamanlı yanma + balon tıkı (iş profili, elle komutla) doğruladı; tray'den ek profil bağlantısı ve kalıcı balon kurulu sürümde denenecek.
