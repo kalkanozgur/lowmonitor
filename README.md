@@ -66,7 +66,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 | `lowmon-deck` | Phone / UI server inside the tray: TCP 47810 + UDP 47811 discovery, audio / media / lock / power, processes, history, AI report |
 | `lowmon-taskbar` | Meter blocks embedded in the taskbar (system grid + one block per AI provider / account), per monitor |
 | `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, CSV history, token report, Claude Code activity |
-| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; HWiNFO shared memory when the board has none) |
+| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; when the board has none, AMD Tctl read by the service via the optional PawnIO driver, then HWiNFO shared memory) |
 | `lowmon-core`, `lowmon-proto` | Record format, crypto, config; pipe protocol and metric types |
 | `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code hook command |
 | `tools/lowmon-launch` | `LowMonitor.exe` Start menu launcher: opens the tray if it is not running (or replaces a hung one), otherwise the UI |

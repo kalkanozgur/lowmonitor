@@ -1,6 +1,7 @@
 //! lowmon-svc — servis + install/start/stop/uninstall (spek §11), `run` = konsol modu (geliştirme).
 mod alarm;
 mod collect;
+mod cputemp;
 mod export;
 mod firewall;
 mod keystore;
@@ -129,8 +130,9 @@ fn install(no_lan: bool) -> Result<(), Box<dyn Error>> {
     s.set_delayed_auto_start(true)?;
     s.set_config_service_sid_info(ServiceSidType::Unrestricted)?;
     s.set_preshutdown_timeout(Duration::from_secs(5))?;
-    // Gereksiz privilege'lar düşer (spek §11 adım 3); dizin geçişi için tek bir tane yeterli.
-    let mut privs = security::wide("SeChangeNotifyPrivilege\0");
+    // Gereksiz privilege'lar düşer (spek §11 adım 3): dizin geçişi + CPU °C paylaşılan belleği
+    // (`Global\LowMonitorCpuTemp`, ADR-0061).
+    let mut privs = security::wide("SeChangeNotifyPrivilege\0SeCreateGlobalPrivilege\0");
     let req = SERVICE_REQUIRED_PRIVILEGES_INFOW {
         pmszRequiredPrivileges: privs.as_mut_ptr(),
     };
@@ -437,6 +439,7 @@ fn collect_loop(
     let mut paused = false;
     let (mut engine, mut fired) = (Engine::new(&cfg.alarm), Vec::new());
     let mut sys = SysEvents::default();
+    let mut cpu_temp = cputemp::CpuTemp::open(); // PawnIO yoksa None (ADR-0061)
     for &name in start {
         sys.push(name, 0, now_ms());
     }
@@ -536,6 +539,9 @@ fn collect_loop(
             });
             if gap {
                 engine.gap(); // uyku / duraklama: yarım süreler geçersiz
+            }
+            if let Some(t) = cpu_temp.as_mut() {
+                t.update();
             }
             engine.step(&s, &collector.ctx, &mut fired);
             for (id, t, v) in &fired {

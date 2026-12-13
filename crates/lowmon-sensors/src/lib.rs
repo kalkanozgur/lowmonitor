@@ -5,7 +5,8 @@
 //! - disk °C: `IOCTL_STORAGE_QUERY_PROPERTY` + `StorageDeviceTemperatureProperty`, en sıcak disk
 //! - CPU °C: ACPI termal bölge, PDH sayacı. Spek §1 "PDH yok" kuralına ADR-0033 istisnası:
 //!   yalnız bu sayaç, yalnız tray. Çip sıcaklığı değil, kaba olabilir. Termal bölgesi olmayan kartlarda
-//!   (çoğu AMD masaüstü) HWiNFO açıksa ve "Shared Memory Support" etkinse onun belleğinden (ADR-0048)
+//!   (çoğu AMD masaüstü) servisin PawnIO ile okuyup paylaşılan belleğe yazdığı Tctl'den (ADR-0061); o da
+//!   yoksa HWiNFO açıksa ve "Shared Memory Support" etkinse onun belleğinden (ADR-0048)
 //!
 //! Yükseltme gerekmez. Yalnız okunurken maliyet var: çağıran gösterge kapalıyken `read` çağırmaz.
 pub mod log;
@@ -85,7 +86,18 @@ pub fn parse_disk_temp(buf: &[u8]) -> Option<i32> {
         .max()
 }
 
-// ---------------- HWiNFO paylaşılan belleği (ACPI termal bölge yoksa CPU °C; issue #101) ----------------
+// ---------------- Servisin PawnIO okuması (ACPI termal bölge yoksa CPU °C; ADR-0061) ----------------
+
+/// Değer bu kadar eskiyse gösterilmez: servis en uzun örnekleme aralığında (60 s) bir yazar.
+const SVC_MAX_AGE_MS: u64 = 65_000;
+
+/// Servisin yazdığı (tick ms, °C) → °C. Bayat, hiç yazılmamış (tick 0), NaN ya da -20..150 dışı → `None`.
+pub fn svc_value(tick: u64, c: f32, now: u64) -> Option<i32> {
+    (tick != 0 && now.saturating_sub(tick) <= SVC_MAX_AGE_MS && (-20.0..150.0).contains(&c))
+        .then(|| c.round() as i32)
+}
+
+// ---------------- HWiNFO paylaşılan belleği (ACPI ve PawnIO değer vermezse CPU °C; issue #101) ----------------
 // Düzen: HWiNFO SDK `HWiNFO_SENSORS_SHARED_MEM2` (paketli). Başlık: imza @0, okuma bölümü konumu @32,
 // öğe boyu @36, öğe sayısı @40 (44 bayt). Okuma öğesi: tür @0 (1 = sıcaklık), özgün etiket char[128] @12,
 // birim char[16] @268, güncel değer f64 @284.
@@ -170,6 +182,17 @@ mod tests {
             b[e + HW_VALUE..e + HW_VALUE + 8].copy_from_slice(&v.to_le_bytes());
         }
         b
+    }
+
+    #[test]
+    fn svc_shm() {
+        let now = 100_000;
+        assert_eq!(svc_value(now - 1_000, 61.6, now), Some(62));
+        // bayat (servis duraklatıldı / takıldı), hiç yazılmamış, okunamadı, aralık dışı
+        assert_eq!(svc_value(now - 70_000, 61.6, now), None);
+        assert_eq!(svc_value(0, 0.0, now), None);
+        assert_eq!(svc_value(now, f32::NAN, now), None);
+        assert_eq!(svc_value(now, 200.0, now), None);
     }
 
     #[test]
