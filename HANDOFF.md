@@ -1,10 +1,14 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `feat/ui-redesign` (ADR-0054…0058, PR #110, v1.4.5)
+**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `f5167ee` (ADR-0059, PR #112, v1.5.0)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
 ## Sırada (2026-12-13)
+**v1.5.0 yayında** (PR #112 → `f5167ee`, tag `v1.5.0`): tüm Claude hesapları (isteğe bağlı, hesap başına blok + harf rozeti, balon çalışan hesabın bloğunda), AI sekmesi → Claude (hesap seçici, yeniden adlandırma `[account_names]`), Canlı'da token tüketimi + limit tahmini. Kullanıcının PC'sinde dev build (`target\release`) çalışıyor; kuruluma dönüş: tray ▸ Çıkış, Başlat ▸ LowMonitor.
+- Açık: bu makinede hook `org` alanı hep boş geldi → bütün oturumlar varsayılan hesaba sayılıyor; iş hesabı oturumunda balonun `w` bloğuna geçtiği denenmedi.
+- Sıradaki: Gemini/Antigravity okuyucusu (kullanıcı örnek veri çekme programı verecek); her sağlayıcının kendi UI sekmesi.
+
 **v1.4.5 yayında** (PR #110 → `b8185c2`, GitHub derlemesi hatasız, setup SHA-256 doğrulandı). Kullanıcının PC'sinde `1.4.5-test` kurulu (uygulama kodu aynı).
 1. Kullanıcı yayındaki setup'ı kurar ve sonucu yazar: güncellemede telefon / Claude işaretli gelmeli, tray menüsünde "kurulu değil" olmamalı, Spotify başlığından hepsini kapatma, i düğmesi, güncelleme iletisi öne gelmeli, balona tıklama, açık tema + uyku. Sıfırdan kurulum: arkadaşın PC'si (telefon işaretsiz → Telefon bölümü gri). Geri dönüş: v1.4.4 setup; düzeltme v1.4.6
 2. Tray CPU artışı (2026-12-15'ten sonra; haftalık kullanım limiti dolmak üzereydi): 7,0 ms/s ölçüldü, spek kaydı ~1,7. Önce Claude boştayken ve arayüz kapalıyken ölç; olası neden çalışma animasyonu (≈ 4 çizim/s), doğrulanmadı. [Ölçüm](docs/olcumler/2026-12-13_v1.4.5-sistem-yuku.md)
