@@ -2417,6 +2417,11 @@ mod tests {
         h.draw("procs-1-hover");
         h.mv(x, y);
         h.draw("procs-2-button");
+        // Bilgi düğmesi (ilk üye): ayrıntı paneli açılır, yeniden kapanır
+        h.click(x - 36.0, y + 36.0);
+        h.draw("procs-2b-detail");
+        let detail = ui.global::<Procs>().get_detail().name;
+        ui.global::<Procs>().invoke_close();
         h.click(x, y);
         h.draw("procs-3-confirm");
         let armed = ui.global::<Procs>().get_confirm();
@@ -2433,6 +2438,7 @@ mod tests {
             let _ = k.wait();
         }
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(detail, NAME);
         assert!(armed, "ilk tık onay istemedi");
         assert_eq!(left, 0, "kapanmayan süreç");
     }
