@@ -314,14 +314,7 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         drop(g);
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
-        let col_gap = scale(
-            if grid.gap_px > 0 {
-                grid.gap_px
-            } else {
-                cfg.col_gap_px
-            },
-            dpi,
-        );
+        let col_gap = scale(cfg.col_gap_px, dpi);
         // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
         let (isz, igap) = match grid.icon {
             Some(_) => (((1.1 * lh).round() as i32).min(h.max(1)), scale(5, dpi)),
@@ -454,6 +447,40 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                     *px.add(((y0 + dy) * w + ix + dx) as usize) = v;
                 }
             }
+        }
+        // Hesap rozeti (ADR-0059): maske DIB'e doğrudan yazıldığından üstüne ayrı GDI+ geçişiyle
+        if let Some((badge, rgb)) = grid.icon.and_then(|i| Some((i.badge?, i.rgb))) {
+            let mut bitmap: *mut GpBitmap = null_mut();
+            GdipCreateBitmapFromScan0(w, h, w * 4, PARGB, bits.cast(), &mut bitmap);
+            let bitmap = Gp(bitmap.cast::<GpImage>(), GdipDisposeImage);
+            let mut g = null_mut();
+            GdipGetImageGraphicsContext(bitmap.0, &mut g);
+            let g = Gp(g, GdipDeleteGraphics);
+            GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
+            let mut small = null_mut();
+            GdipCreateFont(fam.0, px * 0.62, FontStyleBold, UnitPixel, &mut small);
+            let small = Gp(small, GdipDeleteFont);
+            let mut brush: *mut GpSolidFill = null_mut();
+            GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);
+            let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
+            GdipSetStringFormatAlign(fmt.0, StringAlignmentFar);
+            let t: Vec<u16> = badge.to_string().encode_utf16().collect();
+            // Simge karesinin sağ alt köşesi, biraz dışa taşar (kıvılcımın üstünü örtmesin)
+            let rect = RectF {
+                X: (ix + isz / 2) as f32,
+                Y: (h - isz) as f32 / 2.0 + isz as f32 * 0.45,
+                Width: (isz / 2 + igap) as f32,
+                Height: isz as f32 * 0.7,
+            };
+            GdipDrawString(
+                g.0,
+                t.as_ptr(),
+                t.len() as i32,
+                small.0,
+                &rect,
+                fmt.0,
+                brush.0,
+            );
         }
         Some(img)
     }

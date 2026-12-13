@@ -50,6 +50,8 @@ pub struct Config {
     pub summary_dir: String,
     /// ≥ 2 Claude Code girişinin hepsini göster (ADR-0059); kapalıyken yalnız aktif hesap sorgulanır
     pub all_accounts: bool,
+    /// Giriş adı → görünen ad (`[account_names] work = "İş"`); yoksa giriş adı
+    pub account_names: std::collections::HashMap<String, String>,
     pub colors: usage::Colors,
 }
 
@@ -65,6 +67,7 @@ impl Default for Config {
             report_sessions: 30,
             summary_dir: String::new(),
             all_accounts: false,
+            account_names: Default::default(),
             colors: usage::Colors::default(),
         }
     }
@@ -134,6 +137,27 @@ pub fn session_accounts() -> std::collections::HashMap<String, String> {
         &read(data_dir().join("accounts.txt")),
         &fetch::account_label(&claude_dir().join(".credentials.json")),
     )
+}
+
+/// Org → giriş adı (`accounts.txt`, işçi öğrendikçe yazar).
+pub fn org_labels() -> std::collections::HashMap<String, String> {
+    std::fs::read_to_string(data_dir().join("accounts.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(o, l)| (o.to_string(), l.to_string()))
+        .collect()
+}
+
+impl Config {
+    /// Görünen hesap adı: `account_names`'te varsa o, yoksa giriş adı.
+    pub fn account_name<'a>(&'a self, label: &'a str) -> &'a str {
+        self.account_names
+            .get(label)
+            .map(String::as_str)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(label)
+    }
 }
 
 fn session_accounts_from(

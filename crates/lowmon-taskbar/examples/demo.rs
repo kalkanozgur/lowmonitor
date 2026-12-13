@@ -111,7 +111,6 @@ fn main() {
                 ],
                 right: false,
                 icon: None,
-                gap_px: 0,
             },
         );
         bar.show(1, Grid::lines(lines(0)));

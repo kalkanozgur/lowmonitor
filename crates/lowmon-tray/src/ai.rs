@@ -73,6 +73,10 @@ thread_local! {
     /// `[ai] providers` / `mode` (ADR-0046); `start` sonrası boş olmaz (Claude'a düşer)
     static PROVIDERS: RefCell<Vec<Provider>> = const { RefCell::new(Vec::new()) };
     static MODE: std::cell::Cell<AiMode> = const { std::cell::Cell::new(AiMode::Side) };
+    /// Claude giriş adları, dosya sırasıyla (ADR-0059); `all_accounts` kapalıysa boş → tek Claude bloğu
+    static LABELS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Org → giriş adı (`accounts.txt`); hook gelince tazelenir
+    static ORG_LABELS: RefCell<std::collections::HashMap<String, String>> = RefCell::default();
     /// `rotate` modunda sıradaki sağlayıcı
     static ROT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Codex durumu önbelleği: (okuma zamanı, durum); dosya taramasını sıklaştırmamak için
@@ -120,6 +124,21 @@ pub fn start(hwnd: HWND) {
     let on_change = Box::new(move |_: &State| unsafe {
         PostMessageW(owner as HWND, WM_AI, 0, 0);
     });
+    // ADR-0059: birden çok Claude girişi → her hesap ayrı blok
+    let labels: Vec<String> = if cfg.all_accounts {
+        lowmon_ai::credential_files()
+            .iter()
+            .map(|p| lowmon_ai::fetch::account_label(p))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    LABELS.set(if labels.len() >= 2 {
+        labels
+    } else {
+        Vec::new()
+    });
+    ORG_LABELS.set(lowmon_ai::org_labels());
     // Kurulumda Claude / Codex seçilmediyse (ADR-0058) sorgu ve gösterge yok
     if crate::autostart::installed("Claude") {
         let run = lowmon_ai::start(cfg.clone(), on_change, log);
@@ -137,11 +156,8 @@ pub fn start(hwnd: HWND) {
         providers.push(Provider::Claude);
     }
     let (mode, rotate_ms) = (tb.ai.mode, tb.ai.rotate_sec.max(2).saturating_mul(1000));
-    let blocks = if mode == AiMode::Side {
-        providers.len()
-    } else {
-        1
-    };
+    let n_slots = slots_of(&providers).len();
+    let blocks = if mode == AiMode::Side { n_slots } else { 1 };
     // sıra: sys::BLOCK, sonra sağlayıcı blokları (BLOCK..)
     let mut monitors = vec![sys.monitor];
     monitors.extend(std::iter::repeat_n(tb.ai.monitor, blocks));
@@ -149,7 +165,7 @@ pub fn start(hwnd: HWND) {
     ROT.set(0);
     // SAFETY: kendi penceremiz.
     unsafe {
-        if mode == AiMode::Rotate && providers.len() > 1 {
+        if mode == AiMode::Rotate && n_slots > 1 {
             SetTimer(hwnd, TIMER_ROT, rotate_ms, None);
         } else {
             KillTimer(hwnd, TIMER_ROT);
@@ -280,6 +296,9 @@ pub fn drain_hooks() {
         }
         activity_changed(|a| a.apply(&ev, now()));
     }
+    if LABELS.with_borrow(|l| !l.is_empty()) {
+        ORG_LABELS.set(lowmon_ai::org_labels());
+    }
 }
 
 /// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu ve Claude simgesini günceller.
@@ -334,9 +353,12 @@ fn sync_blink() {
     use lowmon_ai::activity::Kind;
     let working = ACTIVITY.with_borrow(|a| a.current().map(|c| c.0)) == Some(Kind::Working);
     let visible = SHOW.get()
-        && PROVIDERS.with_borrow(|p| match MODE.get() {
-            AiMode::Side => p.contains(&Provider::Claude),
-            AiMode::Rotate => !p.is_empty() && p[ROT.get() % p.len()] == Provider::Claude,
+        && PROVIDERS.with_borrow(|p| {
+            let s = slots_of(p);
+            match MODE.get() {
+                AiMode::Side => p.contains(&Provider::Claude),
+                AiMode::Rotate => !s.is_empty() && s[ROT.get() % s.len()].0 == Provider::Claude,
+            }
         });
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
@@ -405,7 +427,7 @@ fn show_activity() {
         if let Some(b) = b {
             b.bubble_border(edge);
             b.bubble_clickable(click);
-            b.bubble(BLOCK, line);
+            b.bubble(bubble_block(), line);
         }
     });
     sync_blink();
@@ -441,7 +463,7 @@ fn test_bubble() -> bool {
         if let Some(b) = b {
             b.bubble_border(None);
             b.bubble_clickable(false);
-            b.bubble(BLOCK, Some(line));
+            b.bubble(bubble_block(), Some(line));
         }
     });
     // SAFETY: kendi penceremiz.
@@ -495,9 +517,9 @@ pub fn render() {
         }
         BAR.with_borrow_mut(|b| {
             let Some(b) = b else { return };
-            let provs = PROVIDERS.with_borrow(Vec::clone);
+            let slots = PROVIDERS.with_borrow(|p| slots_of(p));
             let side = MODE.get() == AiMode::Side;
-            let blocks = if side { provs.len() } else { 1 };
+            let blocks = if side { slots.len() } else { 1 };
             if !SHOW.get() {
                 for i in 0..blocks {
                     b.hide(BLOCK + i);
@@ -505,17 +527,26 @@ pub fn render() {
                 return;
             }
             let light = lowmon_taskbar::light_theme();
-            let grid = |p: Provider| match p {
-                Provider::Claude => accounts_grid(&st, cfg, now, light, activity_rgb(light)),
+            let shown = shown_account();
+            let grid = |(p, i): (Provider, usize)| match p {
+                Provider::Claude if LABELS.with_borrow(|l| !l.is_empty()) => {
+                    let act = if shown == Some(i) {
+                        activity_rgb(light)
+                    } else {
+                        None
+                    };
+                    account_grid(&st, i, cfg, now, light, act)
+                }
+                Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
                 Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
                 _ => placeholder_grid(p, cfg, now, light),
             };
             if side {
-                for (i, &p) in provs.iter().enumerate() {
-                    b.show(BLOCK + i, grid(p));
+                for (k, &s) in slots.iter().enumerate() {
+                    b.show(BLOCK + k, grid(s));
                 }
-            } else if !provs.is_empty() {
-                b.show(BLOCK, grid(provs[ROT.get() % provs.len()]));
+            } else if !slots.is_empty() {
+                b.show(BLOCK, grid(slots[ROT.get() % slots.len()]));
             }
         });
     });
@@ -576,27 +607,69 @@ fn provider_grid(
     .with_icon(p, icon)
 }
 
-/// Claude bloğu; birden çok giriş varsa her hesap bir sütun, dosya sırasıyla (ADR-0059).
-fn accounts_grid(st: &State, cfg: &Config, now: i64, light: bool, activity: Option<u32>) -> Grid {
-    let mut g = provider_grid(Provider::Claude, st, cfg, now, light, activity);
-    if st.accounts.len() < 2 {
-        return g;
+/// Gösterge yuvaları (ADR-0059): sağlayıcı sırası; Claude, giriş sayısı kadar yuva (hesap sırası).
+fn slots_of(provs: &[Provider]) -> Vec<(Provider, usize)> {
+    let n = LABELS.with_borrow(Vec::len).max(1);
+    provs
+        .iter()
+        .flat_map(|&p| (0..if p == Provider::Claude { n } else { 1 }).map(move |i| (p, i)))
+        .collect()
+}
+
+/// Balondaki oturumun hesabı (giriş sırası); org'suz oturum varsayılan giriş. Bilinmiyorsa None.
+fn shown_account() -> Option<usize> {
+    let org = ACTIVITY.with_borrow(|a| a.shown_org().map(String::from))?;
+    LABELS.with_borrow(|labels| {
+        let label = if org.is_empty() {
+            labels.first().cloned()
+        } else {
+            ORG_LABELS.with_borrow(|m| m.get(&org).cloned())
+        }?;
+        labels.iter().position(|l| *l == label)
+    })
+}
+
+/// Balonun çıktığı blok: yan yana görünümde balondaki oturumun hesabının bloğu, yoksa ilk Claude bloğu.
+fn bubble_block() -> usize {
+    if MODE.get() != AiMode::Side {
+        return BLOCK;
     }
-    g.rows = [Vec::new(), Vec::new()];
-    g.gap_px = 14;
-    for a in &st.accounts {
-        let one = State {
+    let want = (Provider::Claude, shown_account().unwrap_or(0));
+    BLOCK
+        + PROVIDERS
+            .with_borrow(|p| slots_of(p))
+            .iter()
+            .position(|&s| s == want)
+            .unwrap_or(0)
+}
+
+/// Bir Claude hesabının bloğu: simgede görünen adın baş harfi rozet (ADR-0059).
+fn account_grid(
+    st: &State,
+    i: usize,
+    cfg: &Config,
+    now: i64,
+    light: bool,
+    activity: Option<u32>,
+) -> Grid {
+    let one = match st.accounts.get(i) {
+        Some(a) => State {
             snapshot: a.snapshot,
             fetched_at: a.fetched_at,
             error: a.error.clone(),
             active: st.active,
             ..Default::default()
-        };
-        let [l1, l2] = provider_grid(Provider::Claude, &one, cfg, now, light, None).rows;
-        g.rows[0].extend(l1);
-        g.rows[1].extend(l2);
-    }
-    g
+        },
+        // İlk sorgu gelmeden: gri `S —`
+        None => State::default(),
+    };
+    let label = LABELS.with_borrow(|l| l.get(i).cloned().unwrap_or_default());
+    let badge = cfg
+        .account_name(&label)
+        .chars()
+        .next()
+        .map_or('?', |c| c.to_lowercase().next().unwrap_or(c));
+    provider_grid(Provider::Claude, &one, cfg, now, light, activity).with_badge(badge)
 }
 
 /// Veri okuyucusu olmayan sağlayıcı (Codex / Gemini, ADR-0047): gri `S —` / `W —`.
@@ -1294,18 +1367,31 @@ mod tests {
     }
 
     #[test]
-    fn two_accounts_two_columns() {
+    fn account_blocks_and_badge() {
         let cfg = Config::default();
         let acc = |l: &str| lowmon_ai::Account {
             label: l.into(),
             ..Default::default()
         };
-        let mut st = State::default();
-        assert_eq!(accounts_grid(&st, &cfg, 0, false, None).rows[0].len(), 1);
-        st.accounts = vec![acc("claude"), acc("work")];
-        let g = accounts_grid(&st, &cfg, 0, false, None);
-        assert_eq!((g.rows[0].len(), g.rows[1].len()), (2, 2));
+        let st = State {
+            accounts: vec![acc("claude"), acc("work")],
+            ..Default::default()
+        };
+        LABELS.set(vec!["claude".into(), "work".into()]);
+        let mut cfg = cfg;
+        cfg.account_names.insert("work".into(), "İş".into());
+        let g = account_grid(&st, 1, &cfg, 0, false, None);
+        assert_eq!(g.icon.and_then(|i| i.badge), Some('i'));
+        assert_eq!(
+            slots_of(&[Provider::Claude, Provider::Codex]),
+            vec![
+                (Provider::Claude, 0),
+                (Provider::Claude, 1),
+                (Provider::Codex, 0)
+            ]
+        );
         assert_eq!(account_lines(&st)[1], "work · —");
+        LABELS.set(Vec::new());
     }
 
     #[test]

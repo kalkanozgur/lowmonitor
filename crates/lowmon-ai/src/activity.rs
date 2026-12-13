@@ -167,6 +167,8 @@ struct Session {
     window: usize,
     /// Claude masaüstü oturum kimliği; boş = bilinmiyor
     host: String,
+    /// Oturumun org'u (ADR-0052); boş = varsayılan giriş
+    org: String,
     /// Son olayın zamanı (Unix s)
     at: i64,
 }
@@ -228,6 +230,9 @@ impl Activity {
                 if !ev.host.is_empty() {
                     s.host = ev.host.clone();
                 }
+                if !ev.org.is_empty() {
+                    s.org = ev.org.clone();
+                }
             }
             None => {
                 if self.sessions.len() >= MAX_SESSIONS {
@@ -244,6 +249,7 @@ impl Activity {
                     label,
                     window: ev.window,
                     host: ev.host.clone(),
+                    org: ev.org.clone(),
                     at: now,
                 });
             }
@@ -300,6 +306,11 @@ impl Activity {
     /// Balonda gösterilen oturumun penceresi, biliniyorsa (balona tık, issue #101, ADR-0051).
     pub fn shown_window(&self) -> Option<usize> {
         self.top().filter(|s| s.window != 0).map(|s| s.window)
+    }
+
+    /// Balonda gösterilen oturumun org'u (ADR-0059: balon o hesabın bloğundan çıkar); boş = varsayılan.
+    pub fn shown_org(&self) -> Option<&str> {
+        self.top().map(|s| s.org.as_str())
     }
 
     /// Balonda gösterilen oturumun Claude masaüstü kimliği, biliniyorsa (`claude://code/continue`).

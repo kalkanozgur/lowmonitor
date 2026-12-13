@@ -276,7 +276,6 @@ pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light:
         rows,
         right: false,
         icon: None,
-        gap_px: 0,
     }
 }
 
