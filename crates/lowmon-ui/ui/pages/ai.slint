@@ -1,6 +1,6 @@
 // AI sekmesi (ADR-0054): token harcaması (bugün / hafta / hız), zamana göre yığılmış sütun (tiny-skia, yuva 13), model başına token,
 // araç grubu dökümü, proje özeti (tıkla → oturumlar süzülür). Veri dosyalardan (sekme açılınca / Yenile), timer yok.
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Lang } from "../lang.slint";
 import { Chart } from "../components/chart.slint";
@@ -10,6 +10,8 @@ export struct AiStat { label: string, value: string, note: string }
 export struct ModelRow { name: string, requests: string, tokens: string, detail: string, fill: float }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
 export struct ProjRow { name: string, sessions: string, requests: string, tokens: string, pct: string, fill: float, selected: bool }
+// Hesap seçici (ADR-0059): label = giriş adı (anahtar; "?" = eşlemesiz eski oturumlar), name = görünen ad
+export struct AcctChip { label: string, name: string }
 export struct SessRow { end: string, project: string, requests: string, tokens: string, top: string }
 
 export global Ai {
@@ -25,9 +27,42 @@ export global Ai {
     in property <[ProjRow]> projects;
     in property <[SessRow]> sessions;
     in-out property <string> project; // "" = tümü
-    in property <[string]> accounts; // hesap çipleri (ADR-0059); boş = gizli
-    in-out property <string> account; // "" = tümü
+    in property <[AcctChip]> accounts; // hesap seçici (ADR-0059); boş = gizli
+    in-out property <string> account; // seçili label; "" = tümü
+    callback rename(string, string); // label, yeni ad ("" = giriş adına dön)
     callback report(bool); // true = dosyalardan yeniden kur
+}
+
+// Hesap sekmesi: seçiliyken vurgu zemini + alttaki vurgu çizgisi
+component AcctTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> dim;
+    callback clicked();
+    height: 34px;
+    min-width: t.preferred-width + 28px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-small;
+    background: root.active ? Theme.subtle : ta.has-hover ? Theme.subtle.with-alpha(0.5) : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    t := Text {
+        text: root.text;
+        color: root.dim ? Theme.dim : Theme.text;
+        font-size: Theme.font-body;
+        font-weight: root.active ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.active: Rectangle {
+        y: parent.height - 3px;
+        x: (parent.width - 20px) / 2;
+        width: 20px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
 }
 
 component Card inherits Rectangle {
@@ -78,9 +113,54 @@ component Head inherits Text {
 }
 
 export component AiPage inherits ScrollView {
+    property <bool> editing;
     VerticalLayout {
         spacing: 12px;
         padding-right: 12px; // kaydırma çubuğu payı
+        // Hesap seçici: birden çok Claude hesabının oturumu varken üstte, sekme gibi
+        if Ai.accounts.length > 0: Rectangle {
+            height: 48px;
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 6px;
+                Text { text: Lang.t("Hesap", "Account"); color: Theme.dim; font-size: Theme.font-body; vertical-alignment: center; }
+                Rectangle { width: 6px; }
+                AcctTab {
+                    text: Lang.t("Tümü", "All");
+                    active: Ai.account == "";
+                    clicked => { Ai.account = ""; root.editing = false; Ai.report(false); }
+                }
+                for a in Ai.accounts: AcctTab {
+                    text: a.label == "?" ? Lang.t("Bilinmiyor", "Unknown") : a.name;
+                    dim: a.label == "?";
+                    active: Ai.account == a.label;
+                    clicked => { Ai.account = a.label; root.editing = false; Ai.report(false); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.editing: VerticalLayout {
+                    alignment: center;
+                    LineEdit {
+                        width: 160px;
+                        placeholder-text: Lang.t("Görünen ad (boş = giriş adı)", "Display name (empty = login name)");
+                        accepted(t) => { Ai.rename(Ai.account, t); root.editing = false; }
+                        init => { self.focus(); }
+                    }
+                }
+                if Ai.account != "" && Ai.account != "?": VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.editing ? "\u{E711}" : "\u{E70F}";
+                        tip: root.editing ? Lang.t("Vazgeç", "Cancel") : Lang.t("Hesabı yeniden adlandır", "Rename account");
+                        clicked => { root.editing = !root.editing; }
+                    }
+                }
+            }
+        }
         HorizontalLayout {
             spacing: Theme.gap;
             for st in Ai.stats: Stat { st: st; }
@@ -92,23 +172,6 @@ export component AiPage inherits ScrollView {
                 active: Ai.view == i;
                 clicked => {
                     Ai.view = i;
-                    Ai.report(false);
-                }
-            }
-            if Ai.accounts.length > 0: Rectangle { width: 1px; background: Theme.stroke; }
-            if Ai.accounts.length > 0: Chip {
-                label: Lang.t("Tüm hesaplar", "All accounts");
-                active: Ai.account == "";
-                clicked => {
-                    Ai.account = "";
-                    Ai.report(false);
-                }
-            }
-            for a in Ai.accounts: Chip {
-                label: a;
-                active: Ai.account == a;
-                clicked => {
-                    Ai.account = a;
                     Ai.report(false);
                 }
             }

@@ -2,8 +2,8 @@
 //! proje özeti, oturum tablosu. Rapor `lowmon_ai::report` (dosyalardan, arka iş parçacığında);
 //! görünüm / proje değişimi yalnız yeniden çizer.
 use crate::{
-    AI_SLOT, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, SessRow, fmt_time,
-    render_slot, unix_now,
+    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, SessRow,
+    fmt_time, render_slot, unix_now,
 };
 use lowmon_ai::breakdown::{Session, Spend, group_label};
 use lowmon_ai::report::{self, Data, View, format_tokens};
@@ -36,6 +36,43 @@ pub fn init(ui: &MainWindow, offset: i64) {
             render(&ui, offset);
         }
     });
+    let w = ui.as_weak();
+    g.on_rename(move |label, name| {
+        let Some(ui) = w.upgrade() else { return };
+        match rename(&label, name.trim()) {
+            Ok(()) => {
+                // Taskbar rozeti görünen adın baş harfi: tray yeniden okusun
+                #[cfg(windows)]
+                crate::win::tray_reload(1);
+                render(&ui, offset);
+            }
+            Err(e) => ui.global::<Ai>().set_status(e.into()),
+        }
+    });
+}
+
+/// `ai.toml` `[account_names] <label> = "<ad>"`; boş ad anahtarı kaldırır. Yorumlar korunur.
+fn rename(label: &str, name: &str) -> Result<(), String> {
+    // Giriş adı klasör adından gelir; anahtar yoluna girmeden önce biçim denetimi
+    if label.is_empty()
+        || !label
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(tr("Geçersiz hesap", "Invalid account").into());
+    }
+    if name.chars().count() > 24 {
+        return Err(tr("Ad en çok 24 karakter", "Name: at most 24 characters").into());
+    }
+    let val = if name.is_empty() {
+        crate::settings::Val::Remove
+    } else {
+        crate::settings::Val::Str(name.into())
+    };
+    let path: [&str; 2] = ["account_names", label];
+    crate::settings::write(&lowmon_ai::config_path(), &[(&path, val)], |s| {
+        lowmon_ai::Config::parse(s).map(|_| ())
+    })
 }
 
 /// Raporu arka planda kurar; sürerken ikinci istek yok sayılır.
@@ -350,8 +387,8 @@ fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
     } else {
         Default::default()
     };
-    let unknown = tr("bilinmiyor", "unknown");
-    let label = |s: &Session| map.get(&s.session_id).map_or(unknown, String::as_str);
+    let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
+    let label = |s: &Session| map.get(&s.session_id).map_or("?", String::as_str);
     let mut names: Vec<&str> = d.sessions.iter().map(label).collect();
     names.sort_unstable();
     names.dedup();
@@ -365,10 +402,15 @@ fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
         g.set_account("".into());
         String::new()
     };
+    // Bilinmeyen ("?") en sonda
+    names.sort_by_key(|&n| n == "?");
     g.set_accounts(ModelRc::new(VecModel::from(
         names
             .iter()
-            .map(|&n| slint::SharedString::from(n))
+            .map(|&n| AcctChip {
+                label: n.into(),
+                name: cfg.account_name(n).into(),
+            })
             .collect::<Vec<_>>(),
     )));
     (!sel.is_empty()).then(|| Data {
