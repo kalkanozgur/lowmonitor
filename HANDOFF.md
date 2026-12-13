@@ -1,13 +1,12 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `feat/ui-redesign` (ADR-0054, ADR-0055, PR açık, merge edilmedi)
+**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** dal `feat/ui-redesign` (ADR-0054…0058, PR #110, v1.4.5)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
 
 ## Sırada (2026-12-13)
-1. Kullanıcı son `1.4.5-test` kurulumunu dener (yeni kurulum ekranı, Süreçler düğmeleri, güncelleme iletisi, balon, açık tema + uyku). Geri dönüş: v1.4.4 setup
-2. ~~Kurulum profilleri~~ ✅ ADR-0058 (sayfalar kurmayan önizleme kopyasıyla denendi; gerçek temiz kurulum denenmedi)
-3. PR #110 merge (onayla), **v1.4.5** (kullanıcı, 2026-12-13: 1.5 değil; PR #109 dahil)
+1. v1.4.5 yayını (PR #110, kullanıcı onayı 2026-12-13 11:03; kurulum denenmeden onaylandı). Elle denenecek: 1.4.4 / test sürümü üstüne güncelleme, temiz kurulum, Spotify gibi ana-alt süreçli grubu kapatma, tray menüsünde gri bölümler, güncelleme iletisi, balon, açık tema + uyku. Geri dönüş: v1.4.4 setup
+2. Sorun çıkarsa düzeltme v1.4.6. Yama sürümü otomatik duyurulmaz, elle "GitHub'dan güncelle" ile gelir
 
 ## Son yapılanlar (2026-12-13) — ADR-0056, dal `feat/ui-redesign`
 - Takılı `firewall` alarmı: servis istem PID'lerini her tick'te denetler; elle kapatma (✕ / Olaylar ▸ Kapat / tray ▸ Bildirimler, komut 80). Servis düzeltmesi kurulumla gelir
