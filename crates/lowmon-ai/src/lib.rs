@@ -48,6 +48,8 @@ pub struct Config {
     pub report_sessions: usize,
     /// Bulut oturum özetleri (`*_usage.json`); boş = Belgeler\Claude-Logs
     pub summary_dir: String,
+    /// ≥ 2 Claude Code girişinin hepsini göster (ADR-0059); kapalıyken yalnız aktif hesap sorgulanır
+    pub all_accounts: bool,
     pub colors: usage::Colors,
 }
 
@@ -62,6 +64,7 @@ impl Default for Config {
             csv_log: true,
             report_sessions: 30,
             summary_dir: String::new(),
+            all_accounts: false,
             colors: usage::Colors::default(),
         }
     }
@@ -161,6 +164,20 @@ pub struct State {
     pub error: String,
     /// Claude/VS Code çalışıyor → sorgu açık
     pub active: bool,
+    /// ≥ 2 Claude Code girişi varsa hepsi, dosya sırasıyla (ADR-0059); gösterilen hesap da içinde.
+    /// Tek girişte boş.
+    pub accounts: Vec<Account>,
+}
+
+/// Bir Claude Code girişinin son durumu (ADR-0059).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Account {
+    /// `.claude` → "claude", `.claude-work` → "work"
+    pub label: String,
+    pub snapshot: Option<api::Snapshot>,
+    pub fetched_at: i64,
+    /// Son sorgu hatası; boş = başarılı
+    pub error: String,
 }
 
 impl State {
@@ -341,6 +358,40 @@ mod worker {
                         }
                         next.error = e;
                     }
+                }
+            }
+            // ADR-0059: diğer girişler de (gösterilen hesap yeniden sorgulanmaz)
+            if (active || forced) && cfg.all_accounts && credential_files().len() >= 2 {
+                let now = fetch::now_ms() / 1000;
+                let prev = std::mem::take(&mut next.accounts);
+                for (label, r) in f.fetch_others(&account) {
+                    let mut a = prev
+                        .iter()
+                        .find(|a| a.label == label)
+                        .cloned()
+                        .unwrap_or_else(|| Account {
+                            label: label.clone(),
+                            ..Default::default()
+                        });
+                    match r {
+                        None => {
+                            a.snapshot = next.snapshot;
+                            a.fetched_at = next.fetched_at;
+                            a.error = next.error.clone();
+                        }
+                        Some(Ok(snap)) => {
+                            a.snapshot = Some(snap);
+                            a.fetched_at = now;
+                            a.error.clear();
+                        }
+                        Some(Err(e)) => {
+                            if a.error != e {
+                                log(&format!("ai: {label} sorgusu başarısız: {e}"));
+                            }
+                            a.error = e;
+                        }
+                    }
+                    next.accounts.push(a);
                 }
             }
             let mut g = inner.0.lock().unwrap_or_else(|e| e.into_inner());

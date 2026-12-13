@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- İsteğe bağlı: birden çok Claude Code girişi varsa taskbar AI bloğunda her hesap ayrı sütun (Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster", `ai.toml` `all_accounts`, varsayılan kapalı; ADR-0059)
 
 ## [1.4.5] - 2026-12-13
 Yeni PC arayüzü (ADR-0054, ADR-0055), kurulum profilleri (ADR-0058), toplu sonlandırma (ADR-0057), alarm kapatma (ADR-0056).

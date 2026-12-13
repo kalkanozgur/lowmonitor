@@ -478,7 +478,7 @@ pub fn render() {
             }
             let light = lowmon_taskbar::light_theme();
             let grid = |p: Provider| match p {
-                Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
+                Provider::Claude => accounts_grid(&st, cfg, now, light, activity_rgb(light)),
                 Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
                 _ => placeholder_grid(p, cfg, now, light),
             };
@@ -546,6 +546,28 @@ fn provider_grid(
         },
     ])
     .with_icon(p, icon)
+}
+
+/// Claude bloğu; birden çok giriş varsa her hesap bir sütun, dosya sırasıyla (ADR-0059).
+fn accounts_grid(st: &State, cfg: &Config, now: i64, light: bool, activity: Option<u32>) -> Grid {
+    let mut g = provider_grid(Provider::Claude, st, cfg, now, light, activity);
+    if st.accounts.len() < 2 {
+        return g;
+    }
+    g.rows = [Vec::new(), Vec::new()];
+    for a in &st.accounts {
+        let one = State {
+            snapshot: a.snapshot,
+            fetched_at: a.fetched_at,
+            error: a.error.clone(),
+            active: st.active,
+            ..Default::default()
+        };
+        let [l1, l2] = provider_grid(Provider::Claude, &one, cfg, now, light, None).rows;
+        g.rows[0].extend(l1);
+        g.rows[1].extend(l2);
+    }
+    g
 }
 
 /// Veri okuyucusu olmayan sağlayıcı (Codex / Gemini, ADR-0047): gri `S —` / `W —`.
@@ -1018,6 +1040,7 @@ pub fn status(st: &State, now: i64, cfg_err: Option<&str>) -> String {
 pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
     let line = CFG_ERR.with_borrow(|e| status(&st, now(), e.as_deref()));
+    let line = [vec![line], account_lines(&st)].concat().join(" | ");
     let acc = account();
     out.push((
         "ai_status",
@@ -1044,6 +1067,22 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     out.push(("ai_hooks", u8::from(hooks).to_string()));
 }
 
+/// Hesap başına durum satırı (ADR-0059): "work · S 12% · W 30%" ya da hata.
+fn account_lines(st: &State) -> Vec<String> {
+    st.accounts
+        .iter()
+        .map(|a| match (&a.snapshot, a.error.is_empty()) {
+            (Some(s), true) => {
+                let p = |w: Option<lowmon_ai::api::Window>| {
+                    w.map_or("—".into(), |w| format!("{:.0}%", w.utilization))
+                };
+                format!("{} · S {} · W {}", a.label, p(s.five_hour), p(s.seven_day))
+            }
+            _ => format!("{} · {}", a.label, a.error.lines().next().unwrap_or("—")),
+        })
+        .collect()
+}
+
 /// "AI kullanımı ▸"; dönen menü üst menüyle birlikte yok edilir.
 pub fn menu() -> HMENU {
     let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
@@ -1059,6 +1098,9 @@ pub fn menu() -> HMENU {
     unsafe {
         let sub = CreatePopupMenu();
         AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(&line).as_ptr());
+        for l in account_lines(&st) {
+            AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(&l).as_ptr());
+        }
         if let Some(h) = hint(&st.error) {
             AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(h).as_ptr());
         }
@@ -1220,6 +1262,21 @@ mod tests {
         };
         assert_eq!(short_of(&s, text::Lang::En).as_deref(), Some("–/68%"));
         assert_eq!(short_of(&Snapshot::default(), text::Lang::Tr), None);
+    }
+
+    #[test]
+    fn two_accounts_two_columns() {
+        let cfg = Config::default();
+        let acc = |l: &str| lowmon_ai::Account {
+            label: l.into(),
+            ..Default::default()
+        };
+        let mut st = State::default();
+        assert_eq!(accounts_grid(&st, &cfg, 0, false, None).rows[0].len(), 1);
+        st.accounts = vec![acc("claude"), acc("work")];
+        let g = accounts_grid(&st, &cfg, 0, false, None);
+        assert_eq!((g.rows[0].len(), g.rows[1].len()), (2, 2));
+        assert_eq!(account_lines(&st)[1], "work · —");
     }
 
     #[test]

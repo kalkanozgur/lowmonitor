@@ -60,6 +60,7 @@ pub fn load() -> (SettingsForm, Vec<String>) {
             Auth::Session => 2,
         },
         csv: ai.csv_log,
+        all_accounts: ai.all_accounts,
         report: s(&ai.report_sessions),
         // Ortak monitörde `other` anlamsız: listede yok, sağ sayılır
         monitor: MONS[..3].iter().position(|m| *m == tb.monitor).unwrap_or(2) as i32,
@@ -133,6 +134,12 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         Val::Str(["auto", "oauth", "session"][new.auth.clamp(0, 2) as usize].into())
     );
     ch!(ai, csv, &["csv_log"], Val::Bool(new.csv));
+    ch!(
+        ai,
+        all_accounts,
+        &["all_accounts"],
+        Val::Bool(new.all_accounts)
+    );
     let report = int("report_sessions", &new.report, 1, 200)?;
     ch!(ai, report, &["report_sessions"], Val::Int(report));
 
