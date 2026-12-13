@@ -28,8 +28,10 @@ jobs:
             $v = '${{ inputs.version }}'.Trim().TrimStart('v')
             if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Geçersiz sürüm: $v" }
             $tag = "v$v"
+            # --exit-code: tag yoksa 2 döner; kalan çıkış kodu adımı sessizce düşürmesin diye sıfırlanır
             git ls-remote --exit-code --tags origin "refs/tags/$tag" *> $null
             if ($LASTEXITCODE -eq 0) { throw "$tag zaten var" }
+            $global:LASTEXITCODE = 0
           } else {
             $tag = $env:GITHUB_REF_NAME
             $v = $tag.TrimStart('v')
@@ -38,6 +40,7 @@ jobs:
           if ($cargo -ne $v) { throw "Cargo.toml sürümü $cargo, istenen $v" }
           "TAG=$tag" >> $env:GITHUB_ENV
           "VER=$v" >> $env:GITHUB_ENV
+          exit 0
       - name: Build (toolchain rust-toolchain.toml'dan)
         run: |
           cargo build --release --workspace --locked
