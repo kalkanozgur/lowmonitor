@@ -1,16 +1,23 @@
 //! AMD Zen CPU °C (Tctl): PawnIO sürücüsüyle SMN okuması, paylaşılan belleğe yazılır (ADR-0061).
 //! Servis LocalService: PawnIO aygıt DACL'ına `NT SERVICE\LowMonitor` eklenmiş olmalı (yoksa erişim
 //! reddi → özellik kapalı). Tray değeri `Global\LowMonitorCpuTemp`'ten okur.
+//! Okuma yalnız istenince: tray her okumada `Global\LowMonitorCpuTempReq` olayını kurar, servis olay
+//! kurulmamışsa IOCTL yapmaz (gösterge kapalı ya da ACPI termal bölge varsa hiç okunmaz).
 //! PawnIO kurulu değilse ya da işlemci AMD Family 17h–1Ah değilse `open` `None` döner, servis aynen çalışır.
 use crate::security::wide;
 use std::ptr;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
+    },
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
-        SECURITY_ATTRIBUTES,
+        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
     },
-    Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+    Storage::FileSystem::{
+        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SYNCHRONIZE,
+    },
     System::{
         IO::DeviceIoControl,
         Memory::{
@@ -18,7 +25,9 @@ use windows_sys::Win32::{
             PAGE_READWRITE, UnmapViewOfFile,
         },
         SystemInformation::GetTickCount64,
-        Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
+        Threading::{
+            CreateEventW, CreateMutexExW, MUTEX_MODIFY_STATE, ReleaseMutex, WaitForSingleObject,
+        },
     },
 };
 
@@ -33,6 +42,88 @@ const SMN_TCTL: u64 = 0x0005_9800;
 const SHM_NAME: &str = r"Global\LowMonitorCpuTemp";
 /// SYSTEM tam, oturum açmış kullanıcılar salt okur.
 const SHM_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GR;;;AU)";
+/// Tray'in "değer isteniyor" olayı (otomatik sıfırlanır). Aynı ad `lowmon-sensors` tarafında.
+const REQ_NAME: &str = r"Global\LowMonitorCpuTempReq";
+/// Kullanıcılar yalnız kurabilir (EVENT_MODIFY_STATE); bellek onlara salt okunur kalır.
+const REQ_SDDL: &str = "D:P(A;;GA;;;SY)(A;;0x00000002;;;AU)";
+/// Donanım araçlarının ortak mutex'i. Servis ilk oluşturursa varsayılan DACL'ı diğer araçları (HWiNFO,
+/// LHM) dışarıda bırakırdı: herkese SYNCHRONIZE | MUTEX_MODIFY_STATE.
+const PCI_NAME: &str = r"Global\Access_PCI";
+const PCI_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100001;;;WD)";
+
+/// SDDL'den kurulan güvenlik tanımıyla `f`'yi çağırır; tanım dönüşte bırakılır. SDDL çevrilemezse `None`.
+fn with_sddl<T>(sddl: &str, f: impl FnOnce(&SECURITY_ATTRIBUTES) -> T) -> Option<T> {
+    let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    // SAFETY: SDDL NUL sonlu; `sd` yalnız `f` süresince kullanılır, sonra LocalFree ile bırakılır.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            wide(sddl).as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            ptr::null_mut(),
+        ) == 0
+        {
+            return None;
+        }
+        let out = f(&SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        });
+        LocalFree(sd);
+        Some(out)
+    }
+}
+
+/// Adlı nesneyi `create` ile oluşturur. Ad zaten alınmışsa (DACL'ı bizim değil) tutamaç kapatılır, `None`.
+fn create_new(sddl: &str, create: impl FnOnce(&SECURITY_ATTRIBUTES) -> HANDLE) -> Option<HANDLE> {
+    // SAFETY: son hata `create`'in hemen ardından okunur; tutamaç bu blokta açıldı.
+    with_sddl(sddl, |sa| unsafe {
+        let h = create(sa);
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        if !h.is_null() && exists {
+            CloseHandle(h);
+            return None;
+        }
+        (!h.is_null()).then_some(h)
+    })?
+}
+
+fn create_shm(name: &str) -> Option<HANDLE> {
+    // SAFETY: ad NUL sonlu, `sa` çağrı boyunca geçerli; sayfa dosyası destekli 16 bayt.
+    create_new(SHM_SDDL, |sa| unsafe {
+        CreateFileMappingW(
+            INVALID_HANDLE_VALUE,
+            sa,
+            PAGE_READWRITE,
+            0,
+            16,
+            wide(name).as_ptr(),
+        )
+    })
+}
+
+fn create_req(name: &str) -> Option<HANDLE> {
+    // SAFETY: ad NUL sonlu, `sa` çağrı boyunca geçerli; otomatik sıfırlanan, başta kurulmamış olay.
+    create_new(REQ_SDDL, |sa| unsafe {
+        CreateEventW(sa, 0, 0, wide(name).as_ptr())
+    })
+}
+
+/// Ortak mutex: varsa açar (yalnız gereken haklarla), yoksa `PCI_SDDL` ile oluşturur. Açılamazsa NULL.
+fn open_pci_mutex(name: &str) -> HANDLE {
+    // SAFETY: ad NUL sonlu, `sa` çağrı boyunca geçerli.
+    with_sddl(PCI_SDDL, |sa| unsafe {
+        CreateMutexExW(sa, wide(name).as_ptr(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE)
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// Son çağrıdan beri olay kuruldu mu (kontrol olayı sıfırlar).
+fn requested(req: HANDLE) -> bool {
+    // SAFETY: tutamaç açık; 0 ms, beklemez.
+    unsafe { WaitForSingleObject(req, 0) == WAIT_OBJECT_0 }
+}
 
 /// Ham THM_TCON_CUR_TMP → Tctl °C (LibreHardwareMonitor `Amd17Cpu.cs` ile aynı).
 fn tctl_c(raw: u32) -> f32 {
@@ -45,6 +136,7 @@ pub struct CpuTemp {
     /// Diğer donanım araçlarıyla (LHM, HWiNFO) PCI dizin/veri çiftine sırayla erişim.
     pci: HANDLE,
     shm: HANDLE,
+    req: HANDLE,
     view: MEMORY_MAPPED_VIEW_ADDRESS,
 }
 
@@ -57,6 +149,7 @@ impl CpuTemp {
                 dev: INVALID_HANDLE_VALUE,
                 pci: ptr::null_mut(),
                 shm: ptr::null_mut(),
+                req: ptr::null_mut(),
                 view: MEMORY_MAPPED_VIEW_ADDRESS {
                     Value: ptr::null_mut(),
                 },
@@ -77,36 +170,11 @@ impl CpuTemp {
             if !t.ioctl(IOCTL_LOAD, MODULE, &mut []) {
                 return None;
             }
-            // shortcut: mutex'i yönetici olarak çalışan başka araç oluşturduysa LocalService açamayabilir;
-            // o zaman mutex'siz okunur (çakışmada tek okuma bozulur, aralık süzgecine takılır).
-            t.pci = CreateMutexW(ptr::null(), 0, wide(r"Global\Access_PCI").as_ptr());
-            let mut sd = ptr::null_mut();
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                wide(SHM_SDDL).as_ptr(),
-                SDDL_REVISION_1,
-                &mut sd,
-                ptr::null_mut(),
-            ) == 0
-            {
-                return None;
-            }
-            let sa = SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: sd,
-                bInheritHandle: 0,
-            };
-            t.shm = CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                &sa,
-                PAGE_READWRITE,
-                0,
-                16,
-                wide(SHM_NAME).as_ptr(),
-            );
-            windows_sys::Win32::Foundation::LocalFree(sd);
-            if t.shm.is_null() {
-                return None;
-            }
+            // shortcut: mutex'i başka araç kısıtlı DACL'la oluşturduysa LocalService açamaz; o zaman
+            // mutex'siz okunur (çakışmada tek okuma bozulur, aralık süzgecine takılır).
+            t.pci = open_pci_mutex(PCI_NAME);
+            t.shm = create_shm(SHM_NAME)?;
+            t.req = create_req(REQ_NAME)?;
             t.view = MapViewOfFile(t.shm, FILE_MAP_WRITE, 0, 0, 16);
             (!t.view.Value.is_null()).then_some(t)
         }
@@ -151,8 +219,12 @@ impl CpuTemp {
         }
     }
 
-    /// Belleğe [tick ms: u64][°C: f32] yazar; okunamazsa °C NaN (tray `None` gösterir).
+    /// Son çağrıdan beri tray değer istediyse okur ve belleğe [tick ms: u64][°C: f32] yazar; istemediyse
+    /// sürücüye dokunmaz. Okunamazsa °C NaN (tray `None` gösterir).
     pub fn update(&mut self) {
+        if !requested(self.req) {
+            return;
+        }
         let c = self.read_raw().map_or(f32::NAN, tctl_c);
         // SAFETY: görünüm 16 bayt, yazılabilir, bu nesneye ait; tray yalnız okur.
         unsafe {
@@ -170,7 +242,7 @@ impl Drop for CpuTemp {
             if !self.view.Value.is_null() {
                 UnmapViewOfFile(self.view);
             }
-            for h in [self.shm, self.pci] {
+            for h in [self.req, self.shm, self.pci] {
                 if !h.is_null() {
                     CloseHandle(h);
                 }
@@ -201,5 +273,88 @@ mod tests {
     fn ioctl_codes() {
         let ctl = |f: u32| (0xA1B2 << 16) | (f << 2); // METHOD_BUFFERED, FILE_ANY_ACCESS = 0
         assert_eq!((ctl(0x821), ctl(0x841)), (IOCTL_LOAD, IOCTL_EXECUTE));
+    }
+
+    use windows_sys::Win32::System::{
+        Memory::{FILE_MAP_READ, OpenFileMappingW},
+        Threading::{EVENT_MODIFY_STATE, OpenEventW, OpenMutexW, SetEvent},
+    };
+
+    /// Global ad ayrıcalık ister; testler aynı kodu `Local\` adlarıyla sınar.
+    fn name(n: &str) -> String {
+        format!(r"Local\LowMonitorTest{n}{}", std::process::id())
+    }
+
+    #[test]
+    fn taken_names_are_refused() {
+        for (n, create) in [
+            ("Shm", create_shm as fn(&str) -> Option<HANDLE>),
+            ("Req", create_req),
+        ] {
+            let n = name(n);
+            let h = create(&n).unwrap();
+            assert!(create(&n).is_none());
+            // SAFETY: tutamaç bu testte açıldı.
+            unsafe { CloseHandle(h) };
+            // reddedilen ikinci deneme tutamaç sızdırmadı: ad yeniden boş
+            let h = create(&n).unwrap();
+            // SAFETY: aynı.
+            unsafe { CloseHandle(h) };
+        }
+    }
+
+    #[test]
+    fn request_is_consumed_once() {
+        let n = name("ReqOnce");
+        let req = create_req(&n).unwrap();
+        assert!(!requested(req));
+        // SAFETY: tray'in yaptığı: yalnız kurma hakkıyla aç, kur, kapat.
+        unsafe {
+            let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(&n).as_ptr());
+            assert!(!h.is_null());
+            SetEvent(h);
+            CloseHandle(h);
+        }
+        assert!(requested(req));
+        assert!(!requested(req));
+        // SAFETY: tutamaç bu testte açıldı.
+        unsafe { CloseHandle(req) };
+    }
+
+    #[test]
+    fn users_cannot_write_temp() {
+        let n = name("ShmRo");
+        let shm = create_shm(&n).unwrap();
+        // SAFETY: ad NUL sonlu; açılan tutamaçlar kapatılır.
+        unsafe {
+            let r = OpenFileMappingW(FILE_MAP_READ, 0, wide(&n).as_ptr());
+            let w = OpenFileMappingW(FILE_MAP_WRITE, 0, wide(&n).as_ptr());
+            assert!(!r.is_null() && w.is_null());
+            CloseHandle(r);
+            CloseHandle(shm);
+        }
+    }
+
+    #[test]
+    fn pci_mutex_is_shared() {
+        let n = name("Pci");
+        let ours = open_pci_mutex(&n);
+        // SAFETY: ad NUL sonlu; açılan tutamaçlar kapatılır.
+        unsafe {
+            let other = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, 0, wide(&n).as_ptr());
+            assert!(!ours.is_null() && !other.is_null());
+            assert_eq!(WaitForSingleObject(ours, 0), WAIT_OBJECT_0);
+            assert_ne!(ReleaseMutex(ours), 0);
+            CloseHandle(other);
+            CloseHandle(ours);
+        }
+        // var olan mutex de açılır
+        let (a, b) = (open_pci_mutex(&n), open_pci_mutex(&n));
+        assert!(!a.is_null() && !b.is_null());
+        // SAFETY: tutamaçlar bu testte açıldı.
+        unsafe {
+            CloseHandle(a);
+            CloseHandle(b);
+        }
     }
 }

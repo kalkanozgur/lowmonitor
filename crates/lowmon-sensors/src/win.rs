@@ -30,6 +30,7 @@ use windows_sys::Win32::System::Performance::{
     PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -334,12 +335,21 @@ impl Drop for Thermal {
 
 /// `lowmon-svc` (`cputemp.rs`) yazar: [tick ms: u64][°C: f32]; kullanıcılara salt okunur.
 const SVC_NAME: &str = r"Global\LowMonitorCpuTemp";
+/// Servis yalnız bu olay kurulunca okur: burası çağrılmadıkça (gösterge kapalı, ACPI var) IOCTL yok.
+const SVC_REQ_NAME: &str = r"Global\LowMonitorCpuTempReq";
 
-/// CPU °C; servis kapalı / PawnIO yok / değer bayatsa `None`. Bellek her okumada açılıp kapanır.
+/// Yeni değer ister ve son yazılan CPU °C'yi döner; servis kapalı / PawnIO yok / değer bayatsa `None`
+/// (ilk çağrıda da: değer servisin sonraki örneğinde gelir). Nesneler her okumada açılıp kapanır.
 fn svc_cpu_c() -> Option<i32> {
-    // SAFETY: ad NUL sonlu; görünüm salt okunur ve 16 bayt (servis bu boyla oluşturur), yalnız bu
+    // SAFETY: adlar NUL sonlu; olay yalnız kurulup kapatılır. Görünüm salt okunur ve 16 bayt (servis bu boyla oluşturur), yalnız bu
     // blokta okunur, sonra görünüm ve tutamaç kapatılır.
     unsafe {
+        let req = OpenEventW(EVENT_MODIFY_STATE, 0, wide(SVC_REQ_NAME).as_ptr());
+        if req.is_null() {
+            return None;
+        }
+        SetEvent(req);
+        CloseHandle(req);
         let h = OpenFileMappingW(FILE_MAP_READ, 0, wide(SVC_NAME).as_ptr());
         if h.is_null() {
             return None;
