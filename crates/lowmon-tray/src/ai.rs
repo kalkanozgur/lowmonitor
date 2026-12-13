@@ -239,9 +239,37 @@ pub fn on_hook(lp: isize) -> bool {
     true
 }
 
+/// Oturumun hesabı (ADR-0059): oturum başına bir satır, AI sekmesi hesaba göre süzer.
+fn remember_session(session: &str, org: &str) {
+    thread_local! {
+        static SEEN: RefCell<std::collections::HashSet<String>> = RefCell::default();
+    }
+    // Hook'tan gelen değerler dosyaya satır olarak girer: sekme / satır sonu taşıyan reddedilir
+    if session.is_empty()
+        || session.contains(['\t', '\n', '\r'])
+        || org.contains(['\t', '\n', '\r'])
+    {
+        return;
+    }
+    // shortcut: dosya oturum başına ~50 B büyür, budanmaz; binlerce oturumda ayda bir kırpma eklenir
+    if !SEEN.with_borrow_mut(|s| s.insert(session.to_string())) {
+        return;
+    }
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(lowmon_ai::data_dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(lowmon_ai::session_org_file())
+    {
+        let _ = writeln!(f, "{session}\t{org}");
+    }
+}
+
 /// `WM_HOOK`: kuyruktaki hook olaylarını etkinlik durumuna işler (kuyruk mesajı: yeniden giriş yok).
 pub fn drain_hooks() {
     for ev in HOOKS.take() {
+        remember_session(&ev.session, &ev.org);
         // ADR-0052: kullanıcının yazdığı oturumun hesabı aktif (org'suz = terminal CLI, OAuth hesabı)
         if ev.hook == lowmon_ai::activity::Hook::UserPromptSubmit {
             AI.with_borrow(|a| {

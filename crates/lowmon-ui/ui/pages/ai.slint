@@ -25,6 +25,8 @@ export global Ai {
     in property <[ProjRow]> projects;
     in property <[SessRow]> sessions;
     in-out property <string> project; // "" = tümü
+    in property <[string]> accounts; // hesap çipleri (ADR-0059); boş = gizli
+    in-out property <string> account; // "" = tümü
     callback report(bool); // true = dosyalardan yeniden kur
 }
 
@@ -90,6 +92,23 @@ export component AiPage inherits ScrollView {
                 active: Ai.view == i;
                 clicked => {
                     Ai.view = i;
+                    Ai.report(false);
+                }
+            }
+            if Ai.accounts.length > 0: Rectangle { width: 1px; background: Theme.stroke; }
+            if Ai.accounts.length > 0: Chip {
+                label: Lang.t("Tüm hesaplar", "All accounts");
+                active: Ai.account == "";
+                clicked => {
+                    Ai.account = "";
+                    Ai.report(false);
+                }
+            }
+            for a in Ai.accounts: Chip {
+                label: a;
+                active: Ai.account == a;
+                clicked => {
+                    Ai.account = a;
                     Ai.report(false);
                 }
             }

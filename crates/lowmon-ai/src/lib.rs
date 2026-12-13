@@ -120,6 +120,43 @@ pub fn credential_files() -> Vec<PathBuf> {
     extra
 }
 
+/// Oturum → org eşlemesi (ADR-0059): tray hook olaylarından yazar, arayüz okur.
+pub fn session_org_file() -> PathBuf {
+    data_dir().join("session-org.txt")
+}
+
+/// Oturum kimliği → hesap adı (ADR-0059). Org'suz oturum (terminal CLI) varsayılan girişin; adı
+/// bilinmeyen org'un oturumu listede yok.
+pub fn session_accounts() -> std::collections::HashMap<String, String> {
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    session_accounts_from(
+        &read(session_org_file()),
+        &read(data_dir().join("accounts.txt")),
+        &fetch::account_label(&claude_dir().join(".credentials.json")),
+    )
+}
+
+fn session_accounts_from(
+    sessions: &str,
+    labels: &str,
+    default: &str,
+) -> std::collections::HashMap<String, String> {
+    let labels: std::collections::HashMap<&str, &str> =
+        labels.lines().filter_map(|l| l.split_once('\t')).collect();
+    sessions
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(s, org)| {
+            let label = if org.is_empty() {
+                default
+            } else {
+                labels.get(org)?
+            };
+            Some((s.to_string(), label.to_string()))
+        })
+        .collect()
+}
+
 /// Son aktif hesap (`account.txt`, ADR-0052): tray yeniden açılınca ilk olaya dek yanlış hesap görünmesin.
 fn account_file() -> PathBuf {
     data_dir().join("account.txt")
@@ -432,6 +469,14 @@ mod tests {
         assert_eq!(c.colors.mode, usage::ColorMode::Threshold);
         assert_eq!(c.colors.crit_pct, 90.0);
         assert!(Config::parse("bogus = 1").is_err());
+    }
+
+    #[test]
+    fn session_accounts_map() {
+        let m = session_accounts_from("a\t\nb\torg2\nc\torg9\n", "org2\twork\n", "claude");
+        assert_eq!(m["a"], "claude");
+        assert_eq!(m["b"], "work");
+        assert!(!m.contains_key("c"));
     }
 
     #[test]

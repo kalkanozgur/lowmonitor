@@ -11,7 +11,8 @@ ADR-0052 ile gösterge yalnız aktif hesabı (son yazılan oturumun org'u) göst
 2. Açıkken ve ≥ 2 Claude Code girişi (`.claude` + `.claude-<ad>`, ADR-0052 §2) varsa işçi her turda diğer girişleri de sorgular. Gösterilen (aktif) hesap yeniden sorgulanmaz. Hangi girişin hangi hesap olduğu org eşlemesiyle (`oauth/profile`, önbellekli) bulunur.
 3. Taskbar Claude bloğu: her giriş bir sütun, sıra dosya sırası (`.claude` solda, ek girişler ada göre). Simge ve etkinlik rengi tek.
 4. Tray menüsü ve Ayarlar durum satırı hesap başına `ad · S x% · W y%` satırı gösterir.
-5. Telefon (`AiUsage`), Canlı AI bandı ve CSV değişmez: aktif hesap (ADR-0052). Protokol değişmez.
+5. AI sekmesi: tray her hook olayında oturum → org eşlemesini `ai/session-org.txt`'ye bir kez yazar; Fetcher öğrendiği org → giriş adını `ai/accounts.txt`'ye. Ayar açık ve ≥ 2 hesabın oturumu varsa "Tüm hesaplar / claude / work" çipleri; kartlar, grafik ve listeler seçili hesaba göre. Eşlemesi olmayan (özellikten önceki) oturumlar "bilinmiyor".
+6. Telefon (`AiUsage`), Canlı AI bandı ve CSV değişmez: aktif hesap (ADR-0052). Protokol değişmez.
 
 ## Sonuçlar
 - Açıkken her turda ek hesap başına bir usage isteği.

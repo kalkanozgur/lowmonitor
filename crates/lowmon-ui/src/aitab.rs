@@ -248,10 +248,60 @@ fn chart(
     legend
 }
 
+/// Hesap çipleri (ADR-0059): "Tüm Claude hesapları" açık ve ≥ 2 hesabın oturumu varsa. Seçili hesap
+/// varsa yalnız onun oturumlarıyla veri kopyası döner. Eşlemesi olmayan (eski) oturumlar "bilinmiyor".
+fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
+    let g = ui.global::<Ai>();
+    let on = lowmon_ai::Config::load(&lowmon_ai::config_path()).is_ok_and(|c| c.all_accounts);
+    let map = if on {
+        lowmon_ai::session_accounts()
+    } else {
+        Default::default()
+    };
+    let unknown = tr("bilinmiyor", "unknown");
+    let label = |s: &Session| map.get(&s.session_id).map_or(unknown, String::as_str);
+    let mut names: Vec<&str> = d.sessions.iter().map(label).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.len() < 2 {
+        names.clear();
+    }
+    let sel = g.get_account().to_string();
+    let sel = if names.contains(&sel.as_str()) {
+        sel
+    } else {
+        g.set_account("".into());
+        String::new()
+    };
+    g.set_accounts(ModelRc::new(VecModel::from(
+        names
+            .iter()
+            .map(|&n| slint::SharedString::from(n))
+            .collect::<Vec<_>>(),
+    )));
+    (!sel.is_empty()).then(|| Data {
+        sessions: d
+            .sessions
+            .iter()
+            .filter(|s| label(s) == sel)
+            .cloned()
+            .collect(),
+        ..d.clone()
+    })
+}
+
 fn render(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Ai>();
     DATA.with_borrow(|d| {
         let Some(d) = d else { return };
+        let filtered;
+        let d = match by_account(ui, d) {
+            Some(f) => {
+                filtered = f;
+                &filtered
+            }
+            None => d,
+        };
         let view = [View::LastSession, View::Today, View::Week][g.get_view().clamp(0, 2) as usize];
         let from = report::range_from(view, d.now, offset);
         let to = d.now.max(from + 60);
