@@ -809,12 +809,16 @@ fn focus_shown() {
 // shortcut: belgelenmemiş masaüstü derin bağlantısı; uygulama yolu değiştirirse yalnız pencere öne gelir.
 fn open_host_session() {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let Some(url) = ACTIVITY.with_borrow(|a| {
-        a.shown_host()
-            .map(|h| format!("claude://code/continue?session={h}"))
-    }) else {
+    let Some(host) = ACTIVITY.with_borrow(|a| a.shown_host().map(String::from)) else {
         return;
     };
+    // Derin bağlantı hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`)
+    // oturumu orada yok, yeni oturum açılıyordu (kullanıcı, 2026-12-13): yalnız pencere öne gelir.
+    let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    if appdata.is_some_and(|d| in_other_profile(&d, &host)) {
+        return;
+    }
+    let url = format!("claude://code/continue?session={host}");
     // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.
     let r = unsafe {
         ShellExecuteW(
@@ -829,6 +833,26 @@ fn open_host_session() {
     if (r as isize) <= 32 {
         log(&format!("claude:// açılamadı ({})", r as isize));
     }
+}
+
+/// Oturum ek bir Claude masaüstü profilinde mi: `<appdata>\Claude-*\claude-code-sessions\*\*\<host>.json`.
+fn in_other_profile(appdata: &std::path::Path, host: &str) -> bool {
+    let dirs = |p: std::path::PathBuf| {
+        std::fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+    };
+    let file = format!("{host}.json");
+    dirs(appdata.to_path_buf())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("Claude-"))
+        })
+        .flat_map(|p| dirs(p.join("claude-code-sessions")))
+        .flat_map(dirs)
+        .any(|p| p.join(&file).is_file())
 }
 
 fn focus_window() {
@@ -1414,6 +1438,24 @@ mod tests {
         );
         assert_eq!(account_lines(&st)[1], "work · —");
         LABELS.set(Vec::new());
+    }
+
+    #[test]
+    fn session_in_other_desktop_profile() {
+        let root = std::env::temp_dir().join(format!("lowmon-test-prof-{}", std::process::id()));
+        let d = root.join("Claude-personal/claude-code-sessions/u/org");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("local_a.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.join("Claude/claude-code-sessions/u/org")).unwrap();
+        std::fs::write(
+            root.join("Claude/claude-code-sessions/u/org/local_b.json"),
+            "{}",
+        )
+        .unwrap();
+        assert!(in_other_profile(&root, "local_a"));
+        assert!(!in_other_profile(&root, "local_b")); // varsayılan profil
+        assert!(!in_other_profile(&root, "local_c"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
