@@ -2,8 +2,11 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.6.0] - 2026-12-13
+AMD masaüstünde HWiNFO'suz CPU °C (ADR-0061, katkı: @poyrazwq579, PR #116).
 ### Eklendi
-- CPU °C (ADR-0061): termal bölgesi olmayan AMD Zen kartlarda PawnIO kuruluysa (pawnio.eu) servis Tctl'yi okur; HWiNFO'nun açık olması gerekmez. PawnIO yoksa davranış değişmez. Katkı: @poyrazwq579
+- CPU °C (ADR-0061): termal bölgesi olmayan AMD Zen kartlarda PawnIO kuruluysa (pawnio.eu) servis Tctl'yi okur; HWiNFO'nun açık olması gerekmez. Okuma yalnız taskbar göstergesi açıkken yapılır. PawnIO yoksa davranış değişmez. Not: PawnIO aygıt izni (servis SID'i) şimdilik elle verilir, kurucu vermiyor. Katkı: @poyrazwq579
 
 ## [1.5.1] - 2026-12-13
 İki Claude profiliyle kullanım düzeltmeleri, kalıcı "bitti" balonu (ADR-0060).

@@ -6,7 +6,7 @@ English: [README.md](README.md)
 
 | Alan | Değer |
 |---|---|
-| Durum | Yayında: **v1.5.1** (2026-12-13), günlük kullanımda |
+| Durum | Yayında: **v1.6.0** (2026-12-13), günlük kullanımda |
 | Modüller | yazılım (Rust workspace) + Inno Setup kurucusu |
 | Başlangıç | 2026-11-14 |
 | Bütçe | CPU < %0,05 toplam, Private WS / Bytes < 3 MB (24 saat) |
