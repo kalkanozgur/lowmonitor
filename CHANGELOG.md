@@ -2,6 +2,11 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Güvenlik
+- serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), url 2.5.8 → 2.5.9 (RUSTSEC-2026-0592); geri çekilmiş serde / pin-project-lite sürümleri güncellendi
+
+### Altyapı
+- GitHub Actions: PR denetimi (fmt, clippy, test, cargo-deny), haftalık güvenlik / lisans taraması, release notlarında SHA-256 + boyut farkı (ADR-0063)
 
 ## [1.6.0] - 2026-12-13
 AMD masaüstünde HWiNFO'suz CPU °C (ADR-0061, katkı: @poyrazwq579, PR #116).

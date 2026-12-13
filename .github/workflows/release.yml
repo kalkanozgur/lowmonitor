@@ -61,3 +61,28 @@ jobs:
           $exes = (Get-ChildItem target/release/*.exe, target/setup/*.exe).FullName
           # elle tetikte tag yok: --target ile bu commit'te oluşturulur (GITHUB_TOKEN tag'i başka iş tetiklemez)
           gh release create $env:TAG $exes --generate-notes --target $env:GITHUB_SHA
+      - name: Release raporu (SHA-256 + boyut farkı, ADR-0063)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $prev = gh release list --limit 10 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' |
+            Where-Object { $_ -ne $env:TAG } | Select-Object -First 1
+          $old = @{}
+          if ($prev) {
+            (gh release view $prev --json assets | ConvertFrom-Json).assets | ForEach-Object {
+              $old[($_.name -replace '\d+\.\d+\.\d+', 'X')] = $_.size
+            }
+          }
+          $rows = foreach ($f in Get-ChildItem target/release/*.exe, target/setup/*.exe | Sort-Object Name) {
+            $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLower()
+            $key = $f.Name -replace '\d+\.\d+\.\d+', 'X'
+            $diff = if ($old.ContainsKey($key)) { '{0:+#,0;-#,0;0}' -f ($f.Length - $old[$key]) } else { 'yeni' }
+            "| ``$($f.Name)`` | $('{0:N0}' -f $f.Length) | $diff | ``$sha`` |"
+          }
+          $body = gh release view $env:TAG --json body -q .body
+          $ref = if ($prev) { $prev } else { '—' }
+          $report = @("", "## Dosyalar", "", "Boyut farkı $ref'e göre (bayt).", "",
+            "| Dosya | Boyut (B) | Fark | SHA-256 |", "|---|---:|---:|---|") + $rows
+          ($body + "`n" + ($report -join "`n")) | Set-Content -LiteralPath notes.md -Encoding utf8
+          gh release edit $env:TAG --notes-file notes.md
