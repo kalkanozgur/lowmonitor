@@ -35,8 +35,6 @@ pub const TIMER_FADE: usize = 0xA4;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
 pub const TIMER_ROT: usize = 0xA5;
 const FADE_AFTER_MS: u32 = 10_000;
-/// "Bitti" / "hata" balonu bu süre sonra solar (ADR-0053; ADR-0051'de tıklanana dek kalıyordu)
-const FADE_DONE_MS: u32 = 30_000;
 const FADE_STEP_MS: u32 = 30;
 pub const ID_NOW: usize = lowmon_core::tray::cmd::AI_NOW;
 pub const ID_CFG: usize = lowmon_core::tray::cmd::AI_CFG;
@@ -431,12 +429,8 @@ fn show_activity() {
     let shown = ACTIVITY
         .with_borrow(|a| a.lines(text::lang()))
         .filter(|_| BUBBLE.get());
-    // Çalışıyor 10 s, bitti / hata 30 s sonra solar; bekliyor (girdi istiyor) kalır (ADR-0053)
-    let fade = match shown {
-        Some((Kind::Working, _)) => Some(FADE_AFTER_MS),
-        Some((Kind::Done | Kind::Error, _)) => Some(FADE_DONE_MS),
-        _ => None,
-    };
+    // Çalışıyor 10 s sonra solar; bekliyor, bitti, hata tıklanana dek kalır (ADR-0060)
+    let fade = matches!(shown, Some((Kind::Working, _))).then_some(FADE_AFTER_MS);
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));

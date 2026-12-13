@@ -2,6 +2,9 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Değişti
+- "Bitti" / "hata" balonu artık 30 sn sonra solmuyor, tıklanana dek kalıyor (ADR-0060)
+
 ### Düzeltildi
 - Güncelle'ye ikinci kez basınca setup yeniden indirilip açık dosyanın üzerine yazılmaya çalışılıyor, hata veriyor ve iki setup açılıyordu: setup başlayınca durum "kurulum başlatıldı", menü düğmesi gri; UAC iptal edilirse yeniden denenebilir
 - Aynı Claude hesabına giden iki giriş (ör. `.claude` ve `.claude-personal`) taskbar'da iki ayrı blok olarak aynı yüzdeyle görünüyordu: aynı hesabın girişleri tek blok, adı özel klasörünki (`personal`)

@@ -38,7 +38,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 - **Claude tab:** token spend today / this week / rate, chart per model, projects and sessions; an account picker at the top filters by account, and the pencil button renames an account (`ai.toml` `[account_names]`; the badge follows the new name)
 - **Live tab:** token rate (tokens/min), today's total and estimated time until the session / weekly limit is reached
 - Claude Code activity bubble above the meter (hooks installed from the tray menu): project, safe summary (Bash description, file name), a `Claude.Input` alarm when Claude waits for you
-- State colours on the logo: working yellow/white blink, waiting orange, error red, done green; done/error bubbles fade after 30 s
+- State colours on the logo: working yellow/white blink, waiting orange, error red, done green; done/error bubbles stay until clicked
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); clicks pass through while it is working
 - The bubble is hidden while a full-screen app runs (games, presentations)
 
@@ -86,7 +86,7 @@ lowmonitor/
    ├─ spesifikasyon.md     # single source of truth
    ├─ gereksinimler.md
    ├─ devlog/YYYY-MM.md
-   ├─ kararlar/ADR-*.md    # decisions (latest: ADR-0059)
+   ├─ kararlar/ADR-*.md    # decisions (latest: ADR-0060)
    ├─ olcumler/            # performance measurements
    └─ referans/
 ```
