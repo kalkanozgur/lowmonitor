@@ -28,7 +28,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 
 ### Taskbar
 - System grid (CPU / GPU / MEM / ↑, °C / ↓); cells and size are customisable (tray ▸ Indicators, `taskbar.toml` `[sys]`)
-- AI usage meter: Claude, and Codex from its local session file (no token, no network); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`)
+- AI usage meter: Claude, Codex from its local session file (no token, no network), and Gemini model pools from Antigravity's local loopback RPC while Antigravity runs (ADR-0064; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
 
 ### Claude
@@ -65,7 +65,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 | `lowmon-net` | Optional LAN HTTP / WebSocket API (`/v1/info`, live JSON), token auth |
 | `lowmon-deck` | Phone / UI server inside the tray: TCP 47810 + UDP 47811 discovery, audio / media / lock / power, processes, history, AI report |
 | `lowmon-taskbar` | Meter blocks embedded in the taskbar (system grid + one block per AI provider / account), per monitor |
-| `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, CSV history, token report, Claude Code activity |
+| `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, Antigravity (Gemini) quota, CSV history, token report, Claude Code activity |
 | `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; when the board has none, AMD Tctl read by the service via the optional PawnIO driver, then HWiNFO shared memory). Tctl reads higher than the real die temperature on some Ryzens: +20 °C on Zen 1 X models (e.g. 1700X, 1800X), +10 °C on the 2700X |
 | `lowmon-core`, `lowmon-proto` | Record format, crypto, config; pipe protocol and metric types |
 | `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code hook command |

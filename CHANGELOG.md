@@ -2,6 +2,12 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- Gemini (Antigravity) kotası (ADR-0064): Antigravity açıkken yerel `127.0.0.1` RPC'den model havuzları (`Gemini`, `Claude / GPT` …) taskbar'da ayrı blok (birden çoksa harf rozeti) ve AI sekmesinde "Antigravity" kartı. Dış ağ isteği yok; Gemini CLI (`cloudcode-pa`) okunmaz
+
+### Değişti
+- Arayüz sekmesi "Claude" → "AI"
+
 ### Güvenlik
 - serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), url 2.5.8 → 2.5.9 (RUSTSEC-2026-0592); geri çekilmiş serde / pin-project-lite sürümleri güncellendi
 

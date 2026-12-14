@@ -10,12 +10,12 @@ import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
 import { HistoryPage, Hist } from "pages/history.slint";
 import { ProcessesPage, Procs, ProcRow, ProcDetail } from "pages/processes.slint";
-import { AiPage, Ai, AiStat, AcctChip, ModelRow, GroupRow, ProjRow, SessRow } from "pages/ai.slint";
+import { AiPage, Ai, AiStat, QuotaRow, AcctChip, ModelRow, GroupRow, ProjRow, SessRow } from "pages/ai.slint";
 import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.slint";
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, AcctChip, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
+export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, QuotaRow, AcctChip, ModelRow, GroupRow, ProjRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
 
 export component MainWindow inherits Window {
     // Tek örnek: ikinci kopya bu başlıkla pencereyi bulup öne getirir.
@@ -80,7 +80,7 @@ export component MainWindow inherits Window {
         : root.tab == 1 ? Lang.t("Olaylar", "Events")
         : root.tab == 2 ? Lang.t("Geçmiş", "History")
         : root.tab == 3 ? Lang.t("Süreçler", "Processes")
-        : root.tab == 4 ? "Claude"
+        : root.tab == 4 ? "AI"
         : Lang.t("Ayarlar", "Settings");
 
     // x / y: layout pencere boyutunu belirlemez (wide → nav.width → layout → pencere döngüsü olmasın)
@@ -100,7 +100,7 @@ export component MainWindow inherits Window {
             NavItem { icon: "\u{E7E7}"; label: Lang.t("Olaylar", "Events"); compact: !root.wide; active: root.tab == 1; clicked => { root.tab = 1; } }
             NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
             NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 3; clicked => { root.tab = 3; } }
-            NavItem { icon: "\u{E99A}"; label: "Claude"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 4; clicked => { root.tab = 4; } }
+            NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 4; clicked => { root.tab = 4; } }
             Rectangle { vertical-stretch: 1; }
             // Bağlantı: yeşil nokta; sorunda turuncu + metin başlığın altında
             Rectangle {
