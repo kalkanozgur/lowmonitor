@@ -41,6 +41,11 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+/// NUL sonlandırıcısız UTF-16 başlık tamponu (`WinHttpSendRequest` uzunlukla alır).
+pub fn wide_header(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
 /// Sırrı tutan tamponu bırakmadan önce sıfırlar (derleyici silemesin diye volatile).
 pub fn wipe<T: Copy + Default>(v: &mut [T]) {
     for x in v.iter_mut() {
@@ -202,7 +207,8 @@ impl Http {
             if req.0.is_null() {
                 return Err(last_err("WinHttpOpenRequest"));
             }
-            // headers NUL sonlu değil: uzunluk açık verilir.
+            // headers NUL sonlu değil: uzunluk açık verilir; sondaki NUL varsa soyulur.
+            let headers = headers.strip_suffix(&[0]).unwrap_or(headers);
             let (hp, hl) = if headers.is_empty() {
                 (ptr::null(), 0)
             } else {
@@ -475,5 +481,12 @@ mod tests {
         let enc = dpapi(b"sk-ant-sid01-test", true).unwrap();
         assert_ne!(enc, b"sk-ant-sid01-test");
         assert_eq!(dpapi(&enc, false).unwrap(), b"sk-ant-sid01-test");
+    }
+
+    #[test]
+    fn wide_header_has_no_nul() {
+        let h = wide_header("X: 1\r\n");
+        assert_eq!(h.last(), Some(&(b'\n' as u16)));
+        assert!(!h.contains(&0));
     }
 }

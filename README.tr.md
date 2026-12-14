@@ -20,7 +20,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ## Özellikler
 ### Masaüstü arayüzü
-- Windows 11 tarzı (sistem teması ve vurgu rengi); sekmeler: Canlı, Olaylar, Geçmiş, Süreçler, Claude, Ayarlar
+- Windows 11 tarzı (sistem teması ve vurgu rengi); sekmeler: Canlı, Olaylar, Geçmiş, Süreçler, AI (Claude / Antigravity / Codex alt sekmeleri), Ayarlar
 - `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri; pencere boyutu ve son sekme hatırlanır
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar); Canlı kartına tık Geçmiş'te büyük açar
 - Süreçler: gruplu tablo, ayrıntı, iki aşamalı sonlandırma
@@ -28,7 +28,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
-- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken `agy usage`'dan Gemini model havuzları (ADR-0064, ADR-0065; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`)
+- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken `agy usage`'dan model havuzları (ADR-0064, ADR-0065, ADR-0066; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
 
 ### Claude
@@ -37,8 +37,8 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster"): taskbar'da hesap başına blok ve harf rozeti; balon ve çalışma rengi, çalışan hesabın bloğunda
 - **Claude sekmesi:** bugün / bu hafta / hız token harcaması, model başına grafik, projeler ve oturumlar; üstteki hesap seçiciyle hesaba göre süzme, kalem düğmesiyle hesabı yeniden adlandırma (`ai.toml` `[account_names]`; rozet yeni adı izler)
 - **Canlı sekmesi:** token tüketimi (token/dk), bugünkü toplam ve oturum / hafta limitine kalan süre tahmini
-- Göstergenin üstünde Claude Code etkinlik balonu (hook'lar tray menüsünden kurulur): proje, güvenli özet (Bash açıklaması, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
-- Logoda durum renkleri: çalışıyor sarı/beyaz yanıp söner, bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
+- Göstergenin üstünde etkinlik balonu (Claude Code ve Antigravity hook'ları tray menüsünden veya Ayarlar'dan kurulur): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
+- Logoda durum renkleri: Claude çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışırken tık alttaki pencereye geçer
 - Tam ekran uygulama (oyun, sunum) açıkken balon gizlenir
 
@@ -65,10 +65,10 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 | `lowmon-net` | İsteğe bağlı LAN HTTP / WebSocket API (`/v1/info`, canlı JSON), token ile |
 | `lowmon-deck` | Tray içindeki telefon / arayüz sunucusu: TCP 47810 + UDP 47811 keşif, ses / medya / kilit / güç, süreçler, geçmiş, AI raporu |
 | `lowmon-taskbar` | Taskbar'a gömülü gösterge blokları (sistem ızgarası + AI sağlayıcı / hesap başına blok), monitör başına |
-| `lowmon-ai` | Claude kullanımı (OAuth / sessionKey, birden çok hesap), Codex kullanımı, Antigravity (Gemini) kotası, CSV geçmişi, token raporu, Claude Code etkinliği |
+| `lowmon-ai` | Claude kullanımı (OAuth / sessionKey, birden çok hesap), Codex kullanımı, Antigravity kotası, CSV geçmişi, token raporu, Claude Code ve Antigravity etkinliği |
 | `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI termal bölge; kartta yoksa servisin isteğe bağlı PawnIO sürücüsüyle okuduğu AMD Tctl, o da yoksa HWiNFO paylaşılan belleği). Tctl bazı Ryzen'lerde gerçek çekirdek sıcaklığından yüksektir: Zen 1 X modellerinde (ör. 1700X, 1800X) +20 °C, 2700X'te +10 °C |
 | `lowmon-core`, `lowmon-proto` | Kayıt biçimi, kripto, ayar; pipe protokolü ve metrik tipleri |
-| `tools/lwm-dump`, `tools/lowmon-hook` | Log dışa aktarma / inceleme; Claude Code hook komutu |
+| `tools/lwm-dump`, `tools/lowmon-hook` | Log dışa aktarma / inceleme; Claude Code ve Antigravity hook komutu |
 | `tools/lowmon-launch` | `LowMonitor.exe` Başlat menüsü başlatıcısı: tray çalışmıyorsa (ya da askıdaysa) tray'i, çalışıyorsa arayüzü açar |
 
 ## Klasör yapısı

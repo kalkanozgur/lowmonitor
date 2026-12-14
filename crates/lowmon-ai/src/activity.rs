@@ -51,8 +51,17 @@ pub enum Hook {
     SessionEnd,
 }
 
+/// Etkinlik kaynağı (ADR-0034 Claude Code, ADR-0066 Antigravity).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Claude,
+    Antigravity,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
+    pub source: Source,
     pub session: String,
     pub hook: Hook,
     /// `PreToolUse` / `PostToolUse` için araç adı; diğerlerinde boş
@@ -104,7 +113,12 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         "SessionEnd" => Hook::SessionEnd,
         _ => return None,
     };
+    let source = match field("source").as_deref() {
+        Some("antigravity") => Source::Antigravity,
+        _ => Source::Claude,
+    };
     Some(Event {
+        source,
         session: field("session_id").filter(|s| !s.is_empty())?,
         hook,
         tool: field("tool_name").unwrap_or_default(),
@@ -157,6 +171,7 @@ pub fn text(label: &Label, lang: Lang) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Session {
+    source: Source,
     id: String,
     project: String,
     /// Yalnız araç çalışırken dolu
@@ -195,7 +210,9 @@ impl Activity {
                 return;
             }
             Hook::UserPromptSubmit | Hook::PostToolUse => (Kind::Working, Label::Thinking),
-            Hook::PreToolUse if ev.tool == "AskUserQuestion" => (Kind::Waiting, Label::Question),
+            Hook::PreToolUse if matches!(ev.tool.as_str(), "AskUserQuestion" | "ask_question") => {
+                (Kind::Waiting, Label::Question)
+            }
             Hook::PreToolUse => (Kind::Working, Label::Tool(tool_label(&ev.tool))),
             // İzin istemi çalışan oturumda gelir. Tur bittikten sonraki "boşta" bildirimi (oturum
             // listede yok ya da "bitti") bekleme sayılmaz: balon kullanıcı yokken turuncu kalmasın.
@@ -220,6 +237,7 @@ impl Activity {
         match pos {
             Some(i) => {
                 let s = &mut self.sessions[i];
+                s.source = ev.source;
                 (s.kind, s.label, s.at, s.detail) = (kind, label, now, detail);
                 if !ev.project.is_empty() {
                     s.project = ev.project.clone();
@@ -242,6 +260,7 @@ impl Activity {
                     }
                 }
                 self.sessions.push(Session {
+                    source: ev.source,
                     id: ev.session.clone(),
                     project: ev.project.clone(),
                     detail,
@@ -330,9 +349,29 @@ impl Activity {
         true
     }
 
-    /// Her oturumun durumu ve org'u (hesap bloğu başına simge rengi, ADR-0059).
+    /// Balonda gösterilen oturumun kaynağı (ADR-0066: balon ilgili sağlayıcının bloğundan çıkar).
+    pub fn shown_source(&self) -> Option<Source> {
+        self.top().map(|s| s.source)
+    }
+
+    /// Belirli bir kaynağın oturum durumları ve org'ları.
+    pub fn kinds_for(&self, src: Source) -> impl Iterator<Item = (Kind, &str)> {
+        self.sessions
+            .iter()
+            .filter(move |s| s.source == src)
+            .map(|s| (s.kind, s.org.as_str()))
+    }
+
+    /// Belirli kaynakta çalışan (`Kind::Working`) oturum var mı?
+    pub fn has_working(&self, src: Source) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| s.source == src && s.kind == Kind::Working)
+    }
+
+    /// Claude oturumlarının durumu ve org'u (hesap bloğu başına simge rengi, ADR-0059).
     pub fn kinds(&self) -> impl Iterator<Item = (Kind, &str)> {
-        self.sessions.iter().map(|s| (s.kind, s.org.as_str()))
+        self.kinds_for(Source::Claude)
     }
 
     /// En az bir oturum kullanıcıdan girdi bekliyor mu (telefon / LM alarmı).
@@ -347,6 +386,7 @@ mod tests {
 
     fn ev(session: &str, hook: Hook, tool: &str) -> Event {
         Event {
+            source: Source::Claude,
             session: session.into(),
             hook,
             tool: tool.into(),
@@ -583,5 +623,27 @@ mod tests {
         }
         assert_eq!(a.sessions.len(), MAX_SESSIONS);
         assert!(a.sessions.iter().all(|s| s.id != "s0" && s.id != "s2"));
+    }
+
+    #[test]
+    fn antigravity_source_and_ask_question() {
+        let mut a = Activity::default();
+        let pre = br#"{"source":"antigravity","hook_event_name":"PreToolUse","session_id":"ag-1","project":"lowmonitor","tool_name":"edit_file","detail":"bar.rs"}"#;
+        let ev_pre = parse_hook(pre).unwrap();
+        assert_eq!(ev_pre.source, Source::Antigravity);
+        a.apply(&ev_pre, 10);
+        assert_eq!(a.shown_source(), Some(Source::Antigravity));
+        assert!(a.has_working(Source::Antigravity));
+        assert!(!a.has_working(Source::Claude));
+        // Claude hesap yanıp sönmesini etkilemez
+        assert_eq!(a.kinds().count(), 0);
+        assert_eq!(
+            a.kinds_for(Source::Antigravity).collect::<Vec<_>>(),
+            vec![(Kind::Working, "")]
+        );
+        let ask = br#"{"source":"antigravity","hook_event_name":"PreToolUse","session_id":"ag-1","tool_name":"ask_question"}"#;
+        a.apply(&parse_hook(ask).unwrap(), 11);
+        assert_eq!(a.current(), Some((Kind::Waiting, &Label::Question)));
+        assert!(a.any_waiting());
     }
 }

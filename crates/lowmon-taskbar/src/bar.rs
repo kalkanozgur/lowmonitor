@@ -421,11 +421,19 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
         }
         drop(g); // flush → bits
         drop(bitmap);
-        if let Some((mask, rgb)) = grid.icon.and_then(|i| Some((i.provider.mask()?, i.rgb))) {
+        if let Some((mask, rgb, wave)) = grid
+            .icon
+            .and_then(|i| Some((i.provider.mask()?, i.rgb, i.wave)))
+        {
+            /// Antigravity orijinal logo renkleri (icon.ico): mavi → yeşil → sarı → mercan-kırmızı → mor → mavi.
+            const AG_WAVE: [u32; 16] = [
+                0x3988FC, 0x3D9AE8, 0x45B0C6, 0x52C088, 0x7DC064, 0xC5BB3D, 0xE6B132, 0xF5A72B,
+                0xF38136, 0xF05540, 0xDF5B5C, 0xB86A8E, 0x8F75C2, 0x6A7FE0, 0x4E85F2, 0x3C88FA,
+            ];
             // Sağlayıcı simgesi: 64×64 alfa maskesi, alan ortalamasıyla isz×isz'e indirilir ve
             // PARGB (önceden çarpılmış) olarak doğrudan DIB'e yazılır.
             let px = bits.cast::<u32>();
-            let (y0, ch) = ((h - isz) / 2, |sh: u32| (rgb >> sh & 0xFF) as f32);
+            let (y0, span) = ((h - isz) / 2, (isz.max(1) as usize) * 8);
             for dy in 0..isz {
                 for dx in 0..isz {
                     let (sx0, sy0) = (dx * 64 / isz, dy * 64 / isz);
@@ -440,6 +448,16 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
                             n += 1;
                         }
                     }
+                    let px_rgb = match wave {
+                        Some(phase) => {
+                            let idx = (((dx * 5 + (isz - 1 - dy) * 3) as usize * 8) / span
+                                + (phase as usize * 2))
+                                & 15;
+                            AG_WAVE[idx]
+                        }
+                        None => rgb,
+                    };
+                    let ch = |sh: u32| (px_rgb >> sh & 0xFF) as f32;
                     let a = sum as f32 / (255.0 * n.max(1) as f32);
                     let q = |c: f32| (c * a).round() as u32;
                     let v = q(255.0) << 24 | q(ch(16)) << 16 | q(ch(8)) << 8 | q(ch(0));

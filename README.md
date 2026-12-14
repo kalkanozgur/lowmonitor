@@ -20,7 +20,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 
 ## Features
 ### Desktop UI
-- Windows 11 style (system theme and accent colour); tabs: Live, Events, History, Processes, Claude, Settings
+- Windows 11 style (system theme and accent colour); tabs: Live, Events, History, Processes, AI (Claude / Antigravity / Codex sub-tabs), Settings
 - `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size and last tab are remembered
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures); click a Live card to open it large in History
 - Processes: grouped table, details, two-step kill
@@ -28,7 +28,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 
 ### Taskbar
 - System grid (CPU / GPU / MEM / ↑, °C / ↓); cells and size are customisable (tray ▸ Indicators, `taskbar.toml` `[sys]`)
-- AI usage meter: Claude, Codex from its local session file (no token, no network), and Gemini model pools from Antigravity's local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (ADR-0064, ADR-0065; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`)
+- AI usage meter: Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (ADR-0064, ADR-0065, ADR-0066; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
 
 ### Claude
@@ -37,8 +37,8 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 - **All accounts at once** (optional, Settings ▸ AI usage ▸ "Show all Claude accounts"): one taskbar block per account with a letter badge; the bubble and the working colour show on the block of the account that is working
 - **Claude tab:** token spend today / this week / rate, chart per model, projects and sessions; an account picker at the top filters by account, and the pencil button renames an account (`ai.toml` `[account_names]`; the badge follows the new name)
 - **Live tab:** token rate (tokens/min), today's total and estimated time until the session / weekly limit is reached
-- Claude Code activity bubble above the meter (hooks installed from the tray menu): project, safe summary (Bash description, file name), a `Claude.Input` alarm when Claude waits for you
-- State colours on the logo: working yellow/white blink, waiting orange, error red, done green; done/error bubbles stay until clicked
+- Activity bubble above the meter (Claude Code & Antigravity hooks installed from the tray menu or Settings): project, safe summary (Bash/`run_command` summary, file name), a `Claude.Input` alarm when Claude waits for you
+- State colours on the logo: Claude working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done/error bubbles stay until clicked
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); clicks pass through while it is working
 - The bubble is hidden while a full-screen app runs (games, presentations)
 
@@ -65,10 +65,10 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 | `lowmon-net` | Optional LAN HTTP / WebSocket API (`/v1/info`, live JSON), token auth |
 | `lowmon-deck` | Phone / UI server inside the tray: TCP 47810 + UDP 47811 discovery, audio / media / lock / power, processes, history, AI report |
 | `lowmon-taskbar` | Meter blocks embedded in the taskbar (system grid + one block per AI provider / account), per monitor |
-| `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, Antigravity (Gemini) quota, CSV history, token report, Claude Code activity |
+| `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, Antigravity quota, CSV history, token report, Claude Code & Antigravity activity |
 | `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; when the board has none, AMD Tctl read by the service via the optional PawnIO driver, then HWiNFO shared memory). Tctl reads higher than the real die temperature on some Ryzens: +20 °C on Zen 1 X models (e.g. 1700X, 1800X), +10 °C on the 2700X |
 | `lowmon-core`, `lowmon-proto` | Record format, crypto, config; pipe protocol and metric types |
-| `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code hook command |
+| `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code & Antigravity hook command |
 | `tools/lowmon-launch` | `LowMonitor.exe` Start menu launcher: opens the tray if it is not running (or replaces a hung one), otherwise the UI |
 
 ## Folder structure

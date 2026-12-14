@@ -366,7 +366,7 @@ fn fetch_rpc(now: i64) -> Result<Vec<QuotaGroup>, String> {
     let http = crate::win::Http::new("LowMonitor/1.0");
     let mut last_err = String::new();
     for hub in &hubs {
-        let mut hdr = crate::win::wide(&format!(
+        let mut hdr = crate::win::wide_header(&format!(
             "Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nX-Codeium-Csrf-Token: {}\r\n",
             hub.csrf_token
         ));
@@ -597,5 +597,21 @@ mod tests {
         assert_eq!(hubs[0].pid, 101);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "canlı Antigravity RPC / agy okur"]
+    fn live() {
+        let groups = fetch_groups(60).expect("antigravity fetch_groups");
+        assert!(!groups.is_empty(), "hiç kota grubu dönmedi");
+        for g in &groups {
+            eprintln!(
+                "{} [{}]: S={:?} W={:?}",
+                g.name,
+                g.source,
+                g.snapshot.five_hour.map(|w| w.utilization.round()),
+                g.snapshot.seven_day.map(|w| w.utilization.round()),
+            );
+        }
     }
 }

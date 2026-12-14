@@ -5,12 +5,15 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ### Eklendi
 - Gemini (Antigravity) kotası (ADR-0064): Antigravity açıkken yerel `127.0.0.1` RPC'den model havuzları (`Gemini`, `Claude / GPT` …) taskbar'da ayrı blok (birden çoksa harf rozeti) ve AI sekmesinde "Antigravity" kartı. Dış ağ isteği yok; Gemini CLI (`cloudcode-pa`) okunmaz
 - Antigravity CLI (`agy`) desteği (ADR-0065): masaüstü Antigravity kapalıyken `agy` çalışıyorsa kota `agy usage` ile okunur (`refresh_sec` başına en çok bir kez, pencere açmadan)
+- Antigravity taskbar simgesi, 4-renk çalışma dalgası ve etkinlik balonu (ADR-0066): `64×64` logo maskesi (`antigravity.a8`), çalışırken 4 çizim/sn logo renk akışı, bekliyor/hata/bitti renkleri ve `~/.gemini/config/hooks.json` üzerinden etkinlik balonu (`lowmon-hook` camelCase + `PreToolUse`/`ask_question` `decision` ve 8+8 KB okuma desteği; tray menüsü ve Ayarlar'dan tek tıkla kurulum)
+- Antigravity havuz filtresi ve `lowmon-ui` alt sekmeleri (ADR-0066): `taskbar.toml` `[ai]` altında `antigravity_gemini` / `antigravity_claude_gpt` ve `rotate_sec`; AI sekmesinde `Claude` · `Antigravity` · `Codex` alt sekmeleri ve Ayarlar ▸ AI kullanımı altında `Antigravity` bölümü
 
 ### Düzeltildi
+- Antigravity yerel RPC başlıklarındaki sondaki NUL (`WinHTTP 87` hatası) kaldırıldı (`wide_header`)
 - Gemini blokları veri gelse de hep soluk ("eski") çiziliyordu
 
 ### Değişti
-- Arayüz sekmesi "Claude" → "AI"
+- Arayüz sekmesi "Claude" → "AI"; taskbar sağlayıcı etiketi "Gemini" → "Antigravity" (`taskbar.toml` anahtarı geriye uyum için `"gemini"` kalır)
 
 ### Güvenlik
 - serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), url 2.5.8 → 2.5.9 (RUSTSEC-2026-0592); geri çekilmiş serde / pin-project-lite sürümleri güncellendi

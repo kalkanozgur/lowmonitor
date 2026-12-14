@@ -135,6 +135,126 @@ pub fn uninstall(text: &str) -> Result<Option<String>, String> {
     Ok(strip(&mut root).then(|| to_text(&root)))
 }
 
+// ---------------- Antigravity hooks.json (`~/.gemini/config/hooks.json`, ADR-0066) ----------------
+
+const AG_NAME: &str = "lowmonitor";
+const AG_FLAT_EVENTS: [&str; 2] = ["PreInvocation", "Stop"];
+const AG_TOOL_EVENTS: [&str; 2] = ["PreToolUse", "PostToolUse"];
+const AG_PRE_TOOL_MATCHER: &str = "ask_question";
+
+/// Antigravity `hooks.json` yolu: `%USERPROFILE%\.gemini\config\hooks.json`.
+pub fn ag_config_path() -> std::path::PathBuf {
+    let base = std::env::var_os("GEMINI_CLI_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())
+                .join(".gemini")
+        });
+    base.join("config").join("hooks.json")
+}
+
+/// Windows `cmd /c` ile çalışan tırnaklı komut yolu.
+pub fn ag_command(exe: &std::path::Path) -> String {
+    format!("\"{}\"", exe.to_string_lossy())
+}
+
+fn ag_has_event(entry: &Map<String, Value>, ev: &str, grouped: bool) -> bool {
+    let Some(Value::Array(arr)) = entry.get(ev) else {
+        return false;
+    };
+    if grouped {
+        arr.iter().any(|g| {
+            g.get("hooks")
+                .and_then(Value::as_array)
+                .is_some_and(|hs| hs.iter().any(ours))
+        })
+    } else {
+        arr.iter().any(ours)
+    }
+}
+
+/// Antigravity `hooks.json` içinde `lowmon-hook.exe` kurulu mu?
+pub fn ag_installed(text: &str) -> bool {
+    let Ok(root) = parse(text) else {
+        return false;
+    };
+    let Some(Value::Object(entry)) = root.get(AG_NAME) else {
+        return false;
+    };
+    AG_FLAT_EVENTS
+        .iter()
+        .any(|ev| ag_has_event(entry, ev, false))
+        || AG_TOOL_EVENTS
+            .iter()
+            .any(|ev| ag_has_event(entry, ev, true))
+}
+
+fn ag_pre_tool_current(entry: &Map<String, Value>) -> bool {
+    let Some(Value::Array(arr)) = entry.get("PreToolUse") else {
+        return false;
+    };
+    let mut has_match = false;
+    for g in arr {
+        let has_ours = g
+            .get("hooks")
+            .and_then(Value::as_array)
+            .is_some_and(|hs| hs.iter().any(ours));
+        if has_ours {
+            if g.get("matcher").and_then(Value::as_str) != Some(AG_PRE_TOOL_MATCHER) {
+                return false;
+            }
+            has_match = true;
+        }
+    }
+    has_match
+}
+
+/// Kurulu ama olay listesi veya `PreToolUse` matcher'ı eski ise `true` (açılışta sessiz yenileme).
+pub fn ag_outdated(text: &str) -> bool {
+    let Ok(root) = parse(text) else {
+        return false;
+    };
+    let Some(Value::Object(entry)) = root.get(AG_NAME) else {
+        return false;
+    };
+    ag_installed(text)
+        && (!AG_FLAT_EVENTS
+            .iter()
+            .all(|ev| ag_has_event(entry, ev, false))
+            || !AG_TOOL_EVENTS
+                .iter()
+                .all(|ev| ag_has_event(entry, ev, true))
+            || !ag_pre_tool_current(entry))
+}
+
+/// Diğer hook adlarına dokunmadan `"lowmonitor"` girdisini yazar.
+pub fn ag_install(text: &str, cmd: &str) -> Result<String, String> {
+    let mut root = parse(text)?;
+    let h = json!({ "type": "command", "command": cmd, "timeout": 5 });
+    root.insert(
+        AG_NAME.into(),
+        json!({
+            "PreInvocation": [h],
+            "PreToolUse": [{ "matcher": AG_PRE_TOOL_MATCHER, "hooks": [h] }],
+            "PostToolUse": [{ "matcher": "*", "hooks": [h] }],
+            "Stop": [h],
+        }),
+    );
+    Ok(to_text(&root))
+}
+
+/// `"lowmonitor"` girdisini siler; zaten yoksa `None`.
+pub fn ag_uninstall(text: &str) -> Result<Option<String>, String> {
+    let mut root = parse(text)?;
+    let is_ours = matches!(root.get(AG_NAME), Some(Value::Object(_))) && ag_installed(text);
+    if !is_ours {
+        return Ok(None);
+    }
+    root.remove(AG_NAME);
+    Ok(Some(to_text(&root)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +341,66 @@ mod tests {
         assert!(install(r#"{"hooks":[]}"#, CMD).is_err());
         assert!(uninstall("{ bozuk").is_err());
         assert!(!installed("{ bozuk"));
+    }
+
+    #[test]
+    fn ag_install_preserves_other_hooks_and_uninstalls() {
+        let src = r#"{
+  "lint-checker": {
+    "PostToolUse": [{ "matcher": "run_command", "hooks": [{ "type": "command", "command": "lint.cmd" }] }]
+  }
+}"#;
+        let cmd = ag_command(std::path::Path::new(
+            r"C:\Program Files\LowMonitor\lowmon-hook.exe",
+        ));
+        let out = ag_install(src, &cmd).unwrap();
+        assert!(ag_installed(&out));
+        assert!(!ag_outdated(&out));
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v["lint-checker"]["PostToolUse"][0]["matcher"],
+            "run_command"
+        );
+        assert_eq!(v["lowmonitor"]["PreToolUse"][0]["matcher"], "ask_question");
+        assert_eq!(v["lowmonitor"]["PostToolUse"][0]["matcher"], "*");
+        assert_eq!(v["lowmonitor"]["Stop"][0]["timeout"], 5);
+        // Tekrar kurulum idempotent
+        assert_eq!(ag_install(&out, &cmd).unwrap(), out);
+        let back = ag_uninstall(&out).unwrap().unwrap();
+        assert!(!ag_installed(&back));
+        assert_eq!(
+            serde_json::from_str::<Value>(&back).unwrap(),
+            serde_json::from_str::<Value>(src).unwrap()
+        );
+        assert_eq!(ag_uninstall(src).unwrap(), None);
+    }
+
+    #[test]
+    fn ag_outdated_detects_missing_event() {
+        let partial = r#"{"lowmonitor":{"Stop":[{"type":"command","command":"\"C:\\x\\lowmon-hook.exe\""}]}}"#;
+        assert!(ag_installed(partial));
+        assert!(ag_outdated(partial));
+        assert!(!ag_outdated(""));
+    }
+
+    #[test]
+    fn ag_outdated_detects_wildcard_pre_tool() {
+        let cmd =
+            serde_json::to_string(r#""C:\Program Files\LowMonitor\lowmon-hook.exe""#).unwrap();
+        let old = format!(
+            r#"{{
+  "lowmonitor": {{
+    "PreInvocation": [{{ "type": "command", "command": {cmd}, "timeout": 5 }}],
+    "PreToolUse": [{{ "matcher": "*", "hooks": [{{ "type": "command", "command": {cmd}, "timeout": 5 }}] }}],
+    "PostToolUse": [{{ "matcher": "*", "hooks": [{{ "type": "command", "command": {cmd}, "timeout": 5 }}] }}],
+    "Stop": [{{ "type": "command", "command": {cmd}, "timeout": 5 }}]
+  }}
+}}"#
+        );
+        assert!(ag_installed(&old));
+        assert!(ag_outdated(&old));
+        let upgraded =
+            ag_install(&old, r#""C:\Program Files\LowMonitor\lowmon-hook.exe""#).unwrap();
+        assert!(!ag_outdated(&upgraded));
     }
 }

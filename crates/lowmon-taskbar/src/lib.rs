@@ -61,15 +61,16 @@ impl Provider {
         match self {
             Provider::Claude => "Claude",
             Provider::Codex => "Codex",
-            Provider::Gemini => "Gemini",
+            Provider::Gemini => "Antigravity",
         }
     }
 
-    /// 64×64 alfa maskesi (renksiz simge); henüz yalnız Claude'un var.
-    // shortcut: Codex / Gemini logoları gelene kadar baş harf çizilir
+    /// 64×64 alfa maskesi (renksiz simge); Codex için henüz yok (baş harf çizilir).
+    // shortcut: Codex logosu gelene kadar baş harf çizilir
     pub fn mask(self) -> Option<&'static [u8; 64 * 64]> {
         match self {
             Provider::Claude => Some(include_bytes!("claude.a8")),
+            Provider::Gemini => Some(include_bytes!("antigravity.a8")),
             _ => None,
         }
     }
@@ -91,6 +92,8 @@ pub struct Icon {
     pub rgb: u32,
     /// Sağ altta küçük harf (birden çok Claude hesabı, ADR-0059)
     pub badge: Option<char>,
+    /// Antigravity 4-renk akış fazı (`0..8`, ADR-0066); `None` = tek renk `rgb`
+    pub wave: Option<u8>,
 }
 
 /// Bir bloğun içeriği: iki satır, satır başına aynı sayıda hücre; sütunlar hizalanır.
@@ -119,9 +122,18 @@ impl Grid {
                 provider,
                 rgb,
                 badge: None,
+                wave: None,
             }),
             ..self
         }
+    }
+
+    /// Antigravity 4-renk akış animasyonu fazı (`0..8`); `None` = tek renk `rgb`.
+    pub fn with_wave(mut self, phase: u8) -> Self {
+        if let Some(i) = &mut self.icon {
+            i.wave = Some(phase);
+        }
+        self
     }
 
     /// Simgenin sağ altına küçük harf (hesap, ADR-0059); simge yoksa etkisiz.
@@ -172,6 +184,10 @@ pub struct Ai {
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
     pub mode: AiMode,
     pub rotate_sec: u32,
+    /// Antigravity "Gemini Models" havuzunu taskbar'da göster
+    pub antigravity_gemini: bool,
+    /// Antigravity "Claude and GPT models" havuzunu taskbar'da göster
+    pub antigravity_claude_gpt: bool,
 }
 
 impl Default for Ai {
@@ -184,6 +200,8 @@ impl Default for Ai {
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,
+            antigravity_gemini: true,
+            antigravity_claude_gpt: true,
         }
     }
 }
@@ -449,23 +467,28 @@ pub fn anchor(
 mod tests {
     #[test]
     fn ai_providers_config() {
+        assert!(Provider::Gemini.mask().is_some());
+        assert_eq!(Provider::Gemini.name(), "Antigravity");
         let c = Config::parse(
             "[ai]
 providers = [\"claude\", \"gemini\"]
 mode = \"rotate\"
 rotate_sec = 5
-bubble_pt = 11.5",
+bubble_pt = 11.5
+antigravity_claude_gpt = false",
         )
         .unwrap();
         assert_eq!(c.ai.bubble_pt, Some(11.5));
         assert_eq!(Config::default().ai.bubble_pt, None);
         assert_eq!(c.ai.providers, [Provider::Claude, Provider::Gemini]);
         assert_eq!(c.ai.mode, AiMode::Rotate);
+        assert!(c.ai.antigravity_gemini && !c.ai.antigravity_claude_gpt);
         let d = Config::default();
         assert_eq!(
             (d.ai.providers.as_slice(), d.ai.mode, d.ai.rotate_sec),
             (&[Provider::Claude][..], AiMode::Side, 8)
         );
+        assert!(d.ai.antigravity_gemini && d.ai.antigravity_claude_gpt);
         assert!(
             Config::parse(
                 "[ai]
