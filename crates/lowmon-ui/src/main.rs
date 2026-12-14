@@ -1944,12 +1944,14 @@ fn tray_state(m: Option<&std::collections::HashMap<String, String>>) -> TrayStat
         phone_listening: b("phone_listening"),
         lan: b("lan"),
         ai_status: s("ai_status"),
+        ag_status: s("ag_status"),
         ai_hint: s("ai_hint"),
         ai_side: b("ai_view_side"),
         prov_names: ModelRc::new(VecModel::from(names)),
         providers: list("ai_providers"),
         ai_key: b("ai_key"),
         ai_hooks: b("ai_hooks"),
+        ag_hooks: b("ag_hooks"),
         vol_status: s("vol_status"),
         vol_enabled: m
             .get("vol_enabled")
@@ -2528,11 +2530,12 @@ mod tests {
         let off = tray_state(None);
         assert!(!off.running && off.vol_enabled == -1);
         let m = lowmon_core::tray::parse_status(
-            "autostart\t1\nmute\t0\ncells\t1,0,1\nai_view_side\t1\nvol_enabled\t\nphone\tx\n",
+            "autostart\t1\nmute\t0\ncells\t1,0,1\nai_view_side\t1\nvol_enabled\t\nphone\tx\nag_hooks\t1\nag_status\tyerel RPC · 2 havuz · 0 dk önce\n",
         );
         let t = tray_state(Some(&m));
-        assert!(t.running && t.autostart && !t.mute && t.ai_side);
+        assert!(t.running && t.autostart && !t.mute && t.ai_side && t.ag_hooks);
         assert_eq!(t.cells.iter().collect::<Vec<_>>(), [true, false, true]);
         assert_eq!((t.vol_enabled, t.phone.as_str()), (-1, "x"));
+        assert_eq!(t.ag_status.as_str(), "yerel RPC · 2 havuz · 0 dk önce");
     }
 }

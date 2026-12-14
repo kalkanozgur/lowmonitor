@@ -30,6 +30,8 @@ const BLINK_STEP_MS: u32 = 66;
 const BLINK_PERIOD_MS: i64 = 2000;
 /// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur (2 s) başına 8 çizim (her tikte değil).
 const BLINK_LEVELS: f32 = 4.0;
+/// Antigravity 4-renk dalgası: tur (2 s) başına 8 faz = 4 çizim/s (Claude bütçesiyle aynı).
+const WAVE_STEPS: i64 = 8;
 /// Balonu `FADE_AFTER_MS` sonra soldurur (yalnız "çalışıyor", ADR-0051), sonra `FADE_STEP_MS` adımlarla
 pub const TIMER_FADE: usize = 0xA4;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
@@ -44,6 +46,8 @@ pub const ID_KEY_DEL: usize = lowmon_core::tray::cmd::KEY_DEL;
 pub const ID_REPORT: usize = lowmon_core::tray::cmd::AI_REPORT;
 pub const ID_HOOK_SET: usize = lowmon_core::tray::cmd::HOOK_SET;
 pub const ID_HOOK_DEL: usize = lowmon_core::tray::cmd::HOOK_DEL;
+pub const ID_AG_HOOK_SET: usize = lowmon_core::tray::cmd::AG_HOOK_SET;
+pub const ID_AG_HOOK_DEL: usize = lowmon_core::tray::cmd::AG_HOOK_DEL;
 pub const ID_VIEW_SIDE: usize = lowmon_core::tray::cmd::VIEW_SIDE;
 pub const ID_VIEW_ROT: usize = lowmon_core::tray::cmd::VIEW_ROT;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
@@ -81,8 +85,8 @@ thread_local! {
     static CODEX: RefCell<(i64, State)> = RefCell::new((0, State::default()));
     /// Mevcut `BAR` içindeki AI blok sayısı (`side` modunda dinamik Gemini havuzları değişince bar yenilenir)
     static BAR_SLOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Son çizilen yanıp sönme rengi: kademe değişmeyen tikte çizim atlanır
-    static BLINK_LAST: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// Son çizilen yanıp sönme rengi / dalga fazı: değişmeyen tikte çizim atlanır
+    static BLINK_LAST: std::cell::Cell<Option<(Option<u32>, Option<u8>)>> = const { std::cell::Cell::new(None) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
@@ -91,26 +95,56 @@ thread_local! {
     static HOOKS: RefCell<Vec<lowmon_ai::activity::Event>> = const { RefCell::new(Vec::new()) };
     /// Deck'e son yayınlanan AI kullanımı: hub kilidi (soket yazımı ≤ 2 s) her çizimde alınmasın
     static LAST_AI: RefCell<Option<Option<AiUsage>>> = const { RefCell::new(None) };
+    /// Antigravity taskbar havuz görünürlüğü (`[ai] antigravity_gemini`, `antigravity_claude_gpt`)
+    static AG_POOLS: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((true, true)) };
 }
 
 struct GeminiCache {
     groups: Vec<lowmon_ai::antigravity::QuotaGroup>,
     last_fetch: i64,
     fetching: bool,
+    last_err: String,
 }
 
 static GEMINI: std::sync::Mutex<GeminiCache> = std::sync::Mutex::new(GeminiCache {
     groups: Vec::new(),
     last_fetch: 0,
     fetching: false,
+    last_err: String::new(),
 });
 
+fn is_gemini_pool(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("gemini")
+}
+
+fn filter_gemini_groups(
+    groups: Vec<lowmon_ai::antigravity::QuotaGroup>,
+    show_gemini: bool,
+    show_claude_gpt: bool,
+) -> Vec<lowmon_ai::antigravity::QuotaGroup> {
+    if !show_gemini && !show_claude_gpt {
+        return groups;
+    }
+    groups
+        .into_iter()
+        .filter(|g| {
+            if is_gemini_pool(&g.name) {
+                show_gemini
+            } else {
+                show_claude_gpt
+            }
+        })
+        .collect()
+}
+
 fn gemini_groups() -> Vec<lowmon_ai::antigravity::QuotaGroup> {
-    GEMINI.lock().map(|g| g.groups.clone()).unwrap_or_default()
+    let raw = GEMINI.lock().map(|g| g.groups.clone()).unwrap_or_default();
+    let (show_g, show_c) = AG_POOLS.get();
+    filter_gemini_groups(raw, show_g, show_c)
 }
 
 fn gemini_len() -> usize {
-    GEMINI.lock().map_or(0, |g| g.groups.len())
+    gemini_groups().len()
 }
 
 fn poll_gemini(now: i64, refresh_sec: u64) {
@@ -134,8 +168,14 @@ fn poll_gemini(now: i64, refresh_sec: u64) {
         let fetched_at = self::now();
         if let Ok(mut g) = GEMINI.lock() {
             match res {
-                Ok(groups) => g.groups = groups,
-                Err(e) => log(&format!("antigravity: {e}")),
+                Ok(groups) => {
+                    g.groups = groups;
+                    g.last_err.clear();
+                }
+                Err(e) => {
+                    log(&format!("antigravity: {e}"));
+                    g.last_err = e;
+                }
             }
             g.last_fetch = fetched_at;
             g.fetching = false;
@@ -202,6 +242,7 @@ pub fn start(hwnd: HWND) {
     }
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
+    AG_POOLS.set((tb.ai.antigravity_gemini, tb.ai.antigravity_claude_gpt));
     OWNER.set(hwnd as usize);
     upgrade_hooks();
     let sys = tb.sys;
@@ -352,14 +393,16 @@ fn remember_session(ev: &mut lowmon_ai::activity::Event) {
 /// `WM_HOOK`: kuyruktaki hook olaylarını etkinlik durumuna işler (kuyruk mesajı: yeniden giriş yok).
 pub fn drain_hooks() {
     for mut ev in HOOKS.take() {
-        remember_session(&mut ev);
-        // ADR-0052: kullanıcının yazdığı oturumun hesabı aktif (org'suz = terminal CLI, OAuth hesabı)
-        if ev.hook == lowmon_ai::activity::Hook::UserPromptSubmit {
-            AI.with_borrow(|a| {
-                if let Some((_, r)) = a {
-                    r.set_account(&ev.org);
-                }
-            });
+        if ev.source == lowmon_ai::activity::Source::Claude {
+            remember_session(&mut ev);
+            // ADR-0052: kullanıcının yazdığı oturumun hesabı aktif (org'suz = terminal CLI, OAuth hesabı)
+            if ev.hook == lowmon_ai::activity::Hook::UserPromptSubmit {
+                AI.with_borrow(|a| {
+                    if let Some((_, r)) = a {
+                        r.set_account(&ev.org);
+                    }
+                });
+            }
         }
         activity_changed(|a| a.apply(&ev, now()));
     }
@@ -387,8 +430,31 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
 
 /// Claude simgesinin etkinlik rengi (ADR-0051); etkinlik yoksa `None` (veri durumu rengi kalır).
 fn activity_rgb(light: bool) -> Option<u32> {
-    let kind = ACTIVITY.with_borrow(|a| a.current().map(|c| c.0))?;
+    let kind = ACTIVITY.with_borrow(|a| a.kinds().map(|(k, _)| k).min())?;
     Some(kind_rgb(kind, light))
+}
+
+fn wave_phase(now_ms: i64) -> u8 {
+    ((now_ms.rem_euclid(BLINK_PERIOD_MS) * WAVE_STEPS) / BLINK_PERIOD_MS) as u8
+}
+
+/// Antigravity etkinlik rengi / dalga fazı (ADR-0066): çalışırken 4-renk dalgası (4 Hz),
+/// bekliyor/hata/bitti sabit uyarı rengi.
+fn ag_activity(light: bool) -> (Option<u32>, Option<u8>) {
+    use lowmon_ai::activity::{Kind, Source};
+    let Some(kind) =
+        ACTIVITY.with_borrow(|a| a.kinds_for(Source::Antigravity).map(|(k, _)| k).min())
+    else {
+        return (None, None);
+    };
+    if kind == Kind::Working {
+        (
+            Some(color(Level::Normal, light)),
+            Some(wave_phase(lowmon_ai::fetch::now_ms())),
+        )
+    } else {
+        (Some(kind_rgb(kind, light)), None)
+    }
 }
 
 /// Hesabın (giriş sırası) etkinlik rengi: her blok kendi oturumlarıyla yanar, hepsi aynı anda yanıp
@@ -431,22 +497,30 @@ fn blink(base: u32, now_ms: i64) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// Yanıp sönme zamanlayıcısı yalnız Claude "çalışıyor" ve Claude bloğu görünürken kurulu.
+/// Yanıp sönme zamanlayıcısı yalnız Claude ya da Antigravity "çalışıyor" ve ilgili blok görünürken kurulu.
 fn sync_blink() {
-    use lowmon_ai::activity::Kind;
-    let working = ACTIVITY.with_borrow(|a| a.kinds().any(|(k, _)| k == Kind::Working));
-    let visible = SHOW.get()
-        && PROVIDERS.with_borrow(|p| {
-            let s = slots_of(p);
-            match MODE.get() {
-                AiMode::Side => p.contains(&Provider::Claude),
-                AiMode::Rotate => !s.is_empty() && s[ROT.get() % s.len()].0 == Provider::Claude,
-            }
-        });
+    use lowmon_ai::activity::Source;
+    let (c_work, ag_work) = ACTIVITY.with_borrow(|a| {
+        (
+            a.has_working(Source::Claude),
+            a.has_working(Source::Antigravity),
+        )
+    });
+    let visible = |target| {
+        SHOW.get()
+            && PROVIDERS.with_borrow(|p| {
+                let s = slots_of(p);
+                match MODE.get() {
+                    AiMode::Side => p.contains(&target),
+                    AiMode::Rotate => !s.is_empty() && s[ROT.get() % s.len()].0 == target,
+                }
+            })
+    };
+    let active = (c_work && visible(Provider::Claude)) || (ag_work && visible(Provider::Gemini));
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
     unsafe {
-        if working && visible {
+        if active {
             SetTimer(owner, TIMER_BLINK, BLINK_STEP_MS, None);
         } else {
             KillTimer(owner, TIMER_BLINK);
@@ -454,15 +528,19 @@ fn sync_blink() {
     }
 }
 
-/// `TIMER_BLINK`: kademe değiştiyse Claude simgesini yeni renkle çizer (spek §1 bütçesi, ADR-0051).
+/// `TIMER_BLINK`: Claude rengi ya da Antigravity dalga fazı değiştiyse yeniden çizer (≤ 4 çizim/s, ADR-0051/0066).
 pub fn blink_tick() {
-    // Çalışan blok gösterilen oturumunki olmayabilir: kademe, gösterilen durumdan bağımsız izlenir
-    let light = lowmon_taskbar::light_theme();
-    let c = Some(blink(
-        color(Level::Normal, light),
-        lowmon_ai::fetch::now_ms(),
-    ));
-    if BLINK_LAST.replace(c) != c {
+    use lowmon_ai::activity::Source;
+    let (c_work, ag_work) = ACTIVITY.with_borrow(|a| {
+        (
+            a.has_working(Source::Claude),
+            a.has_working(Source::Antigravity),
+        )
+    });
+    let now_ms = lowmon_ai::fetch::now_ms();
+    let c = c_work.then(|| blink(color(Level::Normal, lowmon_taskbar::light_theme()), now_ms));
+    let w = ag_work.then(|| wave_phase(now_ms));
+    if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
         render();
     }
 }
@@ -737,20 +815,35 @@ fn group_badge(groups: &[lowmon_ai::antigravity::QuotaGroup], idx: usize) -> Opt
 
 fn gemini_grid(i: usize, cfg: &Config, now: i64, light: bool) -> Grid {
     let groups = gemini_groups();
-    let Some(g) = groups.get(i) else {
-        return placeholder_grid(Provider::Gemini, cfg, now, light);
+    let (ag_rgb, ag_wave) = ag_activity(light);
+    let grid = match groups.get(i) {
+        Some(g) => {
+            let st = State {
+                snapshot: Some(g.snapshot),
+                fetched_at: g.fetched_at,
+                source: g.source,
+                // Varsayılan `false` durumu hep "eski" (soluk) çizdiriyordu; veri yalnız istemci açıkken gelir
+                active: true,
+                ..Default::default()
+            };
+            let grid = provider_grid(Provider::Gemini, &st, cfg, now, light, ag_rgb);
+            match group_badge(&groups, i) {
+                Some(b) => grid.with_badge(b),
+                None => grid,
+            }
+        }
+        None => {
+            let mut g = placeholder_grid(Provider::Gemini, cfg, now, light);
+            if let Some(rgb) = ag_rgb
+                && let Some(ic) = &mut g.icon
+            {
+                ic.rgb = rgb;
+            }
+            g
+        }
     };
-    let st = State {
-        snapshot: Some(g.snapshot),
-        fetched_at: g.fetched_at,
-        source: g.source,
-        // Varsayılan `false` durumu hep "eski" (soluk) çizdiriyordu; veri yalnız istemci açıkken gelir
-        active: true,
-        ..Default::default()
-    };
-    let grid = provider_grid(Provider::Gemini, &st, cfg, now, light, None);
-    match group_badge(&groups, i) {
-        Some(b) => grid.with_badge(b),
+    match ag_wave {
+        Some(phase) => grid.with_wave(phase),
         None => grid,
     }
 }
@@ -773,12 +866,19 @@ fn account_of(org: &str) -> Option<usize> {
     })
 }
 
-/// Balonun çıktığı blok: yan yana görünümde balondaki oturumun hesabının bloğu, yoksa ilk Claude bloğu.
+/// Balonun çıktığı blok: yan yana görünümde kaynağa göre (Antigravity ise ilk Gemini bloğu,
+/// Claude ise gösterilen oturumun hesap bloğu).
 fn bubble_block() -> usize {
     if MODE.get() != AiMode::Side {
         return BLOCK;
     }
-    let want = (Provider::Claude, shown_account().unwrap_or(0));
+    let want = if ACTIVITY.with_borrow(|a| a.shown_source())
+        == Some(lowmon_ai::activity::Source::Antigravity)
+    {
+        (Provider::Gemini, 0)
+    } else {
+        (Provider::Claude, shown_account().unwrap_or(0))
+    };
     BLOCK
         + PROVIDERS
             .with_borrow(|p| slots_of(p))
@@ -1185,8 +1285,25 @@ fn claude_settings() -> std::path::PathBuf {
     lowmon_ai::claude_dir().join("settings.json")
 }
 
-/// `settings.json`'a hook girdilerimizi yazar / siler; `when(metin)` `false` ise dokunmaz (`Ok(false)`).
+#[derive(Clone, Copy)]
+enum HookTarget {
+    Claude,
+    Antigravity,
+}
+
+fn hook_exe() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("lowmon-hook.exe");
+    if !exe.exists() {
+        return Err(format!("{} yok", exe.display()));
+    }
+    Ok(exe)
+}
+
+/// JSON hook dosyasına bizim girdileri yazar / siler; `when(metin)` `false` ise dokunmaz (`Ok(false)`).
 fn write_hooks(
+    target: HookTarget,
     path: &std::path::Path,
     install: bool,
     when: impl FnOnce(&str) -> bool,
@@ -1200,15 +1317,21 @@ fn write_hooks(
         return Ok(false);
     }
     let out = if install {
-        let exe = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .with_file_name("lowmon-hook.exe");
-        if !exe.exists() {
-            return Err(format!("{} yok", exe.display()));
+        let exe = hook_exe()?;
+        match target {
+            HookTarget::Claude => {
+                lowmon_ai::hooks::install(&text, &lowmon_ai::hooks::command(&exe))?
+            }
+            HookTarget::Antigravity => {
+                lowmon_ai::hooks::ag_install(&text, &lowmon_ai::hooks::ag_command(&exe))?
+            }
         }
-        lowmon_ai::hooks::install(&text, &lowmon_ai::hooks::command(&exe))?
     } else {
-        match lowmon_ai::hooks::uninstall(&text)? {
+        let res = match target {
+            HookTarget::Claude => lowmon_ai::hooks::uninstall(&text)?,
+            HookTarget::Antigravity => lowmon_ai::hooks::ag_uninstall(&text)?,
+        };
+        match res {
             Some(t) => t,
             None => return Ok(false),
         }
@@ -1224,69 +1347,100 @@ fn write_hooks(
     Ok(true)
 }
 
-/// Açılışta: hook'lar kuruluysa ama olay listesi eskiyse (ADR-0051) kendi girdilerimizi yeniler, sessiz.
+/// Açılışta: hook'lar kuruluysa ama olay listesi eskiyse (ADR-0051 / ADR-0066) kendi girdilerimizi yeniler, sessiz.
 fn upgrade_hooks() {
-    let path = claude_settings();
-    match write_hooks(&path, true, lowmon_ai::hooks::outdated) {
-        Ok(true) => log(&format!(
-            "hook olay listesi güncellendi: {}",
-            path.display()
-        )),
-        Ok(false) => {}
-        Err(e) => log(&format!("hook güncellenemedi: {e}")),
+    for (target, path, outdated) in [
+        (
+            HookTarget::Claude,
+            claude_settings(),
+            lowmon_ai::hooks::outdated as fn(&str) -> bool,
+        ),
+        (
+            HookTarget::Antigravity,
+            lowmon_ai::hooks::ag_config_path(),
+            lowmon_ai::hooks::ag_outdated as fn(&str) -> bool,
+        ),
+    ] {
+        match write_hooks(target, &path, true, outdated) {
+            Ok(true) => log(&format!(
+                "hook olay listesi güncellendi: {}",
+                path.display()
+            )),
+            Ok(false) => {}
+            Err(e) => log(&format!("hook güncellenemedi: {e}")),
+        }
     }
 }
 
-/// Claude Code hook'larını kur / kaldır (ADR-0034 Parça 4). Dosya Claude Code'un: ilk yazmadan
-/// önce `.lowmon-backup` alınır, geçersiz JSON'a dokunulmaz, yazma geçici dosya + rename ile.
-pub fn hooks(hwnd: HWND, install: bool) {
-    let path = claude_settings();
-    let r = write_hooks(&path, install, |_| true);
+fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
+    let path = match target {
+        HookTarget::Claude => claude_settings(),
+        HookTarget::Antigravity => lowmon_ai::hooks::ag_config_path(),
+    };
+    let r = write_hooks(target, &path, install, |_| true);
+    let name = match target {
+        HookTarget::Claude => "Claude Code",
+        HookTarget::Antigravity => "Antigravity",
+    };
     match r {
         Ok(changed) => {
             log(&format!(
-                "hook {}: {}",
+                "{name} hook {}: {}",
                 if install { "kuruldu" } else { "kaldırıldı" },
                 path.display()
             ));
-            // issue #101: balonun yerini ve görünüşünü kurulumda göster (açık oturumlar yeni hook'u görmez)
             let off = install && !test_bubble();
-            let m = match (install, changed) {
-                (true, _) if off => tr(
+            let m = match (target, install, changed) {
+                (HookTarget::Claude, true, _) if off => tr(
                     "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.\n\nEtkinlik balonu kapalı ya da AI bloğu gizli (taskbar.toml [ai] bubble / enabled).",
                     "Claude Code hooks installed. Restart open Claude Code sessions to activate them.\n\nThe activity bubble is off or the AI block is hidden (taskbar.toml [ai] bubble / enabled).",
-                ),
-                (true, _) => tr(
+                ).into(),
+                (HookTarget::Claude, true, _) => tr(
                     "Claude Code hook'ları kuruldu. Açık Claude Code oturumları yeniden başlatılınca etkin olur.\n\nAI bloğunun üstündeki deneme balonu olayların görüneceği yer.",
                     "Claude Code hooks installed. Restart open Claude Code sessions to activate them.\n\nThe test bubble above the AI block is where events will appear.",
+                ).into(),
+                (HookTarget::Antigravity, true, _) if off => tr(
+                    "Antigravity hook'ları kuruldu. Yeni tur / araç çağrılarında etkin olur.\n\nEtkinlik balonu kapalı ya da AI bloğu gizli (taskbar.toml [ai] bubble / enabled).",
+                    "Antigravity hooks installed. Active on new turns / tool calls.\n\nThe activity bubble is off or the AI block is hidden (taskbar.toml [ai] bubble / enabled).",
+                ).into(),
+                (HookTarget::Antigravity, true, _) => tr(
+                    "Antigravity hook'ları kuruldu. Yeni tur / araç çağrılarında etkin olur.\n\nAI bloğunun üstündeki deneme balonu olayların görüneceği yer.",
+                    "Antigravity hooks installed. Active on new turns / tool calls.\n\nThe test bubble above the AI block is where events will appear.",
+                ).into(),
+                (_, false, true) => format!(
+                    "{name} {}",
+                    tr("hook'ları kaldırıldı.", "hooks removed.")
                 ),
-                (false, true) => tr(
-                    "Claude Code hook'ları kaldırıldı.",
-                    "Claude Code hooks removed.",
-                ),
-                (false, false) => tr(
+                (_, false, false) => tr(
                     "Kurulu LowMonitor hook'u yok.",
                     "No LowMonitor hooks installed.",
-                ),
+                ).into(),
             };
-            message(hwnd, m, MB_ICONINFORMATION);
+            message(hwnd, &m, MB_ICONINFORMATION);
         }
         Err(e) => {
-            log(&format!("hook ayarı yazılamadı: {e}"));
+            log(&format!("{name} hook ayarı yazılamadı: {e}"));
             message(
                 hwnd,
                 &format!(
-                    "{}\n{}\n\n{e}",
-                    tr(
-                        "Claude Code ayarı değiştirilmedi:",
-                        "Claude Code settings were not changed:"
-                    ),
+                    "{name} {}\n{}\n\n{e}",
+                    tr("ayarı değiştirilmedi:", "settings were not changed:"),
                     path.display()
                 ),
                 MB_ICONERROR,
             );
         }
     }
+}
+
+/// Claude Code hook'larını kur / kaldır (ADR-0034 Parça 4).
+pub fn hooks(hwnd: HWND, install: bool) {
+    install_hooks(hwnd, HookTarget::Claude, install);
+}
+
+/// Antigravity hook'larını kur / kaldır (`~/.gemini/config/hooks.json`, ADR-0066).
+pub fn ag_hooks(hwnd: HWND, install: bool) {
+    install_hooks(hwnd, HookTarget::Antigravity, install);
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -1325,6 +1479,34 @@ pub fn status(st: &State, now: i64, cfg_err: Option<&str>) -> String {
     )
 }
 
+/// Antigravity durum satırı (`Ayarlar ▸ AI kullanımı ▸ Antigravity`).
+fn ag_status_line(now: i64) -> String {
+    let Ok(g) = GEMINI.lock() else {
+        return String::new();
+    };
+    if !g.last_err.is_empty() && g.groups.is_empty() {
+        return clip(&format!("{}: {}", tr("Hata", "Error"), g.last_err), 80);
+    }
+    if g.groups.is_empty() {
+        return tr(
+            "Antigravity / agy kapalı · sorgu yok",
+            "Antigravity / agy closed · not querying",
+        )
+        .into();
+    }
+    let src = match g.groups[0].source {
+        "agy" => "agy CLI",
+        _ => tr("yerel RPC", "local RPC"),
+    };
+    let mins = (now - g.last_fetch).max(0) / 60;
+    format!(
+        "{src} · {} {} · {mins} {}",
+        g.groups.len(),
+        tr("havuz", "pools"),
+        tr("dk önce", "min ago")
+    )
+}
+
 /// Arayüz Ayarlar'ı için durum (ADR-0055): menüdeki satırların aynısı + işaretler.
 pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
@@ -1339,6 +1521,7 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
             format!("org {}… · {line}", &acc[..8])
         },
     ));
+    out.push(("ag_status", ag_status_line(now())));
     out.push(("ai_hint", hint(&st.error).unwrap_or_default().into()));
     out.push((
         "ai_view_side",
@@ -1354,6 +1537,9 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     let hooks =
         std::fs::read_to_string(claude_settings()).is_ok_and(|t| lowmon_ai::hooks::installed(&t));
     out.push(("ai_hooks", u8::from(hooks).to_string()));
+    let ag_hooks = std::fs::read_to_string(lowmon_ai::hooks::ag_config_path())
+        .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
+    out.push(("ag_hooks", u8::from(ag_hooks).to_string()));
 }
 
 /// Hesap başına durum satırı (ADR-0059): "work · S 12% · W 30%" ya da hata.
@@ -1483,6 +1669,32 @@ pub fn menu() -> HMENU {
             ))
             .as_ptr(),
         );
+        let ag_on = std::fs::read_to_string(lowmon_ai::hooks::ag_config_path())
+            .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
+        AppendMenuW(
+            sub,
+            MF_STRING,
+            ID_AG_HOOK_SET,
+            crate::wide(if ag_on {
+                tr(
+                    "Antigravity hook'larını yeniden kur",
+                    "Reinstall Antigravity hooks",
+                )
+            } else {
+                tr("Antigravity hook'larını kur", "Install Antigravity hooks")
+            })
+            .as_ptr(),
+        );
+        AppendMenuW(
+            sub,
+            MF_STRING | if ag_on { 0 } else { MF_GRAYED },
+            ID_AG_HOOK_DEL,
+            crate::wide(tr(
+                "Antigravity hook'larını kaldır",
+                "Remove Antigravity hooks",
+            ))
+            .as_ptr(),
+        );
         sub
     }
 }
@@ -1606,6 +1818,7 @@ mod tests {
     fn every_account_block_blinks_together() {
         use lowmon_ai::activity::{Event, Hook};
         let ev = |session: &str, org: &str| Event {
+            source: lowmon_ai::activity::Source::Claude,
             session: session.into(),
             hook: Hook::UserPromptSubmit,
             tool: String::new(),
@@ -1689,5 +1902,33 @@ mod tests {
         assert!(hint("OAuth yenileme: HTTP 400 | Web: sessionKey kayıtlı değil").is_some());
         assert!(hint("OAuth: HTTP 503").is_none());
         assert!(hint("").is_none());
+    }
+
+    #[test]
+    fn filters_antigravity_pools() {
+        use lowmon_ai::antigravity::QuotaGroup;
+        let mk = |name: &str| QuotaGroup {
+            name: name.into(),
+            ..Default::default()
+        };
+        let all = || vec![mk("Gemini"), mk("Claude and GPT")];
+        assert_eq!(filter_gemini_groups(all(), true, true).len(), 2);
+        let g = filter_gemini_groups(all(), true, false);
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].name, "Gemini");
+        let c = filter_gemini_groups(all(), false, true);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].name, "Claude and GPT");
+        assert_eq!(filter_gemini_groups(all(), false, false).len(), 2);
+    }
+
+    #[test]
+    fn wave_phase_steps() {
+        assert_eq!(wave_phase(0), 0);
+        assert_eq!(wave_phase(250), 1);
+        assert_eq!(wave_phase(1000), 4);
+        assert_eq!(wave_phase(1750), 7);
+        assert_eq!(wave_phase(2000), 0);
+        assert_eq!(wave_phase(-250), 7);
     }
 }

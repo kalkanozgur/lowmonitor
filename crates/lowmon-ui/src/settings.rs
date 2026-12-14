@@ -68,6 +68,9 @@ pub fn load() -> (SettingsForm, Vec<String>) {
         ai_on: tb.ai.enabled,
         ai_mon: block_idx(tb.ai.monitor),
         bubble: tb.ai.bubble,
+        ag_gemini: tb.ai.antigravity_gemini,
+        ag_claude_gpt: tb.ai.antigravity_claude_gpt,
+        rotate_sec: s(&tb.ai.rotate_sec),
         sys_on: tb.sys.enabled,
         // `[sys] monitor` yoksa `other`: "ortak" seçeneği yok, 0..3 = MONS
         sys_mon: MONS
@@ -161,6 +164,20 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
     ch!(tb, ai_on, &["ai", "enabled"], Val::Bool(new.ai_on));
     ch!(tb, ai_mon, &["ai", "monitor"], block(new.ai_mon));
     ch!(tb, bubble, &["ai", "bubble"], Val::Bool(new.bubble));
+    let rot = int("rotate_sec", &new.rotate_sec, 2, 300)?;
+    ch!(tb, rotate_sec, &["ai", "rotate_sec"], Val::Int(rot));
+    ch!(
+        tb,
+        ag_gemini,
+        &["ai", "antigravity_gemini"],
+        Val::Bool(new.ag_gemini)
+    );
+    ch!(
+        tb,
+        ag_claude_gpt,
+        &["ai", "antigravity_claude_gpt"],
+        Val::Bool(new.ag_claude_gpt)
+    );
     ch!(tb, sys_on, &["sys", "enabled"], Val::Bool(new.sys_on));
     ch!(
         tb,
@@ -298,6 +315,9 @@ mod tests {
             port: "47810".into(),
             ai_mon: 2,
             sys_mon: 3,
+            ag_gemini: true,
+            ag_claude_gpt: true,
+            rotate_sec: "8".into(),
             ..Default::default()
         }
     }
@@ -311,6 +331,8 @@ mod tests {
             lang: 1,
             ai_mon: 0,
             sys_mon: 0,
+            ag_claude_gpt: false,
+            rotate_sec: "12".into(),
             ..base()
         };
         let [ai, tb, deck] = diff(&b, &n).unwrap();
@@ -319,6 +341,8 @@ mod tests {
             tb,
             vec![
                 (&["ai", "monitor"][..], Val::Remove),
+                (&["ai", "rotate_sec"][..], Val::Int(12)),
+                (&["ai", "antigravity_claude_gpt"][..], Val::Bool(false)),
                 (&["sys", "monitor"][..], Val::Str("primary".into()))
             ]
         );
@@ -339,6 +363,10 @@ mod tests {
         }));
         assert!(bad(SettingsForm {
             refresh: "10".into(),
+            ..base()
+        }));
+        assert!(bad(SettingsForm {
+            rotate_sec: "1".into(),
             ..base()
         }));
         assert!(bad(SettingsForm {

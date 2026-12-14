@@ -23,6 +23,7 @@ export struct SettingsForm {
     lang: int, refresh: string, auth: int, csv: bool, report: string, all-accounts: bool,
     monitor: int, font-pt: string,
     ai-on: bool, ai-mon: int, bubble: bool,
+    ag-gemini: bool, ag-claude-gpt: bool, rotate-sec: string,
     sys-on: bool, sys-mon: int, cpu-temp: bool,
     warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
     bind: string, port: string,
@@ -35,9 +36,9 @@ export struct TrayState {
     update: string, update-busy: bool, update-avail: bool, update-check: bool,
     no-phone: bool, no-ai: bool, // kurulumda seçilmedi (ADR-0058)
     phone: string, phone-listening: bool, lan: bool,
-    ai-status: string, ai-hint: string, ai-side: bool,
+    ai-status: string, ag-status: string, ai-hint: string, ai-side: bool,
     prov-names: [string], providers: [bool],
-    ai-key: bool, ai-hooks: bool,
+    ai-key: bool, ai-hooks: bool, ag-hooks: bool,
     vol-status: string, vol-enabled: int, // -1 = ses modülü çalışmıyor
     cells: [bool],
 }
@@ -210,8 +211,8 @@ export component SettingsPage inherits Rectangle {
                             ComboBox { width: 160px; model: [Lang.t("ortak monitör", "same monitor"), "primary", "left", "right", "other"]; current-index <=> root.st.ai-mon; }
                         }
                         Row {
-                            title: Lang.t("Claude Code balonu", "Claude Code bubble");
-                            sub: Lang.t("Etkinlik balonu (hook'lar gerekir)", "Activity bubble (needs hooks)");
+                            title: Lang.t("AI etkinlik balonu", "AI activity bubble");
+                            sub: Lang.t("Claude Code ve Antigravity (hook'lar gerekir)", "Claude Code and Antigravity (needs hooks)");
                             Toggle { checked: root.st.bubble && !root.tray.no-ai; enabled: !root.tray.no-ai; toggled => { root.st.bubble = !root.st.bubble; } }
                         }
                         Group { text: Lang.t("Sistem göstergesi", "System meter"); }
@@ -301,12 +302,39 @@ export component SettingsPage inherits Rectangle {
                                 Chip { label: Lang.t("Yan yana", "Side by side"); active: root.tray.ai-side; clicked => { if root.on { root.cmd(28); } } }
                                 Chip { label: Lang.t("Dönüşümlü", "Rotating"); active: !root.tray.ai-side; clicked => { if root.on { root.cmd(29); } } }
                             }
+                            Row {
+                                title: Lang.t("Dönüşüm aralığı", "Rotate interval");
+                                sub: Lang.t("saniye, 2–300", "seconds, 2–300");
+                                Small { text <=> root.st.rotate-sec; }
+                            }
                             for p[i] in root.tray.prov-names: Row {
                                 title: p;
                                 sub: i == 0 ? Lang.t("Son açık sağlayıcı kapatılamaz", "The last enabled provider stays on") : "";
                                 Toggle { checked: root.tray.providers[i]; enabled: root.on && !root.tray.no-ai; toggled => { root.cmd(50 + i); } }
                             }
-                            Group { text: Lang.t("Kimlik bilgileri", "Credentials"); }
+                            Group { text: "Antigravity"; }
+                            Row {
+                                title: Lang.t("Durum", "Status");
+                                sub: root.tray.ag-status != "" ? root.tray.ag-status : Lang.t("Durum bekleniyor", "Waiting for status");
+                                Button { text: Lang.t("Şimdi yenile", "Refresh now"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(20); } }
+                            }
+                            Row {
+                                title: Lang.t("Gemini havuzunu göster", "Show Gemini pool");
+                                sub: Lang.t("Taskbar'da Gemini modelleri kotası (rozet: g)", "Gemini models quota on the taskbar (badge: g)");
+                                Toggle { checked: root.st.ag-gemini; toggled => { if !(root.st.ag-gemini && !root.st.ag-claude-gpt) { root.st.ag-gemini = !root.st.ag-gemini; } } }
+                            }
+                            Row {
+                                title: Lang.t("Claude / GPT havuzunu göster", "Show Claude / GPT pool");
+                                sub: Lang.t("Taskbar'da Antigravity içi Claude ve GPT kotası (rozet: c)", "Claude & GPT quota inside Antigravity on the taskbar (badge: c)");
+                                Toggle { checked: root.st.ag-claude-gpt; toggled => { if !(root.st.ag-claude-gpt && !root.st.ag-gemini) { root.st.ag-claude-gpt = !root.st.ag-claude-gpt; } } }
+                            }
+                            Row {
+                                title: Lang.t("Antigravity hook'ları", "Antigravity hooks");
+                                sub: root.tray.ag-hooks ? Lang.t("Kurulu (~/.gemini/config/hooks.json)", "Installed (~/.gemini/config/hooks.json)") : Lang.t("Kurulu değil", "Not installed");
+                                Button { text: root.tray.ag-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(38); } }
+                                Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && !root.tray.no-ai && root.tray.ag-hooks; clicked => { root.cmd(39); } }
+                            }
+                            Group { text: Lang.t("Claude kimlik ve hook'lar", "Claude credentials & hooks"); }
                             Row {
                                 title: "sessionKey";
                                 sub: root.tray.ai-key ? Lang.t("Kayıtlı (DPAPI)", "Saved (DPAPI)") : Lang.t("Yok: claude.ai çerezini panoya kopyalayıp kaydedin", "None: copy the claude.ai cookie to the clipboard and save");

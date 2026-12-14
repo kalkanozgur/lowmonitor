@@ -17,6 +17,7 @@ type Column = (i64, i64, Vec<(String, f64)>);
 thread_local! {
     static DATA: RefCell<Option<Data>> = const { RefCell::new(None) };
     static QUOTAS: RefCell<Vec<lowmon_ai::antigravity::QuotaGroup>> = const { RefCell::new(Vec::new()) };
+    static CODEX: RefCell<lowmon_ai::State> = RefCell::new(lowmon_ai::State::default());
     static COLORS: RefCell<lowmon_ai::usage::Colors> = RefCell::new(Default::default());
     /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
     static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
@@ -114,11 +115,14 @@ fn build(ui: &MainWindow, then: impl FnOnce(&MainWindow) + Send + 'static) {
             cfg.report_sessions,
             unix_now(),
         );
+        let codex =
+            lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
         let q = quotas.join().unwrap_or_default();
         let _ = w.upgrade_in_event_loop(move |ui| {
             BUSY.set(false);
             DATA.set(Some(d));
             QUOTAS.set(q);
+            CODEX.set(codex);
             COLORS.set(cfg.colors);
             then(&ui);
         });
@@ -434,37 +438,124 @@ fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
     })
 }
 
-fn render_quotas(ui: &MainWindow, now: i64) {
+fn quota_row(
+    name: &str,
+    detail: &str,
+    snap: &lowmon_ai::api::Snapshot,
+    now: i64,
+    colors: &lowmon_ai::usage::Colors,
+) -> QuotaRow {
     use lowmon_ai::usage::{Level, levels};
     let lvl = |l: Level| match l {
         Level::Critical => 2,
         Level::Warn => 1,
         _ => 0,
     };
-    let rows: Vec<QuotaRow> = QUOTAS.with_borrow(|qs| {
-        COLORS.with_borrow(|colors| {
-            qs.iter()
+    let [s, w] = lowmon_ai::text::lines(snap, now, lang());
+    let (l1, l2) = levels(snap, now, colors, false);
+    let pct = snap
+        .five_hour
+        .map_or(0.0, |x| x.utilization)
+        .max(snap.seven_day.map_or(0.0, |x| x.utilization));
+    QuotaRow {
+        name: name.into(),
+        detail: detail.into(),
+        session: s.into(),
+        week: w.into(),
+        fill: (pct / 100.0).clamp(0.0, 1.0) as f32,
+        level: lvl(l1).max(lvl(l2)),
+    }
+}
+
+fn peak_stat(
+    label: &str,
+    qs: &[lowmon_ai::antigravity::QuotaGroup],
+    pick: fn(&lowmon_ai::api::Snapshot) -> Option<lowmon_ai::api::Window>,
+) -> AiStat {
+    let best = qs
+        .iter()
+        .filter_map(|q| pick(&q.snapshot).map(|w| (w.utilization, q.name.as_str())))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    match best {
+        Some((pct, name)) => AiStat {
+            label: label.into(),
+            value: lowmon_ai::text::pct(lang(), pct).into(),
+            note: name.into(),
+        },
+        None => AiStat {
+            label: label.into(),
+            value: "—".into(),
+            note: String::new().into(),
+        },
+    }
+}
+
+fn render_quotas(ui: &MainWindow, now: i64) {
+    let g = ui.global::<Ai>();
+    COLORS.with_borrow(|colors| {
+        QUOTAS.with_borrow(|qs| {
+            let rows: Vec<QuotaRow> = qs
+                .iter()
                 .map(|q| {
-                    let [s, w] = lowmon_ai::text::lines(&q.snapshot, now, lang());
-                    let (l1, l2) = levels(&q.snapshot, now, colors, false);
-                    let pct = q
-                        .snapshot
-                        .five_hour
-                        .map_or(0.0, |x| x.utilization)
-                        .max(q.snapshot.seven_day.map_or(0.0, |x| x.utilization));
-                    QuotaRow {
-                        name: q.name.clone().into(),
-                        session: s.into(),
-                        week: w.into(),
-                        fill: (pct / 100.0).clamp(0.0, 1.0) as f32,
-                        level: lvl(l1).max(lvl(l2)),
-                    }
+                    let detail = if q.name.to_ascii_lowercase().contains("gemini") {
+                        tr("Gemini modelleri", "Gemini models")
+                    } else {
+                        tr(
+                            "Antigravity içi Claude / GPT",
+                            "Claude / GPT inside Antigravity",
+                        )
+                    };
+                    quota_row(&q.name, detail, &q.snapshot, now, colors)
                 })
-                .collect()
-        })
+                .collect();
+            let src = qs.first().map(|q| match q.source {
+                "agy" => ("agy CLI", tr("agy CLI", "agy CLI")),
+                _ => (tr("Yerel RPC", "Local RPC"), tr("yerel RPC", "local RPC")),
+            });
+            let stats = vec![
+                AiStat {
+                    label: tr("Kaynak", "Source").into(),
+                    value: src.map_or(tr("Kapalı", "Off"), |s| s.0).into(),
+                    note: if qs.is_empty() {
+                        tr(
+                            "Antigravity / agy bekleniyor",
+                            "Waiting for Antigravity / agy",
+                        )
+                        .into()
+                    } else {
+                        format!("{} {}", qs.len(), tr("havuz", "pools")).into()
+                    },
+                },
+                peak_stat(tr("En yüksek (S)", "Peak (5 h)"), qs, |s| s.five_hour),
+                peak_stat(tr("En yüksek (W)", "Peak (Week)"), qs, |s| s.seven_day),
+            ];
+            g.set_ag_note(src.map_or("", |s| s.1).into());
+            g.set_ag_stats(ModelRc::new(VecModel::from(stats)));
+            g.set_antigravity(ModelRc::new(VecModel::from(rows)));
+        });
+
+        CODEX.with_borrow(|st| {
+            let (rows, status) = match &st.snapshot {
+                Some(snap) => {
+                    let row = quota_row("Codex", "rollout-*.jsonl", snap, now, colors);
+                    let status = if st.active {
+                        tr("Etkin", "Active").into()
+                    } else {
+                        format!(
+                            "{} · {} {}",
+                            tr("Boşta", "Idle"),
+                            (now - st.fetched_at).max(0) / 60,
+                            tr("dk önce", "min ago")
+                        )
+                    };
+                    (vec![row], status)
+                }
+                None => (Vec::new(), tr("Veri yok", "No data").into()),
+            };
+            g.set_codex_status(status.into());
+            g.set_codex(ModelRc::new(VecModel::from(rows)));
+        });
     });
-    ui.global::<Ai>()
-        .set_antigravity(ModelRc::new(VecModel::from(rows)));
 }
 
 fn render(ui: &MainWindow, offset: i64) {

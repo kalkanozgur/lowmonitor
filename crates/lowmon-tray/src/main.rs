@@ -476,6 +476,8 @@ fn command(hwnd: HWND, cmd: usize) {
             ai::ID_KEY_DEL => ai::delete_key(),
             ai::ID_HOOK_SET => ai::hooks(hwnd, true),
             ai::ID_HOOK_DEL => ai::hooks(hwnd, false),
+            ai::ID_AG_HOOK_SET => ai::ag_hooks(hwnd, true),
+            ai::ID_AG_HOOK_DEL => ai::ag_hooks(hwnd, false),
             ai::ID_VIEW_SIDE => ai::set_view(hwnd, lowmon_taskbar::AiMode::Side),
             ai::ID_VIEW_ROT => ai::set_view(hwnd, lowmon_taskbar::AiMode::Rotate),
             id @ ai::ID_PROV..=ai::ID_PROV_LAST => {

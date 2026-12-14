@@ -10,6 +10,8 @@ use std::io::Read;
 
 /// Alanlar belgenin başındadır; gerisi (araç girdisi / çıktısı, MB'larca olabilir) okunup atılır.
 const HEAD: usize = 8 * 1024;
+/// Büyük Antigravity yüklerinde ortak alanlar (`hookEventName`, `conversationId`, `cwd`) sonda gelir.
+const TAIL: usize = 8 * 1024;
 /// Tray'in kabul ettiği `COPYDATASTRUCT.dwData` ("LMH1"); `lowmon-tray` ile aynı olmalı.
 const MAGIC: usize = 0x4C4D_4831;
 const TRAY_CLASS: &str = "LowMonitorTray";
@@ -137,6 +139,192 @@ fn wants_window(event: &[u8], tool: Option<&[u8]>) -> bool {
         event,
         b"Notification" | b"UserPromptSubmit" | b"Stop" | b"StopFailure"
     ) || (event == b"PreToolUse" && tool == Some(b"AskUserQuestion"))
+}
+
+fn ag_detail<'a>(tc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
+    const MAX_RAW: usize = 300;
+    let v = match tool {
+        b"run_command" => field(tc, "toolSummary")?,
+        b"read_file" | b"edit_file" | b"write_file" => last_part(field(tc, "Path")?),
+        b"invoke_subagent" => field(tc, "Role")?,
+        _ => return None,
+    };
+    (!v.is_empty() && v.len() <= MAX_RAW).then_some(v)
+}
+
+/// `invocationNum` varsa tur başı mı (`0`) döner; yoksa `None`.
+fn is_first_invocation_in(doc: &[u8]) -> Option<bool> {
+    let at = find(doc, b"\"invocationNum\"")?;
+    let mut i = at + b"\"invocationNum\"".len();
+    while doc.get(i).is_some_and(|c| c.is_ascii_whitespace()) {
+        i += 1;
+    }
+    if doc.get(i) != Some(&b':') {
+        return None;
+    }
+    i += 1;
+    while doc.get(i).is_some_and(|c| c.is_ascii_whitespace()) {
+        i += 1;
+    }
+    Some(doc.get(i) == Some(&b'0') && !doc.get(i + 1).is_some_and(|c| c.is_ascii_digit()))
+}
+
+/// `invocationNum` yok ya da `0` ise tur başıdır (pencere aranır); büyük yükte önce `tail` okunur.
+fn is_first_invocation_any(head: &[u8], tail: &[u8]) -> bool {
+    let from_tail = (!tail.is_empty())
+        .then(|| is_first_invocation_in(tail))
+        .flatten();
+    from_tail
+        .or_else(|| is_first_invocation_in(head))
+        .unwrap_or(true)
+}
+
+fn field_tail_first<'a>(head: &'a [u8], tail: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    if !tail.is_empty() {
+        field(tail, key).or_else(|| field(head, key))
+    } else {
+        field(head, key)
+    }
+}
+
+fn read_stdin(reader: &mut impl Read) -> (Vec<u8>, Vec<u8>) {
+    let mut head = vec![0u8; HEAD];
+    let mut n = 0;
+    while n < HEAD {
+        match reader.read(&mut head[n..]) {
+            Ok(0) | Err(_) => break,
+            Ok(k) => n += k,
+        }
+    }
+    head.truncate(n);
+    if n < HEAD {
+        return (head, Vec::new());
+    }
+    // Kalanı boşalt: yazan taraf (Claude Code / Antigravity) kapalı boruya yazıp hata almasın;
+    // aynı anda son `TAIL` baytı dairesel tamponda tut.
+    let mut ring = vec![0u8; TAIL];
+    let mut pos = 0usize;
+    let mut total = 0usize;
+    let mut sink = [0u8; 16 * 1024];
+    while let Ok(k) = reader.read(&mut sink) {
+        if k == 0 {
+            break;
+        }
+        let chunk = &sink[..k];
+        if chunk.len() >= TAIL {
+            ring.copy_from_slice(&chunk[chunk.len() - TAIL..]);
+            pos = 0;
+        } else {
+            let first = (TAIL - pos).min(chunk.len());
+            ring[pos..pos + first].copy_from_slice(&chunk[..first]);
+            let rest = chunk.len() - first;
+            if rest > 0 {
+                ring[..rest].copy_from_slice(&chunk[first..]);
+            }
+            pos = (pos + chunk.len()) % TAIL;
+        }
+        total = total.saturating_add(chunk.len());
+    }
+    if total == 0 {
+        return (head, Vec::new());
+    }
+    let tail = if total < TAIL {
+        ring[..total].to_vec()
+    } else {
+        let mut out = Vec::with_capacity(TAIL);
+        out.extend_from_slice(&ring[pos..]);
+        out.extend_from_slice(&ring[..pos]);
+        out
+    };
+    (head, tail)
+}
+
+fn ag_message(head: &[u8], tail: &[u8], window: impl FnOnce() -> Option<usize>) -> Option<Vec<u8>> {
+    let ag_ev = field_tail_first(head, tail, "hookEventName")?;
+    let session = field_tail_first(head, tail, "conversationId").filter(|s| !s.is_empty())?;
+    let err = field_tail_first(head, tail, "error").filter(|e| !e.is_empty());
+    let event: &[u8] = match ag_ev {
+        b"PreInvocation" => b"UserPromptSubmit",
+        b"PreToolUse" => b"PreToolUse",
+        b"PostToolUse" => {
+            if err.is_some() {
+                b"PostToolUseFailure"
+            } else {
+                b"PostToolUse"
+            }
+        }
+        b"Stop" => {
+            if err.is_some() || field_tail_first(head, tail, "terminationReason") == Some(b"ERROR")
+            {
+                b"StopFailure"
+            } else {
+                b"Stop"
+            }
+        }
+        _ => return None,
+    };
+    let tc = find(head, b"\"toolCall\"").map(|i| &head[i..]);
+    let tool = tc.and_then(|s| field(s, "name"));
+    let mut out = Vec::with_capacity(256);
+    out.extend_from_slice(b"{\"source\":\"antigravity\",\"hook_event_name\":\"");
+    out.extend_from_slice(event);
+    out.extend_from_slice(b"\",\"session_id\":\"");
+    out.extend_from_slice(session);
+    if let Some(p) = field_tail_first(head, tail, "cwd")
+        .map(last_part)
+        .filter(|p| !p.is_empty())
+    {
+        out.extend_from_slice(b"\",\"project\":\"");
+        out.extend_from_slice(p);
+    }
+    if let Some(t) = tool {
+        out.extend_from_slice(b"\",\"tool_name\":\"");
+        out.extend_from_slice(t);
+        if let Some(tc) = tc
+            && let Some(d) = ag_detail(tc, t)
+        {
+            out.extend_from_slice(b"\",\"detail\":\"");
+            out.extend_from_slice(d);
+        }
+    }
+    let wants_win = matches!(event, b"Stop" | b"StopFailure")
+        || (event == b"PreToolUse" && tool == Some(b"ask_question"))
+        || (event == b"UserPromptSubmit" && is_first_invocation_any(head, tail));
+    if wants_win && let Some(w) = window() {
+        out.extend_from_slice(format!("\",\"hwnd\":\"{w}").as_bytes());
+    }
+    out.extend_from_slice(b"\"}");
+    Some(out)
+}
+
+/// Tray'e gidecek küçük JSON + Antigravity stdout yanıtı (`PreToolUse` zorunlu `decision` taşır).
+fn parse_message(
+    head: &[u8],
+    tail: &[u8],
+    window: impl FnOnce() -> Option<usize>,
+    host: Option<&str>,
+    org: Option<&str>,
+) -> (Option<Vec<u8>>, Option<&'static [u8]>) {
+    if field(head, "hook_event_name").is_some() {
+        return (message(head, window, host, org), None);
+    }
+    if let Some(ag_ev) = field_tail_first(head, tail, "hookEventName") {
+        let reply: &'static [u8] = if ag_ev == b"PreToolUse" {
+            let tool = find(head, b"\"toolCall\"")
+                .map(|i| &head[i..])
+                .and_then(|s| field(s, "name"));
+            if tool == Some(b"ask_question") {
+                b"{\"decision\":\"allow\"}\n"
+            } else {
+                // Eski `matcher: "*"` `hooks.json` için savunma: sessizce reddetme veya bypass etme
+                b"{\"decision\":\"ask\"}\n"
+            }
+        } else {
+            b"{}\n"
+        };
+        return (ag_message(head, tail, window), Some(reply));
+    }
+    (None, None)
 }
 
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
@@ -312,25 +500,23 @@ fn send(_: &[u8]) {}
 
 fn main() {
     let mut stdin = std::io::stdin().lock();
-    let mut head = vec![0u8; HEAD];
-    let mut n = 0;
-    while n < HEAD {
-        match stdin.read(&mut head[n..]) {
-            Ok(0) | Err(_) => break,
-            Ok(k) => n += k,
-        }
-    }
-    if let Some(msg) = message(
-        &head[..n],
+    let (head, tail) = read_stdin(&mut stdin);
+    let (msg, reply) = parse_message(
+        &head,
+        &tail,
         window,
         host_session().as_deref(),
         org().as_deref(),
-    ) {
+    );
+    if let Some(msg) = msg {
         send(&msg);
     }
-    // Kalanı boşalt: yazan taraf (Claude Code) kapalı boruya yazıp hata almasın.
-    let mut sink = [0u8; 16 * 1024];
-    while matches!(stdin.read(&mut sink), Ok(k) if k > 0) {}
+    if let Some(reply) = reply {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(reply);
+        let _ = out.flush();
+    }
 }
 
 #[cfg(test)]
@@ -500,6 +686,105 @@ mod tests {
         assert_eq!(
             msg(doc).as_deref(),
             Some(r#"{"hook_event_name":"Stop","session_id":"a\"b"}"#)
+        );
+    }
+
+    #[test]
+    fn antigravity_pre_tool_and_safe_detail() {
+        let cmd_doc = br#"{"conversationId":"conv-1","cwd":"E:\\Projects\\lowmonitor","hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"curl -H secret","toolSummary":"Run unit tests"}}}"#;
+        let (out, reply) = parse_message(cmd_doc, &[], || Some(77), None, None);
+        assert_eq!(reply, Some(b"{\"decision\":\"ask\"}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(s.contains(r#""source":"antigravity""#) && s.contains(r#""project":"lowmonitor""#));
+        assert!(
+            s.contains(r#""tool_name":"run_command""#)
+                && s.contains(r#""detail":"Run unit tests""#)
+        );
+        assert!(!s.contains("curl") && !s.contains("secret") && !s.contains("hwnd"));
+
+        let edit_doc = br#"{"conversationId":"conv-1","hookEventName":"PreToolUse","toolCall":{"name":"edit_file","args":{"Path":"C:\\Users\\xan\\secret\\bar.rs"}}}"#;
+        let (out, reply) = parse_message(edit_doc, &[], || Some(77), None, None);
+        assert_eq!(reply, Some(b"{\"decision\":\"ask\"}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(s.contains(r#""detail":"bar.rs""#) && !s.contains("xan"));
+
+        let ask_doc = br#"{"conversationId":"conv-1","hookEventName":"PreToolUse","toolCall":{"name":"ask_question","args":{}}}"#;
+        let (out, reply) = parse_message(ask_doc, &[], || Some(77), None, None);
+        assert_eq!(reply, Some(b"{\"decision\":\"allow\"}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(s.contains(r#""hwnd":"77""#));
+
+        // Claude Code olayı stdout yanıtı üretmez
+        let claude_doc = br#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
+        assert!(
+            parse_message(claude_doc, &[], || None, None, None)
+                .1
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn antigravity_post_tool_error_and_stop() {
+        let fail = br#"{"conversationId":"c1","hookEventName":"PostToolUse","error":"exit status 1","toolCall":{"name":"run_command","args":{"toolSummary":"Build"}}}"#;
+        let (out, reply) = parse_message(fail, &[], || None, None, None);
+        assert_eq!(reply, Some(b"{}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(s.contains(r#""hook_event_name":"PostToolUseFailure""#));
+
+        let stop_ok =
+            br#"{"conversationId":"c1","hookEventName":"Stop","terminationReason":"NO_TOOL_CALL"}"#;
+        let (out, reply) = parse_message(stop_ok, &[], || Some(5), None, None);
+        assert_eq!(reply, Some(b"{}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(s.contains(r#""hook_event_name":"Stop""#) && s.contains(r#""hwnd":"5""#));
+
+        let stop_err =
+            br#"{"conversationId":"c1","hookEventName":"Stop","terminationReason":"ERROR"}"#;
+        let (out, reply) = parse_message(stop_err, &[], || Some(5), None, None);
+        assert_eq!(reply, Some(b"{}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(s.contains(r#""hook_event_name":"StopFailure""#));
+
+        let pre0 = br#"{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":0}"#;
+        let (out, reply) = parse_message(pre0, &[], || Some(5), None, None);
+        assert_eq!(reply, Some(b"{}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(
+            s.contains(r#""hook_event_name":"UserPromptSubmit""#) && s.contains(r#""hwnd":"5""#)
+        );
+
+        let pre2 = br#"{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":2}"#;
+        let (out, reply) = parse_message(pre2, &[], || Some(5), None, None);
+        assert_eq!(reply, Some(b"{}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(!s.contains("hwnd"));
+
+        let sess = br#"{"conversationId":"c1","hookEventName":"SessionStart"}"#;
+        let (out, reply) = parse_message(sess, &[], || None, None, None);
+        assert!(out.is_none() && reply == Some(b"{}\n".as_slice()));
+    }
+
+    #[test]
+    fn antigravity_large_payload_reads_tail() {
+        let padding = "x".repeat(20 * 1024);
+        let big = format!(
+            r#"{{"toolCall":{{"id":"t1","name":"write_file","args":{{"Path":"E:\\src\\big.rs","Content":"{padding}"}}}},"conversationId":"c-big","cwd":"E:\\p\\lowmonitor","hookEventName":"PostToolUse"}}"#
+        );
+        let mut cursor = std::io::Cursor::new(big.as_bytes());
+        let (head, tail) = read_stdin(&mut cursor);
+        assert_eq!(head.len(), HEAD);
+        assert_eq!(tail.len(), TAIL);
+        let (out, reply) = parse_message(&head, &tail, || None, None, None);
+        assert_eq!(reply, Some(b"{}\n".as_slice()));
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(
+            s.contains(r#""source":"antigravity""#)
+                && s.contains(r#""hook_event_name":"PostToolUse""#)
+                && s.contains(r#""session_id":"c-big""#)
+                && s.contains(r#""project":"lowmonitor""#)
+                && s.contains(r#""tool_name":"write_file""#)
+                && s.contains(r#""detail":"big.rs""#),
+            "{s}"
         );
     }
 }
