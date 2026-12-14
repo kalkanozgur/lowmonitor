@@ -130,7 +130,7 @@ fn poll_gemini(now: i64, refresh_sec: u64) {
     }
     let owner = OWNER.get();
     std::thread::spawn(move || {
-        let res = lowmon_ai::antigravity::fetch_groups();
+        let res = lowmon_ai::antigravity::fetch_groups(refresh_sec);
         let fetched_at = self::now();
         if let Ok(mut g) = GEMINI.lock() {
             match res {
@@ -743,7 +743,9 @@ fn gemini_grid(i: usize, cfg: &Config, now: i64, light: bool) -> Grid {
     let st = State {
         snapshot: Some(g.snapshot),
         fetched_at: g.fetched_at,
-        source: "antigravity",
+        source: g.source,
+        // Varsayılan `false` durumu hep "eski" (soluk) çizdiriyordu; veri yalnız istemci açıkken gelir
+        active: true,
         ..Default::default()
     };
     let grid = provider_grid(Provider::Gemini, &st, cfg, now, light, None);

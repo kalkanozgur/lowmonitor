@@ -4,6 +4,10 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ## [Unreleased]
 ### Eklendi
 - Gemini (Antigravity) kotası (ADR-0064): Antigravity açıkken yerel `127.0.0.1` RPC'den model havuzları (`Gemini`, `Claude / GPT` …) taskbar'da ayrı blok (birden çoksa harf rozeti) ve AI sekmesinde "Antigravity" kartı. Dış ağ isteği yok; Gemini CLI (`cloudcode-pa`) okunmaz
+- Antigravity CLI (`agy`) desteği (ADR-0065): masaüstü Antigravity kapalıyken `agy` çalışıyorsa kota `agy usage` ile okunur (`refresh_sec` başına en çok bir kez, pencere açmadan)
+
+### Düzeltildi
+- Gemini blokları veri gelse de hep soluk ("eski") çiziliyordu
 
 ### Değişti
 - Arayüz sekmesi "Claude" → "AI"

@@ -28,7 +28,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
-- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den Gemini model havuzları (ADR-0064; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`)
+- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken `agy usage`'dan Gemini model havuzları (ADR-0064, ADR-0065; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
 
 ### Claude

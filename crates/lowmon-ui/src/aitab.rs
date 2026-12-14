@@ -105,8 +105,10 @@ fn build(ui: &MainWindow, then: impl FnOnce(&MainWindow) + Send + 'static) {
         // ai.toml bozuksa tray zaten hata gösterir; rapor varsayılanla çıkar.
         let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
         // Antigravity RPC rapora paralel (yerel sunucu yanıtsızsa süreler toplanmasın)
-        let quotas =
-            std::thread::spawn(|| lowmon_ai::antigravity::fetch_groups().unwrap_or_default());
+        let quotas = {
+            let r = cfg.refresh_sec;
+            std::thread::spawn(move || lowmon_ai::antigravity::fetch_groups(r).unwrap_or_default())
+        };
         let d = report::build(
             &lowmon_ai::report_paths(&cfg),
             cfg.report_sessions,

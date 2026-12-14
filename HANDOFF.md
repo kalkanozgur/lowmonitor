@@ -10,7 +10,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 **v1.5.0 yayında** (PR #112 → `f5167ee`, tag `v1.5.0`): tüm Claude hesapları (isteğe bağlı, hesap başına blok + harf rozeti, balon çalışan hesabın bloğunda), AI sekmesi → Claude (hesap seçici, yeniden adlandırma `[account_names]`), Canlı'da token tüketimi + limit tahmini. Kullanıcının PC'sinde dev build (`target\release`) çalışıyor; kuruluma dönüş: tray ▸ Çıkış, Başlat ▸ LowMonitor.
 - Açık: bu makinede hook `org` alanı hep boş geldi → bütün oturumlar varsayılan hesaba sayılıyor; iş hesabı oturumunda balonun `w` bloğuna geçtiği denenmedi.
 **v1.5.1** (PR #115, tag `v1.5.1`, ADR-0060): aynı hesabın girişleri tek blok, hesap blokları kendi oturumlarıyla aynı anda yanıp söner, ek masaüstü profilindeki (`%APPDATA%\Claude-*`) oturumun balonu `claude-desktop.exe --user-data-dir` ile o profilde açılır, org'suz hook olayı bilinen org'la dolar, bitti / hata balonu tıklanana dek kalır. Elle: kullanıcı dev build ile 2 blok + eş zamanlı yanma + balon tıkı (iş profili, elle komutla) doğruladı; tray'den ek profil bağlantısı ve kalıcı balon kurulu sürümde denenecek.
-- Sıradaki: Antigravity yerel RPC kotası (ADR-0064, `feat/antigravity-quota` dalında eklendi: taskbar çoklu havuz + UI AI sekmesi Antigravity kartı; elle canlı kontrol ve PR merge bekliyor). Gemini CLI `cloudcode-pa` ToS riski nedeniyle kapsam dışı.
+- Antigravity yerel RPC kotası (ADR-0064, PR #122 merge). Kullanıcının PC'sinde `1.6.1-test` kurulu (2026-12-14). Gemini CLI eskidi, kullanıcı `agy` kullanıyor → `agy usage` yedek kaynağı (ADR-0065, `feat/agy-usage`); Gemini bloklarının hep soluk çizilmesi aynı PR'da düzeltildi.
 
 **v1.4.5 yayında** (PR #110 → `b8185c2`, GitHub derlemesi hatasız, setup SHA-256 doğrulandı). Kullanıcının PC'sinde `1.4.5-test` kurulu (uygulama kodu aynı).
 1. Kullanıcı yayındaki setup'ı kurar ve sonucu yazar: güncellemede telefon / Claude işaretli gelmeli, tray menüsünde "kurulu değil" olmamalı, Spotify başlığından hepsini kapatma, i düğmesi, güncelleme iletisi öne gelmeli, balona tıklama, açık tema + uyku. Sıfırdan kurulum: arkadaşın PC'si (telefon işaretsiz → Telefon bölümü gri). Geri dönüş: v1.4.4 setup; düzeltme v1.4.6
@@ -123,7 +123,7 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 - [ ] Kod imzalama
 
 ## Sıradaki adımlar
-1. `feat/antigravity-quota` canlı kontrol (taskbar `Göstergeler ▸ AI ▸ Gemini` çoklu havuz blokları + `lowmon-ui` AI sekmesi `Antigravity` kartı) → PR + squash merge
+1. `feat/agy-usage` merge → kurulum → canlı kontrol: masaüstü Antigravity kapalı + `agy` açıkken Gemini blokları dolu, soluk değil; AI sekmesi kartı
 2. İsteğe bağlı: `lowmon-taskbar` için Codex / Gemini 64×64 logo maskeleri (`*.a8`)
 3. v1.6.0 kurulum doğrulaması (PawnIO CPU °C) + 24 saat soak / bellek ölçümü
 

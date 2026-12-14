@@ -382,11 +382,39 @@ pub struct Running {
 
 pub fn running(hint: &str) -> Running {
     let mut r = Running::default();
+    for_each_process(|name, pid| {
+        if name == "claude.exe" {
+            let path = image_path(pid);
+            // Yolu okunamayan (ör. yükseltilmiş) claude.exe → CLI say: canlı token'ı asla döndürme.
+            match if path.is_empty() {
+                Kind::Cli
+            } else {
+                classify(&path, hint)
+            } {
+                Kind::Desktop => r.desktop = true,
+                _ => r.cli = true,
+            }
+        } else if name == "code.exe" {
+            r.vscode = true;
+        }
+    });
+    r
+}
+
+/// Verilen adda (küçük harf, ör. "agy.exe") süreç var mı?
+pub fn process_running(exe: &str) -> bool {
+    let mut found = false;
+    for_each_process(|name, _| found |= name == exe);
+    found
+}
+
+/// Her süreç için (küçük harf exe adı, PID).
+fn for_each_process(mut f: impl FnMut(&str, u32)) {
     // SAFETY: anlık görüntü tutamacı kapatılır; pe.dwSize ayarlı.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
-            return r;
+            return;
         }
         let mut pe: PROCESSENTRY32W = std::mem::zeroed();
         pe.dwSize = size_of::<PROCESSENTRY32W>() as u32;
@@ -398,25 +426,11 @@ pub fn running(hint: &str) -> Running {
                 .position(|&c| c == 0)
                 .unwrap_or(pe.szExeFile.len());
             let name = String::from_utf16_lossy(&pe.szExeFile[..n]).to_ascii_lowercase();
-            if name == "claude.exe" {
-                let path = image_path(pe.th32ProcessID);
-                // Yolu okunamayan (ör. yükseltilmiş) claude.exe → CLI say: canlı token'ı asla döndürme.
-                match if path.is_empty() {
-                    Kind::Cli
-                } else {
-                    classify(&path, hint)
-                } {
-                    Kind::Desktop => r.desktop = true,
-                    _ => r.cli = true,
-                }
-            } else if name == "code.exe" {
-                r.vscode = true;
-            }
+            f(&name, pe.th32ProcessID);
             ok = Process32NextW(snap, &mut pe);
         }
         CloseHandle(snap);
     }
-    r
 }
 
 #[cfg(test)]
