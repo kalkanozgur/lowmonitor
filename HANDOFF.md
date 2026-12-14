@@ -1,5 +1,32 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-14 · **Güncelleyen:** Antigravity · **Kaynak durumu:** feat/antigravity-quota (ADR-0064)
+**Güncelleme:** 2026-12-14 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `28ee139` (PR #123, ADR-0065) · **Devralan:** Antigravity orchestrator
+
+## Devir (2026-12-14) — Antigravity orchestrator
+**Durum:** Gemini kotası tamam. PR #122 (ADR-0064, masaüstü Antigravity yerel RPC) ve PR #123 (ADR-0065, `agy usage` yedek kaynağı + Gemini bloklarının hep soluk çizilmesi düzeltmesi) main'de. Sürüm etiketi açılmadı: değişiklikler CHANGELOG `[Unreleased]`'da, Cargo sürümü `1.6.0`. Kullanıcının PC'sinde lokal kurucu `1.6.1-test` (yalnız test adı; kullanıcı kararı: test kurulumları sürüm şişirmez, gerçek sürüm hazır olunca tek seferde `v1.6.1`).
+- Gemini CLI eskidi → kapsam dışı; kullanıcı Antigravity CLI'yi (`agy`, `%LOCALAPPDATA%\agy\bin\agy.exe`) kullanıyor.
+
+**Açık sorun**
+- `28ee139` kurulumu 2026-12-14 13:4x'te başlatıldı; canlı kontrol yapılmadı (aşağıda adım 1).
+- `agy usage` 20 sn zaman aşımında öldürülürse açtığı `language_server` yetim kalabilir (gözlenmedi).
+- Antigravity kapanınca Gemini havuzları "eski" işaretiyle tutulmuyor, yer tutucuya (`S — / W —`) dönüyor; RPC / agy hatası her turda loglanıyor (log şişmesi olası).
+- Ana checkout (`E:\Documents\Projects\software\lowmonitor`) hâlâ `feat/antigravity-quota` dalında, #122'nin commit edilmemiş eski kopyasıyla → `git restore . && git switch main && git pull`; dal silinebilir. Takip edilmeyen `claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md` commit'e girmemeli (`git add -A` yok).
+
+**Açık sorular**
+- lowmonitor `CLAUDE.md`'deki "Merge kullanıcı onayıyla" satırı genel kurala (CI yeşil + çakışma yok → sormadan squash merge, claude-rules 2026-12-14) uyarlansın mı? Kullanıcı 2026-12-14: "şimdilik hayır" → bu projede merge onaylı.
+- `v1.6.1` release ne zaman? (Antigravity + agy + `[Unreleased]` güvenlik güncellemeleri)
+
+**Sıradaki 3 adım**
+1. Canlı kontrol: masaüstü Antigravity kapalı + `agy` açık → ≤ 3 dk'da Gemini blokları dolu ve soluk değil; AI sekmesi kartı notu "yerel RPC / agy"; `agy` kapanınca yeni `agy usage` çalışmıyor (Görev Yöneticisi)
+2. Kullanıcı onayıyla `v1.6.1`: CHANGELOG `[Unreleased]` → `[1.6.1] - <tarih>`, Cargo sürümü, tag `v1.6.1` (release iş akışı, ADR-0062)
+3. Codex / Gemini 64×64 logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) ya da Gemini havuzlarını kapanışta "eski" tutma
+
+**Orchestrator için kurallar (özet; tam metin `CLAUDE.md` + `CLAUDE-RULES.md`)**
+- Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). Merge yalnız kullanıcı onayıyla.
+- Push öncesi `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace`.
+- Spekten sapma → önce ADR (`docs/kararlar/ADR-XXXX-<konu>.md`, son: ADR-0065), sonra spek; her anlamlı değişiklikte devlog + CHANGELOG; README EN/TR birlikte.
+- Yasak: tokio/async runtime, PDH (istisna ADR-0033), WMI, .NET, WebView. Yeni bağımlılık → boyut + gerekçe + onay.
+- Satır sonu: depo CRLF (`* text=auto`); LF yazılan dosyalar git'te uyarı verir, içerik değişmez.
+- UAC / kurulum adımından önce kullanıcıya haber; kurucu `explorer.exe` ile açılır, pencereye ajan tıklamaz.
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
@@ -10,7 +37,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 **v1.5.0 yayında** (PR #112 → `f5167ee`, tag `v1.5.0`): tüm Claude hesapları (isteğe bağlı, hesap başına blok + harf rozeti, balon çalışan hesabın bloğunda), AI sekmesi → Claude (hesap seçici, yeniden adlandırma `[account_names]`), Canlı'da token tüketimi + limit tahmini. Kullanıcının PC'sinde dev build (`target\release`) çalışıyor; kuruluma dönüş: tray ▸ Çıkış, Başlat ▸ LowMonitor.
 - Açık: bu makinede hook `org` alanı hep boş geldi → bütün oturumlar varsayılan hesaba sayılıyor; iş hesabı oturumunda balonun `w` bloğuna geçtiği denenmedi.
 **v1.5.1** (PR #115, tag `v1.5.1`, ADR-0060): aynı hesabın girişleri tek blok, hesap blokları kendi oturumlarıyla aynı anda yanıp söner, ek masaüstü profilindeki (`%APPDATA%\Claude-*`) oturumun balonu `claude-desktop.exe --user-data-dir` ile o profilde açılır, org'suz hook olayı bilinen org'la dolar, bitti / hata balonu tıklanana dek kalır. Elle: kullanıcı dev build ile 2 blok + eş zamanlı yanma + balon tıkı (iş profili, elle komutla) doğruladı; tray'den ek profil bağlantısı ve kalıcı balon kurulu sürümde denenecek.
-- Antigravity yerel RPC kotası (ADR-0064, PR #122 merge). Kullanıcının PC'sinde `1.6.1-test` kurulu (2026-12-14). Gemini CLI eskidi, kullanıcı `agy` kullanıyor → `agy usage` yedek kaynağı (ADR-0065, `feat/agy-usage`); Gemini bloklarının hep soluk çizilmesi aynı PR'da düzeltildi.
+- Antigravity yerel RPC kotası (ADR-0064, PR #122) + `agy usage` yedek kaynağı (ADR-0065, PR #123); ayrıntı: en üstteki "Devir" bölümü.
 
 **v1.4.5 yayında** (PR #110 → `b8185c2`, GitHub derlemesi hatasız, setup SHA-256 doğrulandı). Kullanıcının PC'sinde `1.4.5-test` kurulu (uygulama kodu aynı).
 1. Kullanıcı yayındaki setup'ı kurar ve sonucu yazar: güncellemede telefon / Claude işaretli gelmeli, tray menüsünde "kurulu değil" olmamalı, Spotify başlığından hepsini kapatma, i düğmesi, güncelleme iletisi öne gelmeli, balona tıklama, açık tema + uyku. Sıfırdan kurulum: arkadaşın PC'si (telefon işaretsiz → Telefon bölümü gri). Geri dönüş: v1.4.4 setup; düzeltme v1.4.6
@@ -60,7 +87,7 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 - **İki Claude hesabı (ADR-0052, v1.4.4):** ikinci hesap ek Claude Code girişiyle (`%USERPROFILE%\.claude-work`, `CLAUDE_CONFIG_DIR` ile `/login`); claude.ai sessionKey yolu Cloudflare challenge yüzünden kullanılamaz. Elle test 2026-12-08 19:26: `.claude` → 006147e8 (kişisel), `.claude-work` → 5f5115f2 (iş), gösterge S 1% / W 12%, aktif hesap `account.txt` ile yeniden açılışta korunuyor
 - CLI açıkken süresi dolan OAuth token'ı yenilenmez (`token expired`) — ayrı konu
 - Tray boşta CPU main'de de ~2,5 ms/s (spek kaydı ~1,7): ayrı inceleme
-- **Gemini (ADR-0047 açık soru):** Antigravity yerel RPC'si çalışıyor ama CSRF belirteci gerekiyor; kaynak bulunamadı (araştırma `docs/referans/ai-saglayicilari-arastirma.md`). Aday: Antigravity'nin kota ekranının yaptığı isteği (DevTools) incelemek, Gemini CLI `/stats`. Codex / Gemini logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) yok → baş harf çizilir
+- ~~Gemini veri kaynağı~~ → çözüldü (ADR-0064 hub + yerel RPC, ADR-0065 `agy usage`). Codex / Gemini logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) yok → baş harf çizilir
 - Codex ücretli plan (5 sa / 7 g) çıktısı görülmedi; ücretsiz planda 30 günlük pencere `W`'de
 - svc Private Bytes (#92 ETW tamponları) kurulu build'le ölçülmedi; bütçe 3 MB (önceki koşu aştı)
 - Servis `state.bin` atomik yazımı kurulu servis ACL'iyle denenmedi (açılamazsa düz yazıma düşer)
@@ -123,9 +150,7 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 - [ ] Kod imzalama
 
 ## Sıradaki adımlar
-1. `feat/agy-usage` merge → kurulum → canlı kontrol: masaüstü Antigravity kapalı + `agy` açıkken Gemini blokları dolu, soluk değil; AI sekmesi kartı
-2. İsteğe bağlı: `lowmon-taskbar` için Codex / Gemini 64×64 logo maskeleri (`*.a8`)
-3. v1.6.0 kurulum doğrulaması (PawnIO CPU °C) + 24 saat soak / bellek ölçümü
+Bkz. en üstteki "Devir (2026-12-14)" > Sıradaki 3 adım. Ayrıca: v1.6.0 PawnIO CPU °C kurulum doğrulaması + 24 saat soak / bellek ölçümü.
 
 ## Not (kullanıcı)
 - UAC / güvenlik duvarı penceresi açabilecek her adımdan önce chatte haber ver (deck testleri LAN'a bağlanır → firewall istemi). Bu pencerelere asla kendin tıklama.
@@ -138,8 +163,8 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 
 ## Kritik dosyalar
 - `CLAUDE.md` — kurallar · "Yapılacaklar" (bu dosya) — milestone durumu · `docs/spesifikasyon.md` — spek
-- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0064)
-- `crates/lowmon-ai/src/antigravity.rs` — Antigravity yerel RPC kotası · `crates/lowmon-tray/src/ai.rs` — taskbar AI işçisi/blokları · `crates/lowmon-ui/src/aitab.rs` — AI sekmesi
+- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0065)
+- `crates/lowmon-ai/src/antigravity.rs` — Gemini kotası (yerel RPC + `agy usage` yedeği) · `crates/lowmon-tray/src/ai.rs` — taskbar AI işçisi/blokları · `crates/lowmon-ui/src/aitab.rs` — AI sekmesi
 - `crates/lowmon-proto/src/proto.rs` — pipe protokolü (`PROTO` sürümü) · `lowdeck-proto` (LowDeck repo, git `rev`) — telefon protokolü
 - `crates/lowmon-tray/src/main.rs` (menü, IP izleme), `crates/lowmon-tray/src/sys.rs` (sensörler, sıcaklık alarmı), `crates/lowmon-deck/src/lib.rs` (hub, dinleyiciler, keşif)
 
