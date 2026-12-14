@@ -1,24 +1,22 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-14 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main `28ee139` (PR #123, ADR-0065) · **Devralan:** Antigravity orchestrator
+**Güncelleme:** 2026-12-15 · **Güncelleyen:** Antigravity orchestrator · **Kaynak durumu:** main `172ae57` + `v1.6.1` (PR #122, #123, #125; ADR-0064..0066)
 
-## Devir (2026-12-14) — Antigravity orchestrator
-**Durum:** Gemini kotası tamam. PR #122 (ADR-0064, masaüstü Antigravity yerel RPC) ve PR #123 (ADR-0065, `agy usage` yedek kaynağı + Gemini bloklarının hep soluk çizilmesi düzeltmesi) main'de. Sürüm etiketi açılmadı: değişiklikler CHANGELOG `[Unreleased]`'da, Cargo sürümü `1.6.0`. Kullanıcının PC'sinde lokal kurucu `1.6.1-test` (yalnız test adı; kullanıcı kararı: test kurulumları sürüm şişirmez, gerçek sürüm hazır olunca tek seferde `v1.6.1`).
+## Devir (2026-12-15) — `v1.6.1`
+**Durum:** Antigravity kotası, simgesi, 4-renk çalışma dalgası, etkinlik balonu ve `lowmon-hook` düzeltmesi (`PR #122`, `#123`, `#125`) `main`'de; sürüm `1.6.1` olarak etiketleniyor (CHANGELOG `[1.6.1] - 2026-12-15`, Cargo `1.6.1`).
 - Gemini CLI eskidi → kapsam dışı; kullanıcı Antigravity CLI'yi (`agy`, `%LOCALAPPDATA%\agy\bin\agy.exe`) kullanıyor.
 
 **Açık sorun**
-- `28ee139` kurulumu 2026-12-14 13:4x'te başlatıldı; canlı kontrol yapılmadı (aşağıda adım 1).
 - `agy usage` 20 sn zaman aşımında öldürülürse açtığı `language_server` yetim kalabilir (gözlenmedi).
 - Antigravity kapanınca Gemini havuzları "eski" işaretiyle tutulmuyor, yer tutucuya (`S — / W —`) dönüyor; RPC / agy hatası her turda loglanıyor (log şişmesi olası).
-- Ana checkout (`E:\Documents\Projects\software\lowmonitor`) hâlâ `feat/antigravity-quota` dalında, #122'nin commit edilmemiş eski kopyasıyla → `git restore . && git switch main && git pull`; dal silinebilir. Takip edilmeyen `claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md` commit'e girmemeli (`git add -A` yok).
+- Takip edilmeyen yerel dosyalar (`claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md`, `docs/olcumler/2026-11-*.csv`, `scripts/soak.csv`) commit'e girmemeli (`git add -A` yok).
 
 **Açık sorular**
 - lowmonitor `CLAUDE.md`'deki "Merge kullanıcı onayıyla" satırı genel kurala (CI yeşil + çakışma yok → sormadan squash merge, claude-rules 2026-12-14) uyarlansın mı? Kullanıcı 2026-12-14: "şimdilik hayır" → bu projede merge onaylı.
-- `v1.6.1` release ne zaman? (Antigravity + agy + `[Unreleased]` güvenlik güncellemeleri)
 
 **Sıradaki 3 adım**
-1. Canlı kontrol: masaüstü Antigravity kapalı + `agy` açık → ≤ 3 dk'da Gemini blokları dolu ve soluk değil; AI sekmesi kartı notu "yerel RPC / agy"; `agy` kapanınca yeni `agy usage` çalışmıyor (Görev Yöneticisi)
-2. Kullanıcı onayıyla `v1.6.1`: CHANGELOG `[Unreleased]` → `[1.6.1] - <tarih>`, Cargo sürümü, tag `v1.6.1` (release iş akışı, ADR-0062)
-3. Codex / Gemini 64×64 logo maskeleri (`crates/lowmon-taskbar/src/*.a8`) ya da Gemini havuzlarını kapanışta "eski" tutma
+1. Canlı doğrulama: `v1.6.1` kurulumuyla `agy` açık/kapalı geçişi ve Antigravity `ask_question` balonunun elle denenmesi
+2. Gemini havuzlarını Antigravity kapanışında "eski" işaretiyle tutma ve tekrarlanan RPC/agy hata logunu tekilleştirme
+3. Codex 64×64 logo maskesi (`crates/lowmon-taskbar/src/*.a8`) ya da v1.6.0 PawnIO CPU °C kurulum doğrulaması + 24 saat soak / bellek ölçümü
 
 **Orchestrator için kurallar (özet; tam metin `CLAUDE.md` + `CLAUDE-RULES.md`)**
 - Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). Merge yalnız kullanıcı onayıyla.
