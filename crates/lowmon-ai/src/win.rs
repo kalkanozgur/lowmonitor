@@ -142,18 +142,51 @@ impl Http {
         body: &[u8],
         max: usize,
     ) -> Result<Response, String> {
+        self.request_opts(
+            method,
+            host,
+            INTERNET_DEFAULT_HTTPS_PORT,
+            true,
+            path,
+            headers,
+            body,
+            max,
+        )
+    }
+
+    /// Yerel HTTP isteği (ör. `127.0.0.1:<port>` loopback Connect-RPC; TLS yok).
+    pub fn request_http(
+        &self,
+        method: &str,
+        host: &str,
+        port: u16,
+        path: &str,
+        headers: &[u16],
+        body: &[u8],
+    ) -> Result<Response, String> {
+        self.request_opts(method, host, port, false, path, headers, body, MAX_BODY)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn request_opts(
+        &self,
+        method: &str,
+        host: &str,
+        port: u16,
+        secure: bool,
+        path: &str,
+        headers: &[u16],
+        body: &[u8],
+        max: usize,
+    ) -> Result<Response, String> {
         if self.0.0.is_null() {
             return Err(last_err("WinHttpOpen"));
         }
         let (host, path, method) = (wide(host), wide(path), wide(method));
+        let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
         // SAFETY: tüm dizgiler NUL sonlu ve çağrı boyunca canlı; tutamaçlar Handle ile kapanır.
         unsafe {
-            let conn = Handle(WinHttpConnect(
-                self.0.0,
-                host.as_ptr(),
-                INTERNET_DEFAULT_HTTPS_PORT,
-                0,
-            ));
+            let conn = Handle(WinHttpConnect(self.0.0, host.as_ptr(), port, 0));
             if conn.0.is_null() {
                 return Err(last_err("WinHttpConnect"));
             }
@@ -164,7 +197,7 @@ impl Http {
                 ptr::null(),
                 ptr::null(),
                 ptr::null(),
-                WINHTTP_FLAG_SECURE,
+                flags,
             ));
             if req.0.is_null() {
                 return Err(last_err("WinHttpOpenRequest"));
@@ -330,6 +363,13 @@ fn image_path(pid: u32) -> String {
             String::from_utf16_lossy(&buf[..len as usize])
         }
     }
+}
+
+/// Verilen PID canlı ve `language_server` yürütülebilir dosyasına mı ait?
+pub fn is_language_server_pid(pid: u32) -> bool {
+    let p = image_path(pid).to_ascii_lowercase();
+    let file = p.rsplit(['\\', '/']).next().unwrap_or("");
+    file.starts_with("language_server") || file.starts_with("language-server")
 }
 
 /// Çalışan Claude/VS Code süreçleri.

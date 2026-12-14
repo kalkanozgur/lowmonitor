@@ -7,6 +7,7 @@ import { Chart } from "../components/chart.slint";
 import { Chip, IconButton } from "../components/controls.slint";
 
 export struct AiStat { label: string, value: string, note: string }
+export struct QuotaRow { name: string, session: string, week: string, fill: float, level: int }
 export struct ModelRow { name: string, requests: string, tokens: string, detail: string, fill: float }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
 export struct ProjRow { name: string, sessions: string, requests: string, tokens: string, pct: string, fill: float, selected: bool }
@@ -29,6 +30,7 @@ export global Ai {
     in-out property <string> project; // "" = tümü
     in property <[AcctChip]> accounts; // hesap seçici (ADR-0059); boş = gizli
     in-out property <string> account; // seçili label; "" = tümü
+    in property <[QuotaRow]> antigravity; // Antigravity model havuzları (yerel RPC)
     callback rename(string, string); // label, yeni ad ("" = giriş adına dön)
     callback report(bool); // true = dosyalardan yeniden kur
 }
@@ -164,6 +166,23 @@ export component AiPage inherits ScrollView {
         HorizontalLayout {
             spacing: Theme.gap;
             for st in Ai.stats: Stat { st: st; }
+        }
+        if Ai.antigravity.length > 0: Card {
+            title: "Antigravity";
+            note: Lang.t("yerel RPC", "local RPC");
+            for q in Ai.antigravity: HorizontalLayout {
+                spacing: 10px;
+                height: 24px;
+                Text { text: q.name; color: Theme.text; font-size: Theme.font-body; width: 130px; overflow: elide; vertical-alignment: center; }
+                Bar {
+                    frac: q.fill;
+                    fill: q.level == 2 ? Theme.critical : q.level == 1 ? Theme.caution : Theme.accent;
+                    horizontal-stretch: 1;
+                    y: (parent.height - 4px) / 2;
+                }
+                Text { text: q.session; color: Theme.dim; font-size: Theme.font-caption; width: 110px; horizontal-alignment: right; vertical-alignment: center; }
+                Text { text: q.week; color: Theme.text; font-size: Theme.font-caption; width: 110px; horizontal-alignment: right; vertical-alignment: center; }
+            }
         }
         HorizontalLayout {
             spacing: Theme.gap;

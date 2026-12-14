@@ -1,5 +1,5 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-13 · **Güncelleyen:** Claude Code · **Kaynak durumu:** main, PR #116 (ADR-0061, v1.6.0)
+**Güncelleme:** 2026-12-14 · **Güncelleyen:** Antigravity · **Kaynak durumu:** feat/antigravity-quota (ADR-0064)
 
 ## Durum
 v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyurmaz): Codex okuyucusu (yerel `rollout-*.jsonl`, ADR-0047), `col_gap_px` 4, code review düzeltmeleri (#99). Gemini (Antigravity) yok: yerel RPC CSRF belirteci istiyor, belirteç komut satırında değil (`--read_host_bridge_token_from_stdin`); belirteci başka sürecin stdin'inden / belleğinden çıkarmak reddedildi. Rust workspace: svc, tray, ui, net, deck, taskbar, ai, sensors, core, proto + lwm-dump, lowmon-hook; Inno Setup kurucusu (ADR-0038).
@@ -10,7 +10,7 @@ v1.4.1 kurulu. **v1.4.2** (bu PR; yama sürümü, günlük otomatik denetim duyu
 **v1.5.0 yayında** (PR #112 → `f5167ee`, tag `v1.5.0`): tüm Claude hesapları (isteğe bağlı, hesap başına blok + harf rozeti, balon çalışan hesabın bloğunda), AI sekmesi → Claude (hesap seçici, yeniden adlandırma `[account_names]`), Canlı'da token tüketimi + limit tahmini. Kullanıcının PC'sinde dev build (`target\release`) çalışıyor; kuruluma dönüş: tray ▸ Çıkış, Başlat ▸ LowMonitor.
 - Açık: bu makinede hook `org` alanı hep boş geldi → bütün oturumlar varsayılan hesaba sayılıyor; iş hesabı oturumunda balonun `w` bloğuna geçtiği denenmedi.
 **v1.5.1** (PR #115, tag `v1.5.1`, ADR-0060): aynı hesabın girişleri tek blok, hesap blokları kendi oturumlarıyla aynı anda yanıp söner, ek masaüstü profilindeki (`%APPDATA%\Claude-*`) oturumun balonu `claude-desktop.exe --user-data-dir` ile o profilde açılır, org'suz hook olayı bilinen org'la dolar, bitti / hata balonu tıklanana dek kalır. Elle: kullanıcı dev build ile 2 blok + eş zamanlı yanma + balon tıkı (iş profili, elle komutla) doğruladı; tray'den ek profil bağlantısı ve kalıcı balon kurulu sürümde denenecek.
-- Sıradaki: Gemini/Antigravity okuyucusu (kullanıcı örnek veri çekme programı verecek); her sağlayıcının kendi UI sekmesi.
+- Sıradaki: Antigravity yerel RPC kotası (ADR-0064, `feat/antigravity-quota` dalında eklendi: taskbar çoklu havuz + UI AI sekmesi Antigravity kartı; elle canlı kontrol ve PR merge bekliyor). Gemini CLI `cloudcode-pa` ToS riski nedeniyle kapsam dışı.
 
 **v1.4.5 yayında** (PR #110 → `b8185c2`, GitHub derlemesi hatasız, setup SHA-256 doğrulandı). Kullanıcının PC'sinde `1.4.5-test` kurulu (uygulama kodu aynı).
 1. Kullanıcı yayındaki setup'ı kurar ve sonucu yazar: güncellemede telefon / Claude işaretli gelmeli, tray menüsünde "kurulu değil" olmamalı, Spotify başlığından hepsini kapatma, i düğmesi, güncelleme iletisi öne gelmeli, balona tıklama, açık tema + uyku. Sıfırdan kurulum: arkadaşın PC'si (telefon işaretsiz → Telefon bölümü gri). Geri dönüş: v1.4.4 setup; düzeltme v1.4.6
@@ -123,9 +123,9 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 - [ ] Kod imzalama
 
 ## Sıradaki adımlar
-1. Elle test → `feat/ui-redesign` PR #110 merge onayı
-2. v1.5 hazırlığı (kullanıcı, 2026-12-13): güncelleme aşaması + kurucu ayrıntılandırma, kullanım iyileştirmeleri → v1.5.0 (CHANGELOG [Unreleased], #109 dahil)
-3. Gemini veri kaynağı (Antigravity kota isteği / Gemini CLI) → okuyucu + logo maskeleri; soak / bellek ölçümü
+1. `feat/antigravity-quota` canlı kontrol (taskbar `Göstergeler ▸ AI ▸ Gemini` çoklu havuz blokları + `lowmon-ui` AI sekmesi `Antigravity` kartı) → PR + squash merge
+2. İsteğe bağlı: `lowmon-taskbar` için Codex / Gemini 64×64 logo maskeleri (`*.a8`)
+3. v1.6.0 kurulum doğrulaması (PawnIO CPU °C) + 24 saat soak / bellek ölçümü
 
 ## Not (kullanıcı)
 - UAC / güvenlik duvarı penceresi açabilecek her adımdan önce chatte haber ver (deck testleri LAN'a bağlanır → firewall istemi). Bu pencerelere asla kendin tıklama.
@@ -138,7 +138,8 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 
 ## Kritik dosyalar
 - `CLAUDE.md` — kurallar · "Yapılacaklar" (bu dosya) — milestone durumu · `docs/spesifikasyon.md` — spek
-- `docs/devlog/2026-11.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0051)
+- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0064)
+- `crates/lowmon-ai/src/antigravity.rs` — Antigravity yerel RPC kotası · `crates/lowmon-tray/src/ai.rs` — taskbar AI işçisi/blokları · `crates/lowmon-ui/src/aitab.rs` — AI sekmesi
 - `crates/lowmon-proto/src/proto.rs` — pipe protokolü (`PROTO` sürümü) · `lowdeck-proto` (LowDeck repo, git `rev`) — telefon protokolü
 - `crates/lowmon-tray/src/main.rs` (menü, IP izleme), `crates/lowmon-tray/src/sys.rs` (sensörler, sıcaklık alarmı), `crates/lowmon-deck/src/lib.rs` (hub, dinleyiciler, keşif)
 

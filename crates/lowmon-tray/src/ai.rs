@@ -79,6 +79,8 @@ thread_local! {
     static ROT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Codex durumu önbelleği: (okuma zamanı, durum); dosya taramasını sıklaştırmamak için
     static CODEX: RefCell<(i64, State)> = RefCell::new((0, State::default()));
+    /// Mevcut `BAR` içindeki AI blok sayısı (`side` modunda dinamik Gemini havuzları değişince bar yenilenir)
+    static BAR_SLOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Son çizilen yanıp sönme rengi: kademe değişmeyen tikte çizim atlanır
     static BLINK_LAST: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     /// Tray penceresi (balon zamanlayıcısı için)
@@ -89,6 +91,60 @@ thread_local! {
     static HOOKS: RefCell<Vec<lowmon_ai::activity::Event>> = const { RefCell::new(Vec::new()) };
     /// Deck'e son yayınlanan AI kullanımı: hub kilidi (soket yazımı ≤ 2 s) her çizimde alınmasın
     static LAST_AI: RefCell<Option<Option<AiUsage>>> = const { RefCell::new(None) };
+}
+
+struct GeminiCache {
+    groups: Vec<lowmon_ai::antigravity::QuotaGroup>,
+    last_fetch: i64,
+    fetching: bool,
+}
+
+static GEMINI: std::sync::Mutex<GeminiCache> = std::sync::Mutex::new(GeminiCache {
+    groups: Vec::new(),
+    last_fetch: 0,
+    fetching: false,
+});
+
+fn gemini_groups() -> Vec<lowmon_ai::antigravity::QuotaGroup> {
+    GEMINI.lock().map(|g| g.groups.clone()).unwrap_or_default()
+}
+
+fn gemini_len() -> usize {
+    GEMINI.lock().map_or(0, |g| g.groups.len())
+}
+
+fn poll_gemini(now: i64, refresh_sec: u64) {
+    let interval = (refresh_sec as i64).clamp(15, 60);
+    let should_fetch = {
+        let Ok(mut g) = GEMINI.lock() else { return };
+        if g.fetching || (g.last_fetch != 0 && now - g.last_fetch < interval) {
+            false
+        } else {
+            g.fetching = true;
+            g.last_fetch = now;
+            true
+        }
+    };
+    if !should_fetch {
+        return;
+    }
+    let owner = OWNER.get();
+    std::thread::spawn(move || {
+        let res = lowmon_ai::antigravity::fetch_groups();
+        let fetched_at = self::now();
+        if let Ok(mut g) = GEMINI.lock() {
+            match res {
+                Ok(groups) => g.groups = groups,
+                Err(e) => log(&format!("antigravity: {e}")),
+            }
+            g.last_fetch = fetched_at;
+            g.fetching = false;
+        }
+        if owner != 0 {
+            // SAFETY: pencere yok olduysa PostMessage yalnız başarısız döner.
+            unsafe { PostMessageW(owner as HWND, WM_AI, 0, 0) };
+        }
+    });
 }
 
 fn log(m: &str) {
@@ -163,13 +219,15 @@ pub fn start(hwnd: HWND) {
     ROT.set(0);
     // SAFETY: kendi penceremiz.
     unsafe {
-        if mode == AiMode::Rotate && n_slots > 1 {
+        // Gemini havuz sayısı RPC'den sonra belli olur: tek yuvayla başlasa da zamanlayıcı kurulur
+        if mode == AiMode::Rotate && (n_slots > 1 || providers.contains(&Provider::Gemini)) {
             SetTimer(hwnd, TIMER_ROT, rotate_ms, None);
         } else {
             KillTimer(hwnd, TIMER_ROT);
         }
     }
     PROVIDERS.set(providers);
+    BAR_SLOTS.set(blocks);
     BAR.set(Some(Bar::new(hwnd, WM_BAR, tb, &monitors)));
     crate::sys::start(hwnd, sys);
     // SAFETY: kendi penceremiz; aynı kimlik yeniden kurulursa süre güncellenir.
@@ -520,6 +578,20 @@ pub fn theme_changed() {
     show_activity();
 }
 
+fn recreate_bar(blocks: usize) {
+    let hwnd = OWNER.get() as HWND;
+    if hwnd.is_null() {
+        return;
+    }
+    let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_default();
+    let mut monitors = vec![tb.sys.monitor];
+    monitors.extend(std::iter::repeat_n(tb.ai.monitor, blocks));
+    BAR_SLOTS.set(blocks);
+    BAR.set(None);
+    BAR.set(Some(Bar::new(hwnd, WM_BAR, tb, &monitors)));
+    crate::sys::render();
+}
+
 /// Son durumla göstergeyi çizer (veri hiç yoksa gizler) ve deck'e yayınlar (değiştiyse gider).
 /// 30 s'lik turda da çağrılır: süresi dolan etkinlik kayıtları burada düşer (kayıt yoksa iş yok).
 pub fn render() {
@@ -531,6 +603,15 @@ pub fn render() {
     }
     AI.with_borrow(|a| {
         let Some((cfg, run)) = a else { return };
+        if PROVIDERS.with_borrow(|p| p.contains(&Provider::Gemini)) {
+            poll_gemini(now, cfg.refresh_sec);
+        }
+        let slots = PROVIDERS.with_borrow(|p| slots_of(p));
+        let side = MODE.get() == AiMode::Side;
+        let blocks = if side { slots.len() } else { 1 };
+        if side && BAR_SLOTS.get() != blocks {
+            recreate_bar(blocks);
+        }
         let st = run.state();
         let u = usage_of(&st, cfg, now);
         if LAST_AI.with_borrow(|l| l.as_ref() != Some(&u)) {
@@ -543,9 +624,6 @@ pub fn render() {
         }
         BAR.with_borrow_mut(|b| {
             let Some(b) = b else { return };
-            let slots = PROVIDERS.with_borrow(|p| slots_of(p));
-            let side = MODE.get() == AiMode::Side;
-            let blocks = if side { slots.len() } else { 1 };
             if !SHOW.get() {
                 for i in 0..blocks {
                     b.hide(BLOCK + i);
@@ -560,7 +638,7 @@ pub fn render() {
                 }
                 Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
                 Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
-                _ => placeholder_grid(p, cfg, now, light),
+                Provider::Gemini => gemini_grid(i, cfg, now, light),
             };
             if side {
                 for (k, &s) in slots.iter().enumerate() {
@@ -628,13 +706,51 @@ fn provider_grid(
     .with_icon(p, icon)
 }
 
-/// Gösterge yuvaları (ADR-0059): sağlayıcı sırası; Claude, giriş sayısı kadar yuva (hesap sırası).
+/// Gösterge yuvaları (ADR-0059, ADR-0064): sağlayıcı sırası; Claude giriş sayısı, Gemini havuz sayısı kadar.
 fn slots_of(provs: &[Provider]) -> Vec<(Provider, usize)> {
-    let n = LABELS.with_borrow(Vec::len).max(1);
+    let claude_n = LABELS.with_borrow(Vec::len).max(1);
+    let gemini_n = gemini_len().max(1);
     provs
         .iter()
-        .flat_map(|&p| (0..if p == Provider::Claude { n } else { 1 }).map(move |i| (p, i)))
+        .flat_map(|&p| {
+            let count = match p {
+                Provider::Claude => claude_n,
+                Provider::Gemini => gemini_n,
+                Provider::Codex => 1,
+            };
+            (0..count).map(move |i| (p, i))
+        })
         .collect()
+}
+
+fn group_badge(groups: &[lowmon_ai::antigravity::QuotaGroup], idx: usize) -> Option<char> {
+    if groups.len() < 2 {
+        return None;
+    }
+    let name = groups.get(idx)?.name.as_str();
+    let ch = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or('?', |c| c.to_lowercase().next().unwrap_or(c));
+    Some(ch)
+}
+
+fn gemini_grid(i: usize, cfg: &Config, now: i64, light: bool) -> Grid {
+    let groups = gemini_groups();
+    let Some(g) = groups.get(i) else {
+        return placeholder_grid(Provider::Gemini, cfg, now, light);
+    };
+    let st = State {
+        snapshot: Some(g.snapshot),
+        fetched_at: g.fetched_at,
+        source: "antigravity",
+        ..Default::default()
+    };
+    let grid = provider_grid(Provider::Gemini, &st, cfg, now, light, None);
+    match group_badge(&groups, i) {
+        Some(b) => grid.with_badge(b),
+        None => grid,
+    }
 }
 
 /// Balondaki oturumun hesabı (giriş sırası); org'suz oturum varsayılan giriş. Bilinmiyorsa None.
@@ -908,11 +1024,15 @@ pub fn pause() {
 }
 
 pub fn refresh_now() {
+    if let Ok(mut g) = GEMINI.lock() {
+        g.last_fetch = 0;
+    }
     AI.with_borrow(|a| {
         if let Some((_, r)) = a {
             r.refresh_now();
         }
     });
+    render();
 }
 
 /// Tooltip için "%33/%68" (oturum/hafta); veri yoksa None.

@@ -2,8 +2,8 @@
 //! proje özeti, oturum tablosu. Rapor `lowmon_ai::report` (dosyalardan, arka iş parçacığında);
 //! görünüm / proje değişimi yalnız yeniden çizer.
 use crate::{
-    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, SessRow,
-    fmt_time, render_slot, unix_now,
+    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, QuotaRow,
+    SessRow, fmt_time, render_slot, unix_now,
 };
 use lowmon_ai::breakdown::{Session, Spend, group_label};
 use lowmon_ai::report::{self, Data, View, format_tokens};
@@ -16,6 +16,8 @@ type Column = (i64, i64, Vec<(String, f64)>);
 
 thread_local! {
     static DATA: RefCell<Option<Data>> = const { RefCell::new(None) };
+    static QUOTAS: RefCell<Vec<lowmon_ai::antigravity::QuotaGroup>> = const { RefCell::new(Vec::new()) };
+    static COLORS: RefCell<lowmon_ai::usage::Colors> = RefCell::new(Default::default());
     /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
     static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
@@ -102,14 +104,20 @@ fn build(ui: &MainWindow, then: impl FnOnce(&MainWindow) + Send + 'static) {
     std::thread::spawn(move || {
         // ai.toml bozuksa tray zaten hata gösterir; rapor varsayılanla çıkar.
         let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
+        // Antigravity RPC rapora paralel (yerel sunucu yanıtsızsa süreler toplanmasın)
+        let quotas =
+            std::thread::spawn(|| lowmon_ai::antigravity::fetch_groups().unwrap_or_default());
         let d = report::build(
             &lowmon_ai::report_paths(&cfg),
             cfg.report_sessions,
             unix_now(),
         );
+        let q = quotas.join().unwrap_or_default();
         let _ = w.upgrade_in_event_loop(move |ui| {
             BUSY.set(false);
             DATA.set(Some(d));
+            QUOTAS.set(q);
+            COLORS.set(cfg.colors);
             then(&ui);
         });
     });
@@ -424,10 +432,44 @@ fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
     })
 }
 
+fn render_quotas(ui: &MainWindow, now: i64) {
+    use lowmon_ai::usage::{Level, levels};
+    let lvl = |l: Level| match l {
+        Level::Critical => 2,
+        Level::Warn => 1,
+        _ => 0,
+    };
+    let rows: Vec<QuotaRow> = QUOTAS.with_borrow(|qs| {
+        COLORS.with_borrow(|colors| {
+            qs.iter()
+                .map(|q| {
+                    let [s, w] = lowmon_ai::text::lines(&q.snapshot, now, lang());
+                    let (l1, l2) = levels(&q.snapshot, now, colors, false);
+                    let pct = q
+                        .snapshot
+                        .five_hour
+                        .map_or(0.0, |x| x.utilization)
+                        .max(q.snapshot.seven_day.map_or(0.0, |x| x.utilization));
+                    QuotaRow {
+                        name: q.name.clone().into(),
+                        session: s.into(),
+                        week: w.into(),
+                        fill: (pct / 100.0).clamp(0.0, 1.0) as f32,
+                        level: lvl(l1).max(lvl(l2)),
+                    }
+                })
+                .collect()
+        })
+    });
+    ui.global::<Ai>()
+        .set_antigravity(ModelRc::new(VecModel::from(rows)));
+}
+
 fn render(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Ai>();
     DATA.with_borrow(|d| {
         let Some(d) = d else { return };
+        render_quotas(ui, d.now);
         let filtered;
         let d = match by_account(ui, d) {
             Some(f) => {

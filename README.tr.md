@@ -28,7 +28,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
-- AI kullanım göstergesi: Claude ve Codex (yerel oturum dosyasından, belirteçsiz ve ağsız); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`)
+- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den Gemini model havuzları (ADR-0064; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
 
 ### Claude
@@ -65,7 +65,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 | `lowmon-net` | İsteğe bağlı LAN HTTP / WebSocket API (`/v1/info`, canlı JSON), token ile |
 | `lowmon-deck` | Tray içindeki telefon / arayüz sunucusu: TCP 47810 + UDP 47811 keşif, ses / medya / kilit / güç, süreçler, geçmiş, AI raporu |
 | `lowmon-taskbar` | Taskbar'a gömülü gösterge blokları (sistem ızgarası + AI sağlayıcı / hesap başına blok), monitör başına |
-| `lowmon-ai` | Claude kullanımı (OAuth / sessionKey, birden çok hesap), Codex kullanımı, CSV geçmişi, token raporu, Claude Code etkinliği |
+| `lowmon-ai` | Claude kullanımı (OAuth / sessionKey, birden çok hesap), Codex kullanımı, Antigravity (Gemini) kotası, CSV geçmişi, token raporu, Claude Code etkinliği |
 | `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI termal bölge; kartta yoksa servisin isteğe bağlı PawnIO sürücüsüyle okuduğu AMD Tctl, o da yoksa HWiNFO paylaşılan belleği). Tctl bazı Ryzen'lerde gerçek çekirdek sıcaklığından yüksektir: Zen 1 X modellerinde (ör. 1700X, 1800X) +20 °C, 2700X'te +10 °C |
 | `lowmon-core`, `lowmon-proto` | Kayıt biçimi, kripto, ayar; pipe protokolü ve metrik tipleri |
 | `tools/lwm-dump`, `tools/lowmon-hook` | Log dışa aktarma / inceleme; Claude Code hook komutu |
