@@ -28,7 +28,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 
 ### Taskbar
 - System grid (CPU / GPU / MEM / ↑, °C / ↓); cells and size are customisable (tray ▸ Indicators, `taskbar.toml` `[sys]`)
-- AI usage meter: Claude, Codex from its local session file (no token, no network), and Gemini model pools from Antigravity's local loopback RPC while Antigravity runs (ADR-0064; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`)
+- AI usage meter: Claude, Codex from its local session file (no token, no network), and Gemini model pools from Antigravity's local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (ADR-0064, ADR-0065; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
 
 ### Claude

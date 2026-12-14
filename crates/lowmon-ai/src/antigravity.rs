@@ -4,6 +4,8 @@
 //! `http://127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`
 //! yerel Connect-RPC çağrısı ile model havuzu kotaları alınır.
 //! Dış ağ isteği ve OAuth belirteci okuması yoktur (ADR-0047).
+//! Yedek (ADR-0065): hub yoksa / RPC başarısızsa ve `agy.exe` çalışıyorsa `agy usage` çıktısı
+//! (TSV) okunur; `refresh_sec` başına en çok bir kez.
 use crate::api::{Snapshot, Window, parse_iso8601};
 use crate::json::{self, Span, str_member};
 use std::fs;
@@ -22,6 +24,8 @@ pub struct QuotaGroup {
     pub name: String,
     pub snapshot: Snapshot,
     pub fetched_at: i64,
+    /// "antigravity" (yerel RPC) | "agy" (`agy usage`)
+    pub source: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,27 +143,34 @@ enum WinKind {
     Weekly,
 }
 
-fn bucket_kind(doc: &[u8], b: Span, resets_at: Option<i64>, now: i64) -> Option<WinKind> {
-    for key in ["window", "bucketId", "displayName"] {
-        let Some(s) = str_member(doc, b, key) else {
-            continue;
-        };
-        let norm = s.trim().to_ascii_lowercase().replace('_', "-");
-        let base = norm.strip_suffix(" limit").unwrap_or(&norm);
-        if base == "weekly" || base.ends_with("-weekly") || base.contains("weekly") {
-            return Some(WinKind::Weekly);
-        }
-        if matches!(
-            base,
-            "session" | "5h" | "5-hour" | "five hour" | "five-hour"
-        ) || base.ends_with("-session")
-            || base.ends_with("-5h")
-            || base.ends_with("-5-hour")
-        {
-            return Some(WinKind::Session);
-        }
+/// Pencere adından tür: "weekly", "Weekly Limit Remaining" → hafta; "5-hour", "Five Hour Limit …" → oturum.
+fn name_kind(s: &str) -> Option<WinKind> {
+    let norm = s.trim().to_ascii_lowercase().replace('_', "-");
+    let base = norm.strip_suffix(" limit").unwrap_or(&norm);
+    if base.contains("weekly") {
+        return Some(WinKind::Weekly);
     }
-    // Pencere adı belirsizse sıfırlanma süresine göre tahmin et
+    if matches!(base, "session" | "5h" | "5-hour")
+        || base.contains("five hour")
+        || base.contains("five-hour")
+        || base.ends_with("-session")
+        || base.ends_with("-5h")
+        || base.ends_with("-5-hour")
+    {
+        return Some(WinKind::Session);
+    }
+    None
+}
+
+fn bucket_kind(doc: &[u8], b: Span, resets_at: Option<i64>, now: i64) -> Option<WinKind> {
+    ["window", "bucketId", "displayName"]
+        .iter()
+        .find_map(|key| str_member(doc, b, key).and_then(|s| name_kind(&s)))
+        .or_else(|| time_kind(resets_at, now))
+}
+
+/// Pencere adı belirsizse sıfırlanma süresine göre tahmin.
+fn time_kind(resets_at: Option<i64>, now: i64) -> Option<WinKind> {
     if let Some(r) = resets_at {
         let rem = r - now;
         if rem > 0 && rem <= SHORT_MAX_SEC {
@@ -274,24 +285,85 @@ pub fn parse_quota_summary(doc: &[u8], now: i64) -> Vec<QuotaGroup> {
                 name,
                 snapshot: snap,
                 fetched_at: now,
+                source: "antigravity",
             });
         }
     }
     out
 }
 
-/// Çalışan Antigravity yerel RPC sunucusundan kota gruplarını okur.
-/// Antigravity çalışmıyorsa `Ok(vec![])` döner.
+/// `agy usage` çıktısı: satır başına `grup \t pencere \t NN% (kalan) \t sıfırlanma (boş olabilir)`.
+pub fn parse_agy_usage(text: &str, now: i64) -> Vec<QuotaGroup> {
+    let mut out: Vec<QuotaGroup> = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').map(str::trim).collect();
+        let [group, window, pct, rest @ ..] = f.as_slice() else {
+            continue;
+        };
+        let Some(left) = pct
+            .strip_suffix('%')
+            .and_then(|p| p.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        else {
+            continue;
+        };
+        let resets_at = rest.first().and_then(|s| parse_iso8601(s));
+        if resets_at.is_some_and(|r| r <= now) {
+            continue;
+        }
+        let Some(kind) = name_kind(window).or_else(|| time_kind(resets_at, now)) else {
+            continue;
+        };
+        let win = Window {
+            utilization: (100.0 - left).clamp(0.0, 100.0),
+            resets_at,
+        };
+        let name = short_group_name(group);
+        let i = match out.iter().position(|g| g.name == name) {
+            Some(i) => i,
+            None => {
+                out.push(QuotaGroup {
+                    name,
+                    fetched_at: now,
+                    source: "agy",
+                    ..Default::default()
+                });
+                out.len() - 1
+            }
+        };
+        let s = &mut out[i].snapshot;
+        match kind {
+            WinKind::Session => s.five_hour.get_or_insert(win),
+            WinKind::Weekly => s.seven_day.get_or_insert(win),
+        };
+    }
+    out
+}
+
+/// Kota gruplarını okur: önce Antigravity yerel RPC, olmazsa çalışan `agy` (ADR-0065).
+/// İkisi de yoksa `Ok(vec![])`. `refresh_sec`: `agy usage` en çok bu aralıkta bir çalışır.
 #[cfg(windows)]
-pub fn fetch_groups() -> Result<Vec<QuotaGroup>, String> {
+pub fn fetch_groups(refresh_sec: u64) -> Result<Vec<QuotaGroup>, String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let rpc = fetch_rpc(now);
+    if rpc.as_ref().is_ok_and(|g| !g.is_empty()) {
+        return rpc;
+    }
+    match agy::fetch(now, refresh_sec) {
+        Some(r) => r,
+        None => rpc,
+    }
+}
+
+#[cfg(windows)]
+fn fetch_rpc(now: i64) -> Result<Vec<QuotaGroup>, String> {
     let hubs = read_hubs(&daemon_dir(), crate::win::is_language_server_pid);
     if hubs.is_empty() {
         return Ok(Vec::new());
     }
     let http = crate::win::Http::new("LowMonitor/1.0");
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
     let mut last_err = String::new();
     for hub in &hubs {
         let mut hdr = crate::win::wide(&format!(
@@ -319,8 +391,81 @@ pub fn fetch_groups() -> Result<Vec<QuotaGroup>, String> {
     Err(last_err)
 }
 
+/// `agy usage` alt süreci (ADR-0065).
+#[cfg(windows)]
+mod agy {
+    use super::{QuotaGroup, parse_agy_usage};
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const TIMEOUT: Duration = Duration::from_secs(20);
+    /// (son çalıştırma, son sonuç)
+    static LAST: Mutex<(i64, Vec<QuotaGroup>)> = Mutex::new((0, Vec::new()));
+
+    fn exe() -> PathBuf {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+            .join("agy")
+            .join("bin")
+            .join("agy.exe")
+    }
+
+    /// agy kurulu ve çalışmıyorsa None (sorgu yok, ADR-0032).
+    pub fn fetch(now: i64, refresh_sec: u64) -> Option<Result<Vec<QuotaGroup>, String>> {
+        let exe = exe();
+        if !exe.is_file() || !crate::win::process_running("agy.exe") {
+            return None;
+        }
+        // Kilit çalıştırma boyunca tutulur: tray ve UI aynı anda iki agy başlatmasın
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.0 != 0 && now - last.0 < refresh_sec as i64 {
+            return Some(Ok(last.1.clone()));
+        }
+        // Hata da aralığı bekler: başarısız agy her turda yeniden başlatılmasın
+        last.0 = now;
+        Some(run(&exe).map(|out| {
+            last.1 = parse_agy_usage(&out, now);
+            last.1.clone()
+        }))
+    }
+
+    fn run(exe: &Path) -> Result<String, String> {
+        let mut child = Command::new(exe)
+            .arg("usage")
+            .stdin(Stdio::null())
+            // shortcut: stdout süreç bitince okunur; çıktı ~300 B (boru tamponu 4 KB+), büyürse ayrı okuyucu thread
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("agy: {e}"))?;
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if start.elapsed() < TIMEOUT => {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("agy usage: zaman aşımı".into());
+                }
+            }
+        }
+        let out = child.wait_with_output().map_err(|e| format!("agy: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("agy usage: {}", out.status));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
 #[cfg(not(windows))]
-pub fn fetch_groups() -> Result<Vec<QuotaGroup>, String> {
+pub fn fetch_groups(_refresh_sec: u64) -> Result<Vec<QuotaGroup>, String> {
     Ok(Vec::new())
 }
 
@@ -388,6 +533,30 @@ mod tests {
         assert_eq!(groups[1].name, "Claude / GPT");
         assert!((groups[1].snapshot.five_hour.unwrap().utilization - 25.0).abs() < 0.001);
         assert!((groups[1].snapshot.seven_day.unwrap().utilization - 50.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn parses_agy_usage_tsv() {
+        // agy 2026-12-14 çıktısı (Claude/GPT sıfırlanma sütunu boş)
+        let out = "Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-21T08:23:39Z\n\
+                   Gemini Models\tFive Hour Limit Remaining\t94%\t2026-12-14T13:23:39Z\n\
+                   Claude and GPT models\tWeekly Limit Remaining\t100%\t\n\
+                   Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n\
+                   garbage line\n";
+        let now = parse_iso8601("2026-12-14T12:00:00Z").unwrap();
+        let g = parse_agy_usage(out, now);
+        assert_eq!(g.len(), 2);
+        assert_eq!((g[0].name.as_str(), g[0].source), ("Gemini", "agy"));
+        assert!((g[0].snapshot.seven_day.unwrap().utilization - 2.0).abs() < 1e-9);
+        let s = g[0].snapshot.five_hour.unwrap();
+        assert!((s.utilization - 6.0).abs() < 1e-9);
+        assert_eq!(s.resets_at, parse_iso8601("2026-12-14T13:23:39Z"));
+        assert_eq!(g[1].name, "Claude and GPT");
+        assert_eq!(g[1].snapshot.five_hour.unwrap().utilization, 0.0);
+        assert_eq!(g[1].snapshot.seven_day.unwrap().resets_at, None);
+        // süresi geçmiş satır düşer
+        let late = parse_iso8601("2026-12-15T00:00:00Z").unwrap();
+        assert!(parse_agy_usage(out, late)[0].snapshot.five_hour.is_none());
     }
 
     #[test]
