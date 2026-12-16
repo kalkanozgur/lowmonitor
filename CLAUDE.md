@@ -1,6 +1,7 @@
 # Proje kuralları — LowMonitor
 
 Genel kurallar: @CLAUDE-RULES.md (ortak kopya, elle düzenleme; bu dosya yalnız sapmaları ve projeye özel kuralları yazar).
+Modül kuralları: @docs/rules/research.md @docs/rules/rust.md @docs/rules/powershell.md
 
 > Ortak kurallar: `~/.claude/CLAUDE.md` §2–2a (Claude dışı araçlar da okusun). Bu dosya yalnız sapmaları ve projeye özel kuralları içerir.
 
