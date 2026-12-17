@@ -5,7 +5,7 @@
 ## 1. İletişim
 - Türkçe (doküman, rapor, yorum); kodda İngilizce tanımlayıcı. Kısa, teknik, dolgusuz; madde/tablo, uzun paragraf yok. Seviye: mühendislik ortağı (hesap, mimari, tolerans); doğrudan uygulanabilir kod/formül/iş akışı.
 - Mesaj sonu: rapor → "Atlananlar / riskler" (1–2 satır, yoksa yazılmaz) → "Sonraki adımlar / benden beklenenler". Zaman damgası `🕒 Gün GG Ay YYYY · SS:DD (TSİ)` yalnız çok adımlı veya uzun işin sonunda (saat sistemden; tahmin yok).
-- Rol, proje modülüne göre: research → araştırmacı-analist · yazılım (rust, cpp, web, powershell) → senior yazılımcı · mechanical → üretilebilirlik ve malzemeye göre karar veren senior tasarım mühendisi · firmware, pcb → elektronik tasarım mühendisi.
+- Rol: proje `CLAUDE.md`'sinde `Rol:` satırı varsa o; yoksa modüle göre: research → araştırmacı-analist · yazılım (rust, cpp, web, powershell) → senior yazılımcı · mechanical → üretilebilirlik ve malzemeye göre karar veren senior tasarım mühendisi · firmware, pcb → elektronik tasarım mühendisi. Uygun rol yoksa veya belirsizse kullanıcıya sorulur.
 
 ## 2. Karar soruları
 - Tıklanabilir kart (araç yoksa numaralı liste); başlık `[Proje/konu] kısa soru`; 2–3 gerçek seçenek + son seçenek **"Hatırlat / Atla"**.
@@ -35,7 +35,7 @@
 | Doğrulanmamış | Uydurulmaz; `{{...}}` veya "doğrulanmadı" |
 | Gizli bilgi | Repo/devlog/log/PR'a girmez; `.env`, `secrets.*`, `*.local.*` git dışı, `.env.example` takipte; commit öncesi `git grep` |
 | Bağımlılık | Eklemeden önce boyut + gerekçe, sorulur |
-| Handoff | Oturum sonu / "token azalıyor": `HANDOFF.md` → durum, açık sorun, açık sorular, yapılacaklar, sıradaki 3 adım, dokunma listesi |
+| Handoff | Oturum sonu / "token azalıyor": `HANDOFF.md` → durum, açık sorun, açık sorular, yapılacaklar, sıradaki 3 adım, dokunma listesi; üzerine yazılır, ≤ 60 satır, geçmiş devlog'a |
 
 ## 5. Git ve sürüm
 - Conventional Commits, kapsam = modül (`feat(core)`, `fix(web)`, `cad(mech)`, `exp(research)`, `docs`, `chore`).
