@@ -13,6 +13,17 @@ const MAX_SESSIONS: usize = 16;
 const LABEL_MAX: usize = 24;
 /// Balonun ayrıntı satırı en fazla bu kadar karakter.
 const DETAIL_MAX: usize = 32;
+/// Plan (ADR-0067): en çok bu kadar adım, adım metni en çok `STEP_MAX` karakter saklanır.
+const STEPS_MAX: usize = 20;
+const STEP_MAX: usize = 80;
+/// Balonda adım metni penceresi (karakter); uzunu kayar.
+const STEP_VIEW: usize = 32;
+/// Daktilo kare sayısı, kaymadan önce bekleme karesi, döngüde metinle başı arasındaki boşluk.
+const TYPE_FRAMES: usize = 4;
+const HOLD_FRAMES: usize = 4;
+const GAP: usize = 3;
+/// Animasyon karesi: 4 kare/sn (logo animasyonuyla aynı bütçe, ADR-0066 / ADR-0067).
+pub const FRAME_MS: i64 = 250;
 
 /// Öncelik sırası: küçük olan önce gösterilir (ADR-0051: bekliyor > hata > çalışıyor > bitti).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -59,6 +70,15 @@ pub enum Source {
     Antigravity,
 }
 
+/// Plan adımı işlemi (ADR-0067; `lowmon-hook` `step` alanı).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// 1-tabanlı sıra; 0 = sürmekte olan adım yok
+    At(usize),
+    /// `advance`: sıradaki adım
+    Next,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub source: Source,
@@ -76,6 +96,11 @@ pub struct Event {
     pub host: String,
     /// Oturumun Claude org UUID'si (ADR-0052; `CLAUDE_CODE_ORGANIZATION_UUID`); yoksa boş
     pub org: String,
+    /// Plan aracının adım metinleri (ADR-0067); `None` = olay liste taşımıyor
+    pub plan: Option<Vec<String>>,
+    pub step: Option<Step>,
+    /// Antigravity'nin tanınmayan aracının argüman adları (veri toplama, ADR-0067); yoksa boş
+    pub arg_keys: String,
 }
 
 /// Org UUID biçimi (`lowmon-hook` ile aynı): dosya adına ve URL yoluna girer.
@@ -130,7 +155,62 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         // WM_COPYDATA'yı her süreç yollayabilir: URL'ye girmeden önce biçim yeniden denetlenir
         host: field("host").filter(|h| valid_host(h)).unwrap_or_default(),
         org: field("org").filter(|o| valid_org(o)).unwrap_or_default(),
+        plan: json::member(doc, root, "plan")
+            .filter(|&a| json::is_array(doc, a))
+            .map(|a| {
+                json::elements(doc, a)
+                    .take(STEPS_MAX)
+                    .map(|e| {
+                        json::as_string(doc, e)
+                            .map(|s| cut(&s, STEP_MAX))
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            }),
+        step: field("step").and_then(|s| match s.as_str() {
+            "+" => Some(Step::Next),
+            n => n.parse().ok().map(Step::At),
+        }),
+        arg_keys: field("arg_keys")
+            .filter(|k| {
+                k.len() <= 200
+                    && k.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b',')
+            })
+            .unwrap_or_default(),
     })
+}
+
+/// Soru aracı: oturum kullanıcıyı bekler (Claude Code / Antigravity).
+fn is_question(tool: &str) -> bool {
+    matches!(tool, "AskUserQuestion" | "ask_question")
+}
+
+/// Adım metninin karesi (ADR-0067): ilk `TYPE_FRAMES` karede daktilo gibi açılır; `STEP_VIEW`'dan
+/// uzunsa `HOLD_FRAMES` durup karakter karakter kayar. `None` → sabit, `…` ile kesik.
+/// İkinci değer: sonraki karede metin değişebilir (animasyon sürüyor).
+pub fn step_frame(text: &str, frame: Option<u32>) -> (String, bool) {
+    let n = text.chars().count();
+    let Some(f) = frame.map(|f| f as usize) else {
+        return (cut(text, STEP_VIEW), false);
+    };
+    let long = n > STEP_VIEW;
+    if f < TYPE_FRAMES {
+        let shown = n.min(STEP_VIEW) * (f + 1) / TYPE_FRAMES;
+        return (text.chars().take(shown).collect(), long || shown < n);
+    }
+    if !long {
+        return (text.to_string(), false);
+    }
+    let off = (f - TYPE_FRAMES).saturating_sub(HOLD_FRAMES) % (n + GAP);
+    let t = text
+        .chars()
+        .chain(std::iter::repeat_n(' ', GAP))
+        .cycle()
+        .skip(off)
+        .take(STEP_VIEW)
+        .collect();
+    (t, true)
 }
 
 /// `max` karakterden uzunsa `…` ile keser; satır sonu boşluğa döner (balon satırı bölünmesin).
@@ -141,6 +221,15 @@ fn cut(s: &str, max: usize) -> String {
     } else {
         s
     }
+}
+
+/// Balon satırları; boşlar atlanır.
+fn join<const N: usize>(lines: [String; N]) -> String {
+    lines
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Proje adının ilk 2 kelimesi: `lowmonitor-event-notification-3dcb4a` → `lowmonitor-event`.
@@ -186,6 +275,41 @@ struct Session {
     org: String,
     /// Son olayın zamanı (Unix s)
     at: i64,
+    /// Plan adımları ve geçerli adım (ADR-0067); turlar arasında korunur
+    plan: Vec<String>,
+    step: Option<usize>,
+    /// Son araç ("Edit · ui.rs"); tur başında silinir
+    last: String,
+}
+
+impl Session {
+    /// Plan adımı ve son araç (ADR-0067). `advance` metin taşımaz: liste burada tutulur.
+    /// Sürmekte olan adım yokken gelen `advance` yok sayılır (başlamamış / bitmiş ayırt edilemez).
+    fn track(&mut self, ev: &Event) {
+        if let Some(p) = &ev.plan {
+            (self.plan, self.step) = (p.clone(), None);
+        }
+        let len = self.plan.len();
+        match ev.step {
+            Some(Step::At(n)) => self.step = n.checked_sub(1).filter(|&i| i < len),
+            Some(Step::Next) => self.step = self.step.map(|i| i + 1).filter(|&i| i < len),
+            None => {}
+        }
+        let plan_tool = ev.plan.is_some() || ev.step.is_some();
+        // Antigravity'de `PreToolUse` yalnız soru aracı için kurulu (ADR-0066): son araç `PostToolUse`'tan
+        let announced = ev.hook == Hook::PreToolUse
+            || (ev.hook == Hook::PostToolUse && ev.source == Source::Antigravity);
+        match ev.hook {
+            Hook::UserPromptSubmit => self.last.clear(),
+            _ if announced && !plan_tool && !ev.tool.is_empty() && !is_question(&ev.tool) => {
+                self.last = tool_label(&ev.tool);
+                if !ev.detail.is_empty() {
+                    self.last = format!("{} · {}", self.last, ev.detail);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Açık Claude Code oturumlarının durumu.
@@ -210,9 +334,7 @@ impl Activity {
                 return;
             }
             Hook::UserPromptSubmit | Hook::PostToolUse => (Kind::Working, Label::Thinking),
-            Hook::PreToolUse if matches!(ev.tool.as_str(), "AskUserQuestion" | "ask_question") => {
-                (Kind::Waiting, Label::Question)
-            }
+            Hook::PreToolUse if is_question(&ev.tool) => (Kind::Waiting, Label::Question),
             Hook::PreToolUse => (Kind::Working, Label::Tool(tool_label(&ev.tool))),
             // İzin istemi çalışan oturumda gelir. Tur bittikten sonraki "boşta" bildirimi (oturum
             // listede yok ya da "bitti") bekleme sayılmaz: balon kullanıcı yokken turuncu kalmasın.
@@ -270,9 +392,15 @@ impl Activity {
                     host: ev.host.clone(),
                     org: ev.org.clone(),
                     at: now,
+                    plan: Vec::new(),
+                    step: None,
+                    last: String::new(),
                 });
             }
         }
+        // yeni oturum sona eklendi; var olanın sırası değişmedi
+        let i = pos.unwrap_or(self.sessions.len() - 1);
+        self.sessions[i].track(ev);
     }
 
     /// Bayatları düşürür ("çalışıyor" 10 dk, "bekliyor" 60 dk). "Bitti" / "hata" süreyle düşmez
@@ -302,6 +430,49 @@ impl Activity {
     /// boş satırlar atlanır, bitenler sayılmaz.
     pub fn lines(&self, lang: Lang) -> Option<(Kind, String)> {
         let s = self.top()?;
+        let t = join([self.head(s, lang), text(&s.label, lang), s.detail.clone()]);
+        Some((s.kind, t))
+    }
+
+    /// Ayrıntılı balon (ADR-0067): proje / durum / `Adım n/m · metin` / ayrıntı ya da `son: araç`.
+    /// `frame`: adım değişiminden beri `FRAME_MS`'lik kare (`step_frame`); `None` = sabit metin.
+    /// Üçüncü değer: sonraki karede metin değişebilir (animasyon sürüyor).
+    pub fn verbose_lines(&self, lang: Lang, frame: Option<u32>) -> Option<(Kind, String, bool)> {
+        let s = self.top()?;
+        let mut more = false;
+        let step = s
+            .step
+            .and_then(|i| Some((i, s.plan.get(i)?)))
+            .map(|(i, t)| {
+                let (t, m) = step_frame(t, frame);
+                more = m;
+                let n = format!("{} {}/{}", pick(lang, "Adım", "Step"), i + 1, s.plan.len());
+                if t.is_empty() {
+                    n
+                } else {
+                    format!("{n} · {t}")
+                }
+            })
+            .unwrap_or_default();
+        let tail = match s.label {
+            Label::Thinking if !s.last.is_empty() => {
+                format!("{} {}", pick(lang, "son:", "last:"), s.last)
+            }
+            _ => s.detail.clone(),
+        };
+        let t = join([self.head(s, lang), text(&s.label, lang), step, tail]);
+        Some((s.kind, t, more))
+    }
+
+    /// Balondaki oturumun geçerli plan adımı: (sıra, adım sayısı, metin). Değişince animasyon baştan başlar.
+    pub fn shown_step(&self) -> Option<(usize, usize, &str)> {
+        let s = self.top()?;
+        let i = s.step?;
+        Some((i, s.plan.len(), s.plan.get(i)?.as_str()))
+    }
+
+    /// Balonun ilk satırı: `proje (ilk 2 kelime)[ · +N oturum]`; bitenler sayılmaz.
+    fn head(&self, s: &Session, lang: Lang) -> String {
         let others = self
             .sessions
             .iter()
@@ -314,12 +485,7 @@ impl Activity {
             }
             head.push_str(&format!("+{others} {}", pick(lang, "oturum", "session(s)")));
         }
-        let t = [head, text(&s.label, lang), s.detail.clone()]
-            .into_iter()
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        Some((s.kind, t))
+        head
     }
 
     /// Balonda gösterilen oturumun penceresi, biliniyorsa (balona tık, issue #101, ADR-0051).
@@ -395,7 +561,188 @@ mod tests {
             window: 0,
             host: String::new(),
             org: String::new(),
+            plan: None,
+            step: None,
+            arg_keys: String::new(),
         }
+    }
+
+    fn plan_ev(session: &str, plan: Option<&[&str]>, step: Option<Step>) -> Event {
+        let mut e = ev(session, Hook::PreToolUse, "mcp__ccd_turn__update_plan");
+        e.plan = plan.map(|p| p.iter().map(|s| s.to_string()).collect());
+        e.step = step;
+        e
+    }
+
+    fn step_of(a: &Activity) -> Option<(usize, usize, String)> {
+        a.shown_step().map(|(i, n, t)| (i, n, t.to_string()))
+    }
+
+    #[test]
+    fn plan_state_machine() {
+        let mut a = Activity::default();
+        a.apply(&ev("s", Hook::UserPromptSubmit, ""), 1);
+        assert_eq!(step_of(&a), None);
+        // items: 2. adım sürüyor
+        a.apply(
+            &plan_ev("s", Some(&["Bak", "Kodla", "Test"]), Some(Step::At(2))),
+            2,
+        );
+        assert_eq!(step_of(&a), Some((1, 3, "Kodla".into())));
+        // araç ve düşünme adımı silmez
+        a.apply(&ev("s", Hook::PostToolUse, "mcp__ccd_turn__update_plan"), 3);
+        a.apply(&ev("s", Hook::PreToolUse, "Bash"), 4);
+        a.apply(&ev("s", Hook::PostToolUse, "Bash"), 5);
+        assert_eq!(step_of(&a), Some((1, 3, "Kodla".into())));
+        // advance: metin yok, liste tray'de
+        a.apply(&plan_ev("s", None, Some(Step::Next)), 6);
+        assert_eq!(step_of(&a), Some((2, 3, "Test".into())));
+        // tur biter, devam turunda plan korunur
+        a.apply(&ev("s", Hook::Stop, ""), 7);
+        a.apply(&ev("s", Hook::UserPromptSubmit, ""), 8);
+        assert_eq!(step_of(&a), Some((2, 3, "Test".into())));
+        // son adımdan sonra advance → sürmekte olan yok; yeniden advance da yok
+        a.apply(&plan_ev("s", None, Some(Step::Next)), 9);
+        assert_eq!(step_of(&a), None);
+        a.apply(&plan_ev("s", None, Some(Step::Next)), 10);
+        assert_eq!(step_of(&a), None);
+        // start N; liste dışı ve 0 → yok
+        a.apply(&plan_ev("s", None, Some(Step::At(1))), 11);
+        assert_eq!(step_of(&a), Some((0, 3, "Bak".into())));
+        a.apply(&plan_ev("s", None, Some(Step::At(9))), 12);
+        assert_eq!(step_of(&a), None);
+        a.apply(&plan_ev("s", None, Some(Step::At(3))), 13);
+        a.apply(&plan_ev("s", None, Some(Step::At(0))), 14);
+        assert_eq!(step_of(&a), None);
+        // yeni liste eskisini ve sırayı değiştirir; adımsız liste → yok
+        a.apply(&plan_ev("s", Some(&["A", "B"]), Some(Step::At(1))), 15);
+        assert_eq!(step_of(&a), Some((0, 2, "A".into())));
+        a.apply(&plan_ev("s", Some(&["X"]), None), 16);
+        assert_eq!(step_of(&a), None);
+        // oturumlar ayrı: başka oturumun advance'ı bu planı ilerletmez
+        a.apply(&plan_ev("s", Some(&["A", "B"]), Some(Step::At(1))), 17);
+        a.apply(&plan_ev("t", None, Some(Step::Next)), 18);
+        a.apply(&ev("t", Hook::Stop, ""), 19);
+        assert_eq!(step_of(&a), Some((0, 2, "A".into())));
+        // SessionEnd planı oturumla düşürür
+        a.apply(&ev("s", Hook::SessionEnd, ""), 20);
+        a.apply(&ev("s", Hook::UserPromptSubmit, ""), 21);
+        assert_eq!(step_of(&a), None);
+    }
+
+    #[test]
+    fn verbose_lines_keep_step_and_last_tool() {
+        let mut a = Activity::default();
+        let mut p = ev("s", Hook::UserPromptSubmit, "");
+        p.project = "lowmonitor".into();
+        a.apply(&p, 1);
+        a.apply(&plan_ev("s", Some(&["Bak", "Kodla"]), Some(Step::At(2))), 2);
+        let mut edit = ev("s", Hook::PreToolUse, "Edit");
+        edit.detail = "ui.rs".into();
+        a.apply(&edit, 3);
+        // araç sürerken: bugünkü ayrıntı
+        assert_eq!(
+            a.verbose_lines(Lang::Tr, None),
+            Some((
+                Kind::Working,
+                "lowmonitor\nEdit…\nAdım 2/2 · Kodla\nui.rs".into(),
+                false
+            ))
+        );
+        // düşünürken: adım ve son araç kalır
+        a.apply(&ev("s", Hook::PostToolUse, "Edit"), 4);
+        assert_eq!(
+            a.verbose_lines(Lang::En, None).map(|v| v.1),
+            Some("lowmonitor\nThinking…\nStep 2/2 · Kodla\nlast: Edit · ui.rs".into())
+        );
+        // compact görünüm değişmez
+        assert_eq!(
+            a.lines(Lang::Tr),
+            Some((Kind::Working, "lowmonitor\nDüşünüyor…".into()))
+        );
+        // plan aracı ve soru son aracı ezmez; tur başı siler
+        a.apply(&plan_ev("s", None, Some(Step::At(1))), 5);
+        a.apply(&ev("s", Hook::PreToolUse, "AskUserQuestion"), 6);
+        a.apply(&ev("s", Hook::PostToolUse, "AskUserQuestion"), 7);
+        assert!(
+            a.verbose_lines(Lang::Tr, None)
+                .unwrap()
+                .1
+                .ends_with("Adım 1/2 · Bak\nson: Edit · ui.rs")
+        );
+        a.apply(&ev("s", Hook::Stop, ""), 8);
+        a.apply(&ev("s", Hook::UserPromptSubmit, ""), 9);
+        assert_eq!(
+            a.verbose_lines(Lang::Tr, None).map(|v| v.1),
+            Some("lowmonitor\nDüşünüyor…\nAdım 1/2 · Bak".into())
+        );
+        // boş adım metni (hook'ta uzun adım yer tutucusu): yalnız sayaç
+        a.apply(&plan_ev("s", Some(&["", "B"]), Some(Step::At(1))), 10);
+        assert!(
+            a.verbose_lines(Lang::Tr, None)
+                .unwrap()
+                .1
+                .ends_with("\nAdım 1/2")
+        );
+    }
+
+    #[test]
+    fn step_frames_type_then_scroll() {
+        // kısa metin: 4 karede açılır, sonra durur
+        assert_eq!(step_frame("abcdefgh", Some(0)), ("ab".into(), true));
+        assert_eq!(step_frame("abcdefgh", Some(2)), ("abcdef".into(), true));
+        assert_eq!(step_frame("abcdefgh", Some(3)), ("abcdefgh".into(), false));
+        assert_eq!(step_frame("abcdefgh", Some(99)), ("abcdefgh".into(), false));
+        assert_eq!(step_frame("", Some(0)), (String::new(), false));
+        // uzun metin: ilk pencere yazılır, bekler, sonra karakter karakter kayar ve döner
+        let long: String = ('a'..='z').chain('A'..='J').collect(); // 36 karakter
+        let head: String = long.chars().take(STEP_VIEW).collect();
+        assert_eq!(step_frame(&long, Some(3)), (head.clone(), true));
+        let hold = (TYPE_FRAMES + HOLD_FRAMES) as u32;
+        assert_eq!(step_frame(&long, Some(hold)), (head, true));
+        let (t, more) = step_frame(&long, Some(hold + 1));
+        assert!(more && t.starts_with("bcd") && t.chars().count() == STEP_VIEW);
+        let cycle = (36 + GAP) as u32;
+        assert_eq!(
+            step_frame(&long, Some(hold + 5)),
+            step_frame(&long, Some(hold + 5 + cycle))
+        );
+        let (t, _) = step_frame(&long, Some(hold + 34));
+        assert!(t.starts_with("IJ   ab"), "{t}");
+        // animasyonsuz: kesik
+        let (t, more) = step_frame(&long, None);
+        assert!(!more && t.chars().count() == STEP_VIEW && t.ends_with('…'));
+        // çok baytlı karakter güvenli
+        assert_eq!(step_frame("çğış", Some(1)).0, "çğ");
+    }
+
+    #[test]
+    fn parses_plan_fields() {
+        let doc = br#"{"hook_event_name":"PreToolUse","session_id":"s","tool_name":"TodoWrite","plan":["Bak","Kodla \"x\"",""],"step":"2"}"#;
+        let e = parse_hook(doc).unwrap();
+        assert_eq!(
+            e.plan,
+            Some(vec!["Bak".into(), "Kodla \"x\"".into(), String::new()])
+        );
+        assert_eq!(e.step, Some(Step::At(2)));
+        let adv = br#"{"hook_event_name":"PreToolUse","session_id":"s","step":"+"}"#;
+        let e = parse_hook(adv).unwrap();
+        assert_eq!((e.plan, e.step), (None, Some(Step::Next)));
+        // bozuk adım, dizi olmayan plan → yok sayılır; uzun adım kırpılır
+        let bad = br#"{"hook_event_name":"PreToolUse","session_id":"s","plan":"x","step":"-1"}"#;
+        let e = parse_hook(bad).unwrap();
+        assert_eq!((e.plan, e.step), (None, None));
+        let long = format!(
+            r#"{{"hook_event_name":"PreToolUse","session_id":"s","plan":["{}"],"step":"1"}}"#,
+            "a".repeat(200)
+        );
+        let e = parse_hook(long.as_bytes()).unwrap();
+        assert_eq!(e.plan.unwrap()[0].chars().count(), STEP_MAX);
+        // arg_keys: yalnız ad karakterleri
+        let ok = br#"{"source":"antigravity","hook_event_name":"PostToolUse","session_id":"s","tool_name":"task_boundary","arg_keys":"TaskName,TaskStatus"}"#;
+        assert_eq!(parse_hook(ok).unwrap().arg_keys, "TaskName,TaskStatus");
+        let bad = br#"{"hook_event_name":"PostToolUse","session_id":"s","arg_keys":"a b,c"}"#;
+        assert_eq!(parse_hook(bad).unwrap().arg_keys, "");
     }
 
     #[test]

@@ -59,8 +59,8 @@ const BLOCK: usize = 1;
 
 /// `lowmon-hook`'un `COPYDATASTRUCT.dwData` değeri ("LMH1"); `tools/lowmon-hook` ile aynı olmalı.
 const HOOK_MAGIC: usize = 0x4C4D_4831;
-/// Hook iletisi üst sınırı (üç kısa alan); büyüğü yok sayılır.
-const HOOK_MAX: u32 = 2048;
+/// Hook iletisi üst sınırı (kısa alanlar + plan adımları, ADR-0067: 20 × 120 bayt); büyüğü yok sayılır.
+const HOOK_MAX: u32 = 4096;
 
 thread_local! {
     static AI: RefCell<Option<(Config, Running)>> = const { RefCell::new(None) };
@@ -72,6 +72,14 @@ thread_local! {
     static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// `[ai] bubble`
     static BUBBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// `[ai] bubble_verbose` (ADR-0067)
+    static VERBOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Ayrıntılı balon animasyonu: (adım değişim anı ms, son çizilen kare, sürüyor mu)
+    static ANIM: std::cell::Cell<(i64, u32, bool)> = const { std::cell::Cell::new((0, 0, false)) };
+    /// Son görülen plan adımı (sıra, sayı, metin): değişince animasyon baştan başlar
+    static STEP_SEEN: RefCell<Option<(usize, usize, String)>> = const { RefCell::new(None) };
+    /// Log'a yazılmış Antigravity araç adları (veri toplama, ADR-0067; süreç başına bir kez)
+    static AG_TOOLS: RefCell<std::collections::HashSet<String>> = RefCell::default();
     /// `[ai] providers` / `mode` (ADR-0046); `start` sonrası boş olmaz (Claude'a düşer)
     static PROVIDERS: RefCell<Vec<Provider>> = const { RefCell::new(Vec::new()) };
     static MODE: std::cell::Cell<AiMode> = const { std::cell::Cell::new(AiMode::Side) };
@@ -242,6 +250,7 @@ pub fn start(hwnd: HWND) {
     }
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
+    VERBOSE.set(tb.ai.bubble_verbose);
     AG_POOLS.set((tb.ai.antigravity_gemini, tb.ai.antigravity_claude_gpt));
     OWNER.set(hwnd as usize);
     upgrade_hooks();
@@ -403,6 +412,9 @@ pub fn drain_hooks() {
                     }
                 });
             }
+        } else if !ev.tool.is_empty() && AG_TOOLS.with_borrow_mut(|t| t.insert(ev.tool.clone())) {
+            // ADR-0067 Faz 2 için: yalnız araç adı ve argüman adları (değer yok)
+            log(&format!("antigravity araç: {} [{}]", ev.tool, ev.arg_keys));
         }
         activity_changed(|a| a.apply(&ev, now()));
     }
@@ -414,10 +426,10 @@ pub fn drain_hooks() {
 /// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu ve Claude simgesini günceller.
 fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
     let (changed, wait) = ACTIVITY.with_borrow_mut(|a| {
-        let (before, waited) = (a.lines(text::lang()), a.any_waiting());
+        let (before, waited) = (bubble_key(a), a.any_waiting());
         f(a);
         let wait = (a.any_waiting() != waited).then_some(!waited);
-        (a.lines(text::lang()) != before, wait)
+        (bubble_key(a) != before, wait)
     });
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
@@ -543,6 +555,11 @@ pub fn blink_tick() {
     if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
         render();
     }
+    // Ayrıntılı balon karesi (ADR-0067): kare değiştiyse balon yeniden yazılır (metin aynıysa çizim yok)
+    let (t0, frame, more) = ANIM.get();
+    if VERBOSE.get() && more && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame {
+        show_activity();
+    }
 }
 
 /// Claude girdi bekliyor (izin istemi / soru): deck'e alarm olayı → telefon alarm bandı + perde, LM UI bandı.
@@ -559,14 +576,52 @@ fn input_alarm(raise: bool) {
     });
 }
 
+/// Balon metni, değişim denetimi için: ayrıntılı görünümde animasyonsuz sabit metin (ADR-0067).
+fn bubble_key(a: &lowmon_ai::activity::Activity) -> Option<(lowmon_ai::activity::Kind, String)> {
+    if VERBOSE.get() {
+        a.verbose_lines(text::lang(), None).map(|(k, t, _)| (k, t))
+    } else {
+        a.lines(text::lang())
+    }
+}
+
+/// Balona yazılacak metin. Ayrıntılı görünümde plan adımı değişince animasyon baştan başlar; kare
+/// yalnız "çalışıyor"da ilerler (`TIMER_BLINK` tiki, ≤ 4 çizim/s, ADR-0067), diğer durumlarda sabit.
+fn bubble_text() -> Option<(lowmon_ai::activity::Kind, String)> {
+    use lowmon_ai::activity::{FRAME_MS, Kind};
+    if !VERBOSE.get() {
+        return ACTIVITY.with_borrow(|a| a.lines(text::lang()));
+    }
+    let now_ms = lowmon_ai::fetch::now_ms();
+    ACTIVITY.with_borrow(|a| {
+        let step = a.shown_step().map(|(i, n, t)| (i, n, t.to_owned()));
+        let mut t0 = ANIM.get().0;
+        if STEP_SEEN.with_borrow(|s| *s != step) {
+            STEP_SEEN.set(step);
+            t0 = now_ms;
+        }
+        let working = a.current().is_some_and(|(k, _)| k == Kind::Working);
+        let frame = working.then(|| ((now_ms - t0).max(0) / FRAME_MS) as u32);
+        let Some((kind, t, more)) = a.verbose_lines(text::lang(), frame) else {
+            ANIM.set((t0, 0, false));
+            return None;
+        };
+        ANIM.set((t0, frame.unwrap_or(0), more && working));
+        Some((kind, t))
+    })
+}
+
 /// Güncel etkinliği AI bloğunun üstündeki balona yazar (etkinlik yoksa / `[ai] bubble = false` → gizler).
 fn show_activity() {
     use lowmon_ai::activity::Kind;
-    let shown = ACTIVITY
-        .with_borrow(|a| a.lines(text::lang()))
-        .filter(|_| BUBBLE.get());
-    // Çalışıyor 10 s sonra solar; bekliyor, bitti, hata tıklanana dek kalır (ADR-0060)
-    let fade = matches!(shown, Some((Kind::Working, _))).then_some(FADE_AFTER_MS);
+    let shown = bubble_text().filter(|_| BUBBLE.get());
+    // Çalışıyor 10 s sonra solar (ayrıntılı görünümde solmaz: adım görünür kalsın, ADR-0067);
+    // bekliyor, bitti, hata tıklanana dek kalır (ADR-0060)
+    let fade =
+        (!VERBOSE.get() && matches!(shown, Some((Kind::Working, _)))).then_some(FADE_AFTER_MS);
+    // kayan yazıda balon daralmaz; adım değişince (kare 0) serbest kalır
+    let (_, frame, more) = ANIM.get();
+    let hold = VERBOSE.get() && more && frame > 0;
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
@@ -589,6 +644,7 @@ fn show_activity() {
         if let Some(b) = b {
             b.bubble_border(edge);
             b.bubble_clickable(click);
+            b.bubble_hold(hold);
             b.bubble(bubble_block(), line);
         }
     });
@@ -1827,6 +1883,9 @@ mod tests {
             window: 0,
             host: String::new(),
             org: org.into(),
+            plan: None,
+            step: None,
+            arg_keys: String::new(),
         };
         LABELS.set(vec!["personal".into(), "work".into()]);
         ORG_LABELS.set([("o-work".to_string(), "work".to_string())].into());

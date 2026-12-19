@@ -41,6 +41,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 - State colours on the logo: Claude working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done/error bubbles stay until clicked
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); clicks pass through while it is working
 - The bubble is hidden while a full-screen app runs (games, presentations)
+- **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in and scrolls when long
 
 ### Alarms and events
 - Alarm rules → events, tray balloons, phone alarm band

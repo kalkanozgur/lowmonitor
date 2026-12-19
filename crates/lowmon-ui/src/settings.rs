@@ -68,6 +68,7 @@ pub fn load() -> (SettingsForm, Vec<String>) {
         ai_on: tb.ai.enabled,
         ai_mon: block_idx(tb.ai.monitor),
         bubble: tb.ai.bubble,
+        bubble_verbose: tb.ai.bubble_verbose,
         ag_gemini: tb.ai.antigravity_gemini,
         ag_claude_gpt: tb.ai.antigravity_claude_gpt,
         rotate_sec: s(&tb.ai.rotate_sec),
@@ -164,6 +165,12 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
     ch!(tb, ai_on, &["ai", "enabled"], Val::Bool(new.ai_on));
     ch!(tb, ai_mon, &["ai", "monitor"], block(new.ai_mon));
     ch!(tb, bubble, &["ai", "bubble"], Val::Bool(new.bubble));
+    ch!(
+        tb,
+        bubble_verbose,
+        &["ai", "bubble_verbose"],
+        Val::Bool(new.bubble_verbose)
+    );
     let rot = int("rotate_sec", &new.rotate_sec, 2, 300)?;
     ch!(tb, rotate_sec, &["ai", "rotate_sec"], Val::Int(rot));
     ch!(

@@ -1,6 +1,7 @@
 //! `lowmon-hook`: Claude Code hook komutu (ADR-0034). stdin'deki hook JSON'undan yalnız
 //! `hook_event_name`, `session_id`, `tool_name`, proje (`cwd` son parçası) ve güvenli özeti (`detail`,
-//! ADR-0034 eki) çıkarır, tray penceresine `WM_COPYDATA` ile küçük bir JSON olarak iletir ve çıkar.
+//! ADR-0034 eki) ve plan aracının adımlarını (ADR-0067) çıkarır, tray penceresine `WM_COPYDATA` ile
+//! küçük bir JSON olarak iletir ve çıkar.
 //! Komut metni, tam yol, ileti ve araç çıktısı bu süreçten dışarı çıkmaz.
 //! Her zaman sessiz ve çıkış kodu 0: tray kapalıysa da Claude Code bloklanmaz, hata görmez.
 //! Pencere alt sistemi: konsol (conhost) açılmaz; stdin borusu yine okunur.
@@ -16,38 +17,164 @@ const TAIL: usize = 8 * 1024;
 const MAGIC: usize = 0x4C4D_4831;
 const TRAY_CLASS: &str = "LowMonitorTray";
 
-/// `"key"` + `:` + dizgi değerinin ham (kaçışlı) içeriği; ilk geçtiği yer.
+/// Plan (ADR-0067): en çok bu kadar adım; ham adım metni bundan uzunsa boş yer tutucu gider.
+const STEPS_MAX: usize = 20;
+const STEP_RAW_MAX: usize = 120;
+/// Antigravity `arg_keys` (veri toplama, ADR-0067) en çok bu kadar bayt.
+const KEYS_MAX: usize = 200;
+/// Ayrıntısı bilinen Antigravity araçları; diğerlerinin yalnız argüman adları toplanır.
+const AG_KNOWN: [&[u8]; 6] = [
+    b"run_command",
+    b"read_file",
+    b"edit_file",
+    b"write_file",
+    b"invoke_subagent",
+    b"ask_question",
+];
+
+fn skip_ws(doc: &[u8], mut i: usize) -> usize {
+    while doc.get(i).is_some_and(|c| c.is_ascii_whitespace()) {
+        i += 1;
+    }
+    i
+}
+
+/// `"key"` + `:` sonrası değerin başı; ilk geçtiği yer.
 // shortcut: tam JSON ayrıştırma yok (belge 8 KB'ta kesik olabilir). Dizgi içinde tırnak kaçışlı olduğundan
 // `"key":` yalnız nesne anahtarı olabilir; üst düzey alanlar iç içe nesnelerden önce gelir. Claude Code
 // alan sırasını değiştirirse tam ayrıştırıcıya geç.
-fn field<'a>(doc: &'a [u8], key: &str) -> Option<&'a [u8]> {
+fn value_at(doc: &[u8], key: &str) -> Option<usize> {
     let pat = format!("\"{key}\"");
-    let mut at = find(doc, pat.as_bytes())? + pat.len();
-    let skip_ws = |i: &mut usize| {
-        while doc.get(*i).is_some_and(|c| c.is_ascii_whitespace()) {
-            *i += 1;
-        }
-    };
-    skip_ws(&mut at);
-    if doc.get(at) != Some(&b':') {
-        return None;
-    }
-    at += 1;
-    skip_ws(&mut at);
-    if doc.get(at) != Some(&b'"') {
-        return None;
-    }
-    let start = at + 1;
-    let mut i = start;
-    while let Some(&c) = doc.get(i) {
+    let at = skip_ws(doc, find(doc, pat.as_bytes())? + pat.len());
+    (doc.get(at) == Some(&b':')).then(|| skip_ws(doc, at + 1))
+}
+
+/// `doc[i]`'de başlayan değerin bir sonrası: dizgi (kaçışlı), iç içe `{}` / `[]`, ayraca dek skaler.
+/// Belge değer bitmeden biterse `None` (kesik belge).
+fn value_end(doc: &[u8], mut i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    loop {
+        let c = *doc.get(i)?;
         match c {
-            b'\\' => i += 1,
-            b'"' => return Some(&doc[start..i]),
+            b'"' => {
+                i += 1;
+                while *doc.get(i)? != b'"' {
+                    i += if doc[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' | b',' if depth == 0 => return Some(i),
+            b'}' | b']' => depth -= 1,
             _ => {}
         }
         i += 1;
+        if depth == 0 && matches!(c, b'"' | b'}' | b']') {
+            return Some(i);
+        }
     }
-    None
+}
+
+/// `doc[open]`'daki dizi / nesnenin elemanları: (nesnede ham anahtar, dizide boş; değer).
+/// İlk eksik elemanda durur (kesik belge): tamamlananlar döner.
+fn items(doc: &[u8], open: usize) -> Vec<(&[u8], &[u8])> {
+    let obj = doc.get(open) == Some(&b'{');
+    let mut out = Vec::new();
+    let mut i = open + 1;
+    loop {
+        i = skip_ws(doc, i);
+        let mut key: &[u8] = b"";
+        if obj {
+            let Some(end) = value_end(doc, i).filter(|_| doc.get(i) == Some(&b'"')) else {
+                break;
+            };
+            key = &doc[i + 1..end - 1];
+            i = skip_ws(doc, end);
+            if doc.get(i) != Some(&b':') {
+                break;
+            }
+            i = skip_ws(doc, i + 1);
+        }
+        if matches!(doc.get(i), None | Some(b']' | b'}')) {
+            break;
+        }
+        let Some(end) = value_end(doc, i) else { break };
+        out.push((key, &doc[i..end]));
+        i = skip_ws(doc, end);
+        if doc.get(i) != Some(&b',') {
+            break;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `"key"` + `:` + dizgi değerinin ham (kaçışlı) içeriği; ilk geçtiği yer.
+fn field<'a>(doc: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    let at = value_at(doc, key).filter(|&i| doc.get(i) == Some(&b'"'))?;
+    Some(&doc[at + 1..value_end(doc, at)? - 1])
+}
+
+/// Plan aracı (ADR-0067; yalnız `PreToolUse`, `PostToolUse` `advance`'ı ikinci kez uygulamasın):
+/// `update_plan` `items` / `start` / `advance`, `TodoWrite` `todos` → `plan` + `step` (`"N"` 1-tabanlı,
+/// `"0"` sürmekte olan yok, `"+"` sıradaki). Adım metni ham (kaçışlı) gider, `STEP_RAW_MAX`'tan uzunu
+/// boş yer tutucu (kaçış yarıda kesilmesin). `intro`, `scope`, `activeForm` okunmaz.
+fn plan(doc: &[u8], out: &mut Vec<u8>) {
+    let Some(input) = value_at(doc, "tool_input").map(|i| &doc[i..]) else {
+        return;
+    };
+    let list = value_at(input, "items")
+        .or_else(|| value_at(input, "todos"))
+        .filter(|&i| input.get(i) == Some(&b'['));
+    let start = value_at(input, "start")
+        .map(|i| {
+            let n = input[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+            &input[i..i + n]
+        })
+        .filter(|n| (1..=3).contains(&n.len()));
+    if let Some(at) = list {
+        out.extend_from_slice(b"\",\"plan\":[");
+        let mut cur = 0;
+        for (n, (_, item)) in items(input, at).into_iter().take(STEPS_MAX).enumerate() {
+            if n > 0 {
+                out.push(b',');
+            }
+            out.push(b'"');
+            let text = field(item, "content").filter(|t| t.len() <= STEP_RAW_MAX);
+            out.extend_from_slice(text.unwrap_or_default());
+            out.push(b'"');
+            if cur == 0 && field(item, "status") == Some(b"in_progress") {
+                cur = n + 1;
+            }
+        }
+        out.extend_from_slice(format!("],\"step\":\"{cur}").as_bytes());
+    } else if let Some(n) = start {
+        out.extend_from_slice(b"\",\"step\":\"");
+        out.extend_from_slice(n);
+    } else if flag(input, "advance") {
+        out.extend_from_slice(b"\",\"step\":\"+");
+    }
+}
+
+/// Tanınmayan Antigravity aracının `args` anahtar adları (veri toplama, ADR-0067; değerler okunmaz):
+/// yalnız `[A-Za-z0-9_]`, virgülle, en çok `KEYS_MAX` bayt.
+fn arg_keys(tc: &[u8]) -> Vec<u8> {
+    let mut keys = Vec::new();
+    let Some(at) = value_at(tc, "args").filter(|&i| tc.get(i) == Some(&b'{')) else {
+        return keys;
+    };
+    for (k, _) in items(tc, at) {
+        if k.is_empty() || !k.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+            continue;
+        }
+        if keys.len() + usize::from(!keys.is_empty()) + k.len() > KEYS_MAX {
+            break;
+        }
+        if !keys.is_empty() {
+            keys.push(b',');
+        }
+        keys.extend_from_slice(k);
+    }
+    keys
 }
 
 /// Ham (kaçışlı) yolun son parçası: `E:\\p\\lowmonitor` → `lowmonitor`.
@@ -286,6 +413,14 @@ fn ag_message(head: &[u8], tail: &[u8], window: impl FnOnce() -> Option<usize>) 
             out.extend_from_slice(b"\",\"detail\":\"");
             out.extend_from_slice(d);
         }
+        let keys = tc
+            .filter(|_| !AG_KNOWN.contains(&t))
+            .map(arg_keys)
+            .unwrap_or_default();
+        if !keys.is_empty() {
+            out.extend_from_slice(b"\",\"arg_keys\":\"");
+            out.extend_from_slice(&keys);
+        }
     }
     let wants_win = matches!(event, b"Stop" | b"StopFailure")
         || (event == b"PreToolUse" && tool == Some(b"ask_question"))
@@ -353,6 +488,9 @@ fn message(
         if let Some(d) = detail(doc, tool) {
             out.extend_from_slice(b"\",\"detail\":\"");
             out.extend_from_slice(d);
+        }
+        if event == b"PreToolUse" && matches!(tool, b"mcp__ccd_turn__update_plan" | b"TodoWrite") {
+            plan(doc, &mut out);
         }
     }
     if event == b"StopFailure"
@@ -762,6 +900,138 @@ mod tests {
         let sess = br#"{"conversationId":"c1","hookEventName":"SessionStart"}"#;
         let (out, reply) = parse_message(sess, &[], || None, None, None);
         assert!(out.is_none() && reply == Some(b"{}\n".as_slice()));
+    }
+
+    fn plan_doc(event: &str, tool: &str, input: &str) -> String {
+        format!(
+            r#"{{"session_id":"s","hook_event_name":"{event}","tool_name":"{tool}","tool_input":{input},"tool_use_id":"x"}}"#
+        )
+    }
+    const UPDATE_PLAN: &str = "mcp__ccd_turn__update_plan";
+
+    #[test]
+    fn plan_items_and_step() {
+        let input = r#"{"intro":"secret intro","items":[{"content":"Look","status":"completed"},{"content":"Code \"it\"","status":"in_progress"},{"content":"Test","status":"pending"}],"scope":"continuation"}"#;
+        let m = msg(&plan_doc("PreToolUse", UPDATE_PLAN, input)).unwrap();
+        assert_eq!(
+            m,
+            r#"{"hook_event_name":"PreToolUse","session_id":"s","tool_name":"mcp__ccd_turn__update_plan","plan":["Look","Code \"it\"","Test"],"step":"2"}"#
+        );
+        assert!(!m.contains("secret") && !m.contains("continuation"));
+        // PostToolUse planı yeniden yollamaz (advance iki kez uygulanmasın)
+        let post = msg(&plan_doc("PostToolUse", UPDATE_PLAN, input)).unwrap();
+        assert!(
+            !post.contains("plan\":") && !post.contains("step"),
+            "{post}"
+        );
+        let end = |input: &str| msg(&plan_doc("PreToolUse", UPDATE_PLAN, input)).unwrap();
+        assert!(end(r#"{"advance":true}"#).ends_with(r#","step":"+"}"#));
+        assert!(end(r#"{"done":[2],"start":4}"#).ends_with(r#","step":"4"}"#));
+        assert!(!end(r#"{"done":[3]}"#).contains("step"));
+        assert!(!end(r#"{"advance":false}"#).contains("step"));
+        assert!(!end(r#"{"start":"x"}"#).contains("step"));
+        // başka araç: plan okunmaz
+        let other = msg(&plan_doc("PreToolUse", "Bash", input)).unwrap();
+        assert!(!other.contains("plan\":"));
+    }
+
+    #[test]
+    fn todo_write_limits() {
+        let long = "a".repeat(130);
+        let mut todos: Vec<String> = (0..25)
+            .map(|i| {
+                format!(r#"{{"content":"t{i}","status":"pending","activeForm":"secret form"}}"#)
+            })
+            .collect();
+        todos[0] = format!(r#"{{"content":"{long}","status":"completed","activeForm":"x"}}"#);
+        let input = format!(r#"{{"todos":[{}]}}"#, todos.join(","));
+        let m = msg(&plan_doc("PreToolUse", "TodoWrite", &input)).unwrap();
+        let plan = m.split(r#""plan":["#).nth(1).unwrap();
+        let plan = &plan[..plan.find(']').unwrap()];
+        assert_eq!(plan.split(',').count(), STEPS_MAX);
+        assert!(plan.starts_with(r#""","t1""#), "{plan}");
+        assert!(
+            m.ends_with(r#"],"step":"0"}"#) && !m.contains("secret"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn plan_truncated_stays_valid() {
+        let input = r#"{"items":[{"content":"A","status":"in_progress"},{"content":"B","status":"pending"},{"content":"C","status":"pending"}]}"#;
+        let doc = plan_doc("PreToolUse", UPDATE_PLAN, input);
+        for cut in 60..doc.len() {
+            if let Some(m) = message(&doc.as_bytes()[..cut], || None, None, None) {
+                let m = String::from_utf8(m).unwrap();
+                assert!(m.ends_with("\"}"), "{cut}: {m}");
+                if let Some(i) = m.find(r#""plan":["#) {
+                    assert!(m[i..].contains("],\"step\":\""), "{cut}: {m}");
+                }
+            }
+        }
+        let cut = &doc[..doc.find(r#""B""#).unwrap() + 2];
+        assert!(msg(cut).unwrap().ends_with(r#""plan":["A"],"step":"1"}"#));
+    }
+
+    #[test]
+    fn value_walker() {
+        let doc = br#"{"a":"x\"]}","b":[1,{"c":"}"}],"d":true, "e" : 12 }"#;
+        let kv: Vec<(String, String)> = items(doc, 0)
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    String::from_utf8_lossy(k).into(),
+                    String::from_utf8_lossy(v).into(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            kv,
+            [
+                ("a".into(), r#""x\"]}""#.into()),
+                ("b".into(), r#"[1,{"c":"}"}]"#.into()),
+                ("d".into(), "true".into()),
+                ("e".into(), "12 ".into()),
+            ]
+        );
+        assert_eq!(items(b"[]", 0), vec![]);
+        assert_eq!(items(b"{}", 0), vec![]);
+        assert_eq!(items(br#"["a","b"#, 0), vec![(&b""[..], &br#""a""#[..])]);
+        assert_eq!(value_end(br#""abc"#, 0), None);
+        assert_eq!(value_end(br#"{"a":[1,2]}x"#, 0), Some(11));
+        assert_eq!(field(br#"{"k" : "v\"w"}"#, "k"), Some(&br#"v\"w"#[..]));
+    }
+
+    #[test]
+    fn antigravity_unknown_tool_arg_keys() {
+        let doc = br#"{"conversationId":"c1","hookEventName":"PostToolUse","toolCall":{"name":"task_boundary","args":{"TaskName":"Build X","TaskStatus":"Coding","Mode":"EXECUTION","bad-key":"v","Nested":{"Inner":"y"}}}}"#;
+        let (out, _) = parse_message(doc, &[], || None, None, None);
+        let s = String::from_utf8(out.unwrap()).unwrap();
+        assert!(
+            s.contains(r#""arg_keys":"TaskName,TaskStatus,Mode,Nested""#),
+            "{s}"
+        );
+        assert!(
+            !s.contains("Build X")
+                && !s.contains("Coding")
+                && !s.contains("EXECUTION")
+                && !s.contains("Inner")
+        );
+        let known = br#"{"conversationId":"c1","hookEventName":"PostToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"x","toolSummary":"Build"}}}"#;
+        let (out, _) = parse_message(known, &[], || None, None, None);
+        assert!(
+            !String::from_utf8(out.unwrap())
+                .unwrap()
+                .contains("arg_keys")
+        );
+        // anahtar sınırı
+        let many: Vec<String> = (0..40).map(|i| format!(r#""Key{i:02}":1"#)).collect();
+        let big = format!(
+            r#"{{"conversationId":"c1","hookEventName":"PostToolUse","toolCall":{{"name":"x","args":{{{}}}}}}}"#,
+            many.join(",")
+        );
+        let keys = arg_keys(&big.as_bytes()[big.find("\"toolCall\"").unwrap()..]);
+        assert!(keys.len() <= KEYS_MAX && keys.starts_with(b"Key00,Key01"));
     }
 
     #[test]
