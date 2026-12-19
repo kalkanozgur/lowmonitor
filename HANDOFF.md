@@ -98,6 +98,7 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 ## Yapılacaklar
 > Bilgisayardan o an yapılabilecek proje işleri. Kullanıcının sonra yapacağı işler → Todoist (`todoist-add`). Proje kökünde `TODO.md` yok.
 
+- [ ] **AI balonu ayrıntılı görünüm (kullanıcı, 2026-12-19, dal `feat/ai-bubble-verbose`, ADR-0067 taslak):** "Düşünüyor…" yerine plan adımı (`n/m` + metin) ve son araç ayrıntısı, animasyonlu; `[ai] bubble = compact|verbose`. Önce ADR açık soruları kullanıcıyla kapanacak, sonra kod.
 - [ ] **Sonraki sürüm (kullanıcı, 2026-11-19): tek exe kurulum.** `install.ps1` + elle build yerine tek kurulum exe'si (GitHub Release'e eklenir): (aşağıdaki v1.1.0 maddesine göre tek setup exe yapıldı — doğrulanmadı)
   - Modül listesi, her biri kısa açıklamalı ve **varsayılan seçili**: servis (`lowmon-svc`), arayüz (`lowmon-ui`), LAN API (`lowmon-net`), Claude Code hook (`lowmon-hook`), `lwm-dump`, telefon firewall kuralı (TCP deck + UDP 47811)
   - **Tray + taskbar zorunlu** (seçimden çıkarılamaz, gri işaretli)
@@ -161,7 +162,7 @@ Bkz. en üstteki "Devir (2026-12-14)" > Sıradaki 3 adım. Ayrıca: v1.6.0 PawnI
 
 ## Kritik dosyalar
 - `CLAUDE.md` — kurallar · "Yapılacaklar" (bu dosya) — milestone durumu · `docs/spesifikasyon.md` — spek
-- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0065)
+- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0067 taslak)
 - `crates/lowmon-ai/src/antigravity.rs` — Gemini kotası (yerel RPC + `agy usage` yedeği) · `crates/lowmon-tray/src/ai.rs` — taskbar AI işçisi/blokları · `crates/lowmon-ui/src/aitab.rs` — AI sekmesi
 - `crates/lowmon-proto/src/proto.rs` — pipe protokolü (`PROTO` sürümü) · `lowdeck-proto` (LowDeck repo, git `rev`) — telefon protokolü
 - `crates/lowmon-tray/src/main.rs` (menü, IP izleme), `crates/lowmon-tray/src/sys.rs` (sensörler, sıcaklık alarmı), `crates/lowmon-deck/src/lib.rs` (hub, dinleyiciler, keşif)
