@@ -1,27 +1,30 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-15 · **Güncelleyen:** Antigravity orchestrator · **Kaynak durumu:** main `172ae57` + `v1.6.1` (PR #122, #123, #125; ADR-0064..0066)
+**Güncelleme:** 2026-12-20 · **Güncelleyen:** Claude Code (claude-opus-5-5) · **Kaynak durumu:** dal `feat/ai-bubble-verbose` (main `v1.6.1` üstü; ADR-0067, ADR-0068)
 
-## Devir (2026-12-15) — `v1.6.1`
-**Durum:** Antigravity kotası, simgesi, 4-renk çalışma dalgası, etkinlik balonu ve `lowmon-hook` düzeltmesi (`PR #122`, `#123`, `#125`) `main`'de; sürüm `1.6.1` olarak etiketleniyor (CHANGELOG `[1.6.1] - 2026-12-15`, Cargo `1.6.1`).
-- Gemini CLI eskidi → kapsam dışı; kullanıcı Antigravity CLI'yi (`agy`, `%LOCALAPPDATA%\agy\bin\agy.exe`) kullanıyor.
+## Devir (2026-12-20) — AI balonu: ADR-0067 Faz 1 bitti, ADR-0068 Kabul
+**Durum:** Ayrıntılı balon (plan adımı `n/m` + metin, son araç, daktilo + kayan yazı, `[ai] bubble_verbose`) kodlandı; fmt / clippy / 316 test temiz; kullanıcı dev tray'le ekranda denedi, beğendi → PR. ADR-0068 (alt ajanlar, fareyle açılan oturum paneli, dönen nokta, ayrı "AI balonu" ayar grubu) Kabul; kod yok.
+- Kullanıcının PC'sinde dev tray (`target\release\lowmon-tray.exe`) çalışıyor; Claude Code hook'ları `target\release\lowmon-hook.exe`'ye kurulu; `taskbar.toml`'da `bubble_verbose = true`.
+- Gemini CLI kapsam dışı; kullanıcı Antigravity CLI (`agy`) kullanıyor. LowDeck (telefon) kullanılmıyor (2026-12-19).
 
 **Açık sorun**
-- `agy usage` 20 sn zaman aşımında öldürülürse açtığı `language_server` yetim kalabilir (gözlenmedi).
-- Antigravity kapanınca Gemini havuzları "eski" işaretiyle tutulmuyor, yer tutucuya (`S — / W —`) dönüyor; RPC / agy hatası her turda loglanıyor (log şişmesi olası).
+- ADR-0067 CPU ölçümü (ayrıntılı açık / kapalı, ms/s) yapılmadı.
+- `TaskCreate` / `TaskUpdate` plan araçları okunmuyor (yalnız `update_plan`, `TodoWrite`).
+- Kurulu v1.6.1'e dönüşte `taskbar.toml`'dan `bubble_verbose` silinmeli (`deny_unknown_fields` → taskbar ayarları varsayılana döner); hook'lar kurulu tray menüsünden yeniden kurulmalı.
+- v1.6.1'den kalan: `agy usage` zaman aşımında yetim `language_server` (gözlenmedi); Antigravity kapanınca Gemini havuzu yer tutucuya dönüyor, RPC / agy hatası her turda loglanıyor.
 - Takip edilmeyen yerel dosyalar (`claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md`, `docs/olcumler/2026-11-*.csv`, `scripts/soak.csv`) commit'e girmemeli (`git add -A` yok).
 
 **Açık sorular**
-- lowmonitor `CLAUDE.md`'deki "Merge kullanıcı onayıyla" satırı genel kurala (CI yeşil + çakışma yok → sormadan squash merge, claude-rules 2026-12-14) uyarlansın mı? Kullanıcı 2026-12-14: "şimdilik hayır" → bu projede merge onaylı.
+- lowmonitor `CLAUDE.md`'deki "Merge kullanıcı onayıyla" satırı genel kurala uyarlansın mı? Kullanıcı 2026-12-14: "şimdilik hayır" → bu projede merge onaylı.
 
 **Sıradaki 3 adım**
-1. Canlı doğrulama: `v1.6.1` kurulumuyla `agy` açık/kapalı geçişi ve Antigravity `ask_question` balonunun elle denenmesi
-2. Gemini havuzlarını Antigravity kapanışında "eski" işaretiyle tutma ve tekrarlanan RPC/agy hata logunu tekilleştirme
-3. Codex 64×64 logo maskesi (`crates/lowmon-taskbar/src/*.a8`) ya da v1.6.0 PawnIO CPU °C kurulum doğrulaması + 24 saat soak / bellek ölçümü
+1. ADR-0068 Faz 0: hook `Agent` / `Task` / `SubagentStop` yüklerinin alan adlarını yollar, tray log'a yazar; kullanıcı paralel alt ajanlı bir oturum çalıştırır; kimlik alanı ADR-0068'e ek olarak yazılır
+2. ADR-0068 Faz 1 → 2 → 3: alt ajan modeli + `bubble_agents` + Ayarlar "AI balonu" grubu → oturum paneli → dönen nokta
+3. ADR-0067 CPU ölçümü (`docs/olcumler/`); v1.6.1 açıkları (agy canlı doğrulama, Gemini havuzu "eski" işareti, Codex logo maskesi, PawnIO doğrulaması)
 
 **Orchestrator için kurallar (özet; tam metin `CLAUDE.md` + `CLAUDE-RULES.md`)**
 - Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). Merge yalnız kullanıcı onayıyla.
 - Push öncesi `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace`.
-- Spekten sapma → önce ADR (`docs/kararlar/ADR-XXXX-<konu>.md`, son: ADR-0065), sonra spek; her anlamlı değişiklikte devlog + CHANGELOG; README EN/TR birlikte.
+- Spekten sapma → önce ADR (`docs/kararlar/ADR-XXXX-<konu>.md`, son: ADR-0068), sonra spek; her anlamlı değişiklikte devlog + CHANGELOG; README EN/TR birlikte.
 - Yasak: tokio/async runtime, PDH (istisna ADR-0033), WMI, .NET, WebView. Yeni bağımlılık → boyut + gerekçe + onay.
 - Satır sonu: depo CRLF (`* text=auto`); LF yazılan dosyalar git'te uyarı verir, içerik değişmez.
 - UAC / kurulum adımından önce kullanıcıya haber; kurucu `explorer.exe` ile açılır, pencereye ajan tıklamaz.
@@ -98,7 +101,7 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 ## Yapılacaklar
 > Bilgisayardan o an yapılabilecek proje işleri. Kullanıcının sonra yapacağı işler → Todoist (`todoist-add`). Proje kökünde `TODO.md` yok.
 
-- [ ] **AI balonu ayrıntılı görünüm (kullanıcı, 2026-12-19, dal `feat/ai-bubble-verbose`, ADR-0067 taslak):** "Düşünüyor…" yerine plan adımı (`n/m` + metin) ve son araç ayrıntısı, animasyonlu; `[ai] bubble = compact|verbose`. Önce ADR açık soruları kullanıcıyla kapanacak, sonra kod.
+- [~] **AI balonu (kullanıcı, 2026-12-19, dal `feat/ai-bubble-verbose`):** ADR-0067 Faz 1 (ayrıntılı balon) ✅ ekranda denendi, CPU ölçümü bekliyor; ADR-0068 (alt ajanlar, oturum paneli, dönen nokta, "AI balonu" ayar grubu) Kabul, Faz 0'dan başlanacak.
 - [ ] **Sonraki sürüm (kullanıcı, 2026-11-19): tek exe kurulum.** `install.ps1` + elle build yerine tek kurulum exe'si (GitHub Release'e eklenir): (aşağıdaki v1.1.0 maddesine göre tek setup exe yapıldı — doğrulanmadı)
   - Modül listesi, her biri kısa açıklamalı ve **varsayılan seçili**: servis (`lowmon-svc`), arayüz (`lowmon-ui`), LAN API (`lowmon-net`), Claude Code hook (`lowmon-hook`), `lwm-dump`, telefon firewall kuralı (TCP deck + UDP 47811)
   - **Tray + taskbar zorunlu** (seçimden çıkarılamaz, gri işaretli)
@@ -162,7 +165,7 @@ Bkz. en üstteki "Devir (2026-12-14)" > Sıradaki 3 adım. Ayrıca: v1.6.0 PawnI
 
 ## Kritik dosyalar
 - `CLAUDE.md` — kurallar · "Yapılacaklar" (bu dosya) — milestone durumu · `docs/spesifikasyon.md` — spek
-- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0067 taslak)
+- `docs/devlog/2026-12.md` — gelişim günlüğü · `docs/kararlar/ADR-*.md` — kararlar (son: ADR-0068)
 - `crates/lowmon-ai/src/antigravity.rs` — Gemini kotası (yerel RPC + `agy usage` yedeği) · `crates/lowmon-tray/src/ai.rs` — taskbar AI işçisi/blokları · `crates/lowmon-ui/src/aitab.rs` — AI sekmesi
 - `crates/lowmon-proto/src/proto.rs` — pipe protokolü (`PROTO` sürümü) · `lowdeck-proto` (LowDeck repo, git `rev`) — telefon protokolü
 - `crates/lowmon-tray/src/main.rs` (menü, IP izleme), `crates/lowmon-tray/src/sys.rs` (sensörler, sıcaklık alarmı), `crates/lowmon-deck/src/lib.rs` (hub, dinleyiciler, keşif)
