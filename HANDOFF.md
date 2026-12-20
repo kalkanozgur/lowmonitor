@@ -1,6 +1,12 @@
 # HANDOFF — LowMonitor
 **Güncelleme:** 2026-12-20 · **Güncelleyen:** Claude Code (claude-opus-5-5) · **Kaynak durumu:** dal `feat/ai-bubble-verbose` (main `v1.6.1` üstü; ADR-0067, ADR-0068)
 
+## Devir (2026-12-20) — widget-sync (dal `feat/widget-sync`)
+**Durum:** `scripts/widget-sync/widget_sync.py` tüm `E:\Documents\Projects` HANDOFF'larının açık maddelerini (proje başına ≤ 3) Todoist `HANDOFF` projesine yazar (repo başına bir görev); Claude Android widget'ı Todoist'i connector'dan okur → Claude tokenı yok. Görev Zamanlayıcı `LowMonitor widget-sync` (30 dk) + global hook (`PostToolUse` HANDOFF.md düzenlemesi, `SessionEnd`).
+- Hook ve görev betiği ana checkout yolundan çağırır: dal merge edilmeden ana checkout başka dala geçerse betik bulunamaz (hook sessiz, görev hata).
+- Açık: widget telefonda yapılmadı (Claude Android'de android-widget-builder: "Todoist görevlerim + HANDOFF projesi"); `lowmonitor-msix-fix` kopya klasörü listede (atlansın mı?); bu dosyanın üstündeki **kalın** başlıklar (ör. "Açık sorun") başlık sayılmıyor → lowmonitor için eski "Açık sorun / blokaj" maddeleri görünüyor.
+- Sonra: exe'ye geçiş (PyInstaller vb., kullanıcı onayı).
+
 ## Devir (2026-12-20) — AI balonu: ADR-0067 Faz 1 bitti, ADR-0068 Kabul
 **Durum:** Ayrıntılı balon (plan adımı `n/m` + metin, son araç, daktilo + kayan yazı, `[ai] bubble_verbose`) kodlandı; fmt / clippy / 316 test temiz; kullanıcı dev tray'le ekranda denedi, beğendi → PR. ADR-0068 (alt ajanlar, fareyle açılan oturum paneli, dönen nokta, ayrı "AI balonu" ayar grubu) Kabul; kod yok.
 - Kullanıcının PC'sinde dev tray (`target\release\lowmon-tray.exe`) çalışıyor; Claude Code hook'ları `target\release\lowmon-hook.exe`'ye kurulu; `taskbar.toml`'da `bubble_verbose = true`.
@@ -14,7 +20,6 @@
 - Takip edilmeyen yerel dosyalar (`claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md`, `docs/olcumler/2026-11-*.csv`, `scripts/soak.csv`) commit'e girmemeli (`git add -A` yok).
 
 **Açık sorular**
-- lowmonitor `CLAUDE.md`'deki "Merge kullanıcı onayıyla" satırı genel kurala uyarlansın mı? Kullanıcı 2026-12-14: "şimdilik hayır" → bu projede merge onaylı.
 
 **Sıradaki 3 adım**
 1. ADR-0068 Faz 0: hook `Agent` / `Task` / `SubagentStop` yüklerinin alan adlarını yollar, tray log'a yazar; kullanıcı paralel alt ajanlı bir oturum çalıştırır; kimlik alanı ADR-0068'e ek olarak yazılır
@@ -22,7 +27,7 @@
 3. ADR-0067 CPU ölçümü (`docs/olcumler/`); v1.6.1 açıkları (agy canlı doğrulama, Gemini havuzu "eski" işareti, Codex logo maskesi, PawnIO doğrulaması)
 
 **Orchestrator için kurallar (özet; tam metin `CLAUDE.md` + `CLAUDE-RULES.md`)**
-- Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). Merge yalnız kullanıcı onayıyla.
+- Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). PR'lar otomatik merge (`--auto --squash`, zorunlu CI: `check` + `deny`; 2026-12-20).
 - Push öncesi `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace`.
 - Spekten sapma → önce ADR (`docs/kararlar/ADR-XXXX-<konu>.md`, son: ADR-0068), sonra spek; her anlamlı değişiklikte devlog + CHANGELOG; README EN/TR birlikte.
 - Yasak: tokio/async runtime, PDH (istisna ADR-0033), WMI, .NET, WebView. Yeni bağımlılık → boyut + gerekçe + onay.

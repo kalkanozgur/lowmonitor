@@ -21,7 +21,7 @@ Modül kuralları: @docs/rules/research.md @docs/rules/rust.md @docs/rules/power
 - Değişiklik akışı (ADR-0021): dal → push → PR → **squash merge**. main'e doğrudan push yok (pre-push hook reddeder).
   - PR başlığı Conventional Commits formatında; squash commit'in başlığı olur.
   - PR açıklaması: ne değişti, lokal test sonucu (`cargo test --workspace` özeti), açık kalanlar.
-  - Merge kullanıcı onayıyla (`gh pr merge --squash`); dal merge sonrası silinir.
+  - Otomatik merge (kullanıcı, 2026-12-20): PR açılınca `gh pr merge --auto --squash --delete-branch`; `main-pr-only` ruleset'i `check` + `deny` CI kontrollerini zorunlu tutar, yeşil olunca GitHub merge eder. Kırmızı CI / çakışma → kullanıcıya sor.
 - Sürümleme: SemVer, `vMAJOR.MINOR.PATCH` git tag; tag öncesi CHANGELOG güncellenir.
 
 ## Ar-Ge / ölçüm
