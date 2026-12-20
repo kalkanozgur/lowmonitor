@@ -22,3 +22,12 @@
   - Ayrı bir "etkinlik" penceresi / `lowmon-ui` sekmesi: taskbar'dan uzak, bir tık fazla.
 - **Varsayımlar (kullanıcı belirtmedi):** alt ajan ayrıntısı varsayılanı `list`; panel fareyle açılır, tıkla açma yok; "AI balonu" grubu Taskbar göstergeleri kategorisi içinde ayrı grup.
 - **Sonuç:** Kullanıcı arka planda çalışan alt ajanları ve tüm oturumları taskbar'dan tek fare hareketiyle görür; ek bağımlılık ve ek token yok. Bağımlılık: ADR-0067 Faz 1 (ayrıntılı balon, kare zamanlaması; 2026-12-20 elle denendi, CPU ölçümü bekliyor). Uygulama sırası Faz 0 → 1 → 2 → 3.
+
+## Faz 0 eki (2026-12-20) — `deck.log` canlı doğrulama
+Kaynak: `%APPDATA%\LowMonitor\deck.log` (`2026-12-20 13:30`, `feat/ai-bubble-agents-probe` `b97e433`):
+- **`PreToolUse:Agent`:** `session_id, transcript_path, cwd, scratchpad_dir, prompt_id, permission_mode, effort, model, context_window, hook_event_name, tool_name, tool_input, tool_use_id`
+- **`PostToolUse:Agent`:** aynı alanlar + `tool_response, duration_ms`
+- **Karar:** Paralel alt ajan eşlemesi **`tool_use_id`** ile yapılır; `PostToolUse:Agent` ayrıca `duration_ms` taşır.
+- **`SubagentStop`:** Log'da görülmedi; `crates/lowmon-ai/src/hooks.rs` `EVENTS` listesinde `SubagentStop` yok.
+- **Hâlâ doğrulanmadı:** Alt ajan içindeki normal araç çağrılarında (`Read`/`Grep`/`Bash`) `agent_id` / `agent_type` alanı var mı (mevcut prob yalnız `Agent`/`Task`/`SubagentStop` okuyor). Yoksa `bubble_agents = "steps"` Faz 1'de `list` gibi davranır.
+- **Ek gözlem (ADR-0067 Faz 2, Antigravity):** `deck.log`'da `update_focus` ve `update_steps` tetikleniyor, ancak tüm bilinmeyen Antigravity araçlarında `arg_keys` `[]` döndü (`lowmon-hook` sabit `toolCall.args` arıyor). Kesin şema için `toolCall` üst düzey anahtar adı probu gerekecek.
