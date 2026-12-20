@@ -23,13 +23,14 @@ const STEP_RAW_MAX: usize = 120;
 /// Antigravity `arg_keys` (veri toplama, ADR-0067) en çok bu kadar bayt.
 const KEYS_MAX: usize = 200;
 /// Ayrıntısı bilinen Antigravity araçları; diğerlerinin yalnız argüman adları toplanır.
-const AG_KNOWN: [&[u8]; 6] = [
+const AG_KNOWN: [&[u8]; 7] = [
     b"run_command",
     b"read_file",
     b"edit_file",
     b"write_file",
     b"invoke_subagent",
     b"ask_question",
+    b"update_focus",
 ];
 
 fn skip_ws(doc: &[u8], mut i: usize) -> usize {
@@ -302,6 +303,7 @@ fn ag_detail<'a>(tc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
         b"run_command" => field(tc, "toolSummary")?,
         b"read_file" | b"edit_file" | b"write_file" => last_part(field(tc, "Path")?),
         b"invoke_subagent" => field(tc, "Role")?,
+        b"update_focus" => field(tc, "focus")?,
         _ => return None,
     };
     (!v.is_empty() && v.len() <= MAX_RAW).then_some(v)
@@ -490,6 +492,14 @@ fn parse_message(
     (None, None)
 }
 
+/// `tool_use_id` biçim denetimi (ADR-0068 Faz 1): yalnız `[A-Za-z0-9_-]`, 1..=64 bayt.
+fn valid_tool_id(id: &[u8]) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .iter()
+            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
 /// `window`: `wants_window` olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
 /// `host`: Claude masaüstü oturum kimliği (`host_session`), `org`: oturumun org'u; aynı olaylarda.
@@ -519,6 +529,15 @@ fn message(
         }
         if event == b"PreToolUse" && matches!(tool, b"mcp__ccd_turn__update_plan" | b"TodoWrite") {
             plan(doc, &mut out);
+        }
+        if matches!(
+            event,
+            b"PreToolUse" | b"PostToolUse" | b"PostToolUseFailure"
+        ) && matches!(tool, b"Agent" | b"Task")
+            && let Some(id) = field(doc, "tool_use_id").filter(|id| valid_tool_id(id))
+        {
+            out.extend_from_slice(b"\",\"tool_use_id\":\"");
+            out.extend_from_slice(id);
         }
     }
     let probe_keys = event == b"SubagentStop"
@@ -1109,6 +1128,13 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_update_focus_emits_detail() {
+        let doc = br#"{"toolCall":{"id":"t2","name":"update_focus","args":{"focus":"Running unit tests"}},"conversationId":"c1","hookEventName":"PostToolUse"}"#;
+        let out = String::from_utf8(ag_message(doc, b"", || None).unwrap()).unwrap();
+        assert!(out.contains(r#""detail":"Running unit tests""#), "{out}");
+    }
+
+    #[test]
     fn claude_subagent_and_agent_id_report_root_keys() {
         let pre = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Agent","tool_use_id":"u1","tool_input":{"description":"scan","prompt":"secret"}}"#;
         let out = String::from_utf8(message(pre, || None, None, None).unwrap()).unwrap();
@@ -1118,7 +1144,8 @@ mod tests {
             ),
             "{out}"
         );
-        assert!(!out.contains("secret") && !out.contains("u1"));
+        assert!(out.contains(r#""tool_use_id":"u1""#), "{out}");
+        assert!(!out.contains("secret"));
 
         let nested = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Read","agent_id":"a1","tool_input":{"file_path":"x.rs"}}"#;
         let out = String::from_utf8(message(nested, || None, None, None).unwrap()).unwrap();

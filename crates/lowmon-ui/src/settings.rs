@@ -8,7 +8,9 @@ pub use lowmon_deck::tomlw::{Val, apply, write};
 
 use crate::SettingsForm;
 use lowmon_ai::{Auth, text::Lang};
-use lowmon_taskbar::Monitor;
+use lowmon_taskbar::{BubbleAgents, Monitor};
+
+const AGENTS: [BubbleAgents; 3] = [BubbleAgents::List, BubbleAgents::Steps, BubbleAgents::Count];
 
 const MONS: [Monitor; 4] = [
     Monitor::Primary,
@@ -69,6 +71,10 @@ pub fn load() -> (SettingsForm, Vec<String>) {
         ai_mon: block_idx(tb.ai.monitor),
         bubble: tb.ai.bubble,
         bubble_verbose: tb.ai.bubble_verbose,
+        bubble_agents: AGENTS
+            .iter()
+            .position(|a| *a == tb.ai.bubble_agents)
+            .unwrap_or(0) as i32,
         ag_gemini: tb.ai.antigravity_gemini,
         ag_claude_gpt: tb.ai.antigravity_claude_gpt,
         rotate_sec: s(&tb.ai.rotate_sec),
@@ -170,6 +176,16 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         bubble_verbose,
         &["ai", "bubble_verbose"],
         Val::Bool(new.bubble_verbose)
+    );
+    ch!(
+        tb,
+        bubble_agents,
+        &["ai", "bubble_agents"],
+        Val::Str(
+            AGENTS[new.bubble_agents.clamp(0, 2) as usize]
+                .as_str()
+                .into()
+        )
     );
     let rot = int("rotate_sec", &new.rotate_sec, 2, 300)?;
     ch!(tb, rotate_sec, &["ai", "rotate_sec"], Val::Int(rot));
