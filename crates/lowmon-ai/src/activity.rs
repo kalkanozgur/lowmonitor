@@ -59,6 +59,8 @@ pub enum Hook {
     Stop,
     /// Tur API hatasıyla bitti (`Stop` yerine gelir)
     StopFailure,
+    /// Alt ajan durdu (ADR-0068 Faz 0: şimdilik yalnız alan adı log'u için)
+    SubagentStop,
     SessionEnd,
 }
 
@@ -135,6 +137,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         "Notification" => Hook::Notification,
         "Stop" => Hook::Stop,
         "StopFailure" => Hook::StopFailure,
+        "SubagentStop" => Hook::SubagentStop,
         "SessionEnd" => Hook::SessionEnd,
         _ => return None,
     };
@@ -347,6 +350,7 @@ impl Activity {
             Hook::Stop => (Kind::Done, Label::Done),
             Hook::StopFailure => (Kind::Error, Label::ApiError),
             Hook::PostToolUseFailure => (Kind::Error, Label::ToolFailed(tool_label(&ev.tool))),
+            Hook::SubagentStop => return,
         };
         let detail = if matches!(
             label,
@@ -798,7 +802,7 @@ mod tests {
         assert_eq!(parse_hook(doc), Some(ev("s", Hook::Stop, "")));
         // bilinmeyen olay, eksik / boş oturum, bozuk JSON → yok sayılır
         assert_eq!(
-            parse_hook(br#"{"hook_event_name":"SubagentStop","session_id":"s"}"#),
+            parse_hook(br#"{"hook_event_name":"UnknownEvent","session_id":"s"}"#),
             None
         );
         assert_eq!(parse_hook(br#"{"hook_event_name":"Stop"}"#), None);
