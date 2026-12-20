@@ -80,6 +80,8 @@ thread_local! {
     static STEP_SEEN: RefCell<Option<(usize, usize, String)>> = const { RefCell::new(None) };
     /// Log'a yazılmış Antigravity araç adları (veri toplama, ADR-0067; süreç başına bir kez)
     static AG_TOOLS: RefCell<std::collections::HashSet<String>> = RefCell::default();
+    /// Log'a yazılmış Claude alt ajan olay türleri (veri toplama, ADR-0068 Faz 0; süreç başına bir kez)
+    static CLAUDE_PROBE: RefCell<std::collections::HashSet<String>> = RefCell::default();
     /// `[ai] providers` / `mode` (ADR-0046); `start` sonrası boş olmaz (Claude'a düşer)
     static PROVIDERS: RefCell<Vec<Provider>> = const { RefCell::new(Vec::new()) };
     static MODE: std::cell::Cell<AiMode> = const { std::cell::Cell::new(AiMode::Side) };
@@ -411,6 +413,20 @@ pub fn drain_hooks() {
                         r.set_account(&ev.org);
                     }
                 });
+            }
+            if !ev.arg_keys.is_empty() {
+                let tag = if ev.tool.is_empty() {
+                    format!("{:?}", ev.hook)
+                } else {
+                    format!("{:?}:{}", ev.hook, ev.tool)
+                };
+                if CLAUDE_PROBE.with_borrow_mut(|s| s.insert(tag.clone())) {
+                    // ADR-0068 Faz 0: yalnız olay türü ve üst düzey alan adları (değer yok)
+                    log(&format!(
+                        "claude alt-ajan alanları: {} [{}]",
+                        tag, ev.arg_keys
+                    ));
+                }
             }
         } else if !ev.tool.is_empty() && AG_TOOLS.with_borrow_mut(|t| t.insert(ev.tool.clone())) {
             // ADR-0067 Faz 2 için: yalnız araç adı ve argüman adları (değer yok)
@@ -1886,6 +1902,7 @@ mod tests {
             plan: None,
             step: None,
             arg_keys: String::new(),
+            tool_use_id: String::new(),
         };
         LABELS.set(vec!["personal".into(), "work".into()]);
         ORG_LABELS.set([("o-work".to_string(), "work".to_string())].into());

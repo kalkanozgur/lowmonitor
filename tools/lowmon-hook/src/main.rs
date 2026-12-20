@@ -23,13 +23,14 @@ const STEP_RAW_MAX: usize = 120;
 /// Antigravity `arg_keys` (veri toplama, ADR-0067) en çok bu kadar bayt.
 const KEYS_MAX: usize = 200;
 /// Ayrıntısı bilinen Antigravity araçları; diğerlerinin yalnız argüman adları toplanır.
-const AG_KNOWN: [&[u8]; 6] = [
+const AG_KNOWN: [&[u8]; 7] = [
     b"run_command",
     b"read_file",
     b"edit_file",
     b"write_file",
     b"invoke_subagent",
     b"ask_question",
+    b"update_focus",
 ];
 
 fn skip_ws(doc: &[u8], mut i: usize) -> usize {
@@ -155,14 +156,11 @@ fn plan(doc: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Tanınmayan Antigravity aracının `args` anahtar adları (veri toplama, ADR-0067; değerler okunmaz):
+/// Nesnenin üst düzey anahtar adları (değerler okunmaz):
 /// yalnız `[A-Za-z0-9_]`, virgülle, en çok `KEYS_MAX` bayt.
-fn arg_keys(tc: &[u8]) -> Vec<u8> {
+fn obj_keys(doc: &[u8], at: usize) -> Vec<u8> {
     let mut keys = Vec::new();
-    let Some(at) = value_at(tc, "args").filter(|&i| tc.get(i) == Some(&b'{')) else {
-        return keys;
-    };
-    for (k, _) in items(tc, at) {
+    for (k, _) in items(doc, at) {
         if k.is_empty() || !k.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
             continue;
         }
@@ -175,6 +173,37 @@ fn arg_keys(tc: &[u8]) -> Vec<u8> {
         keys.extend_from_slice(k);
     }
     keys
+}
+
+/// Tanınmayan Antigravity aracının `args` anahtar adları (veri toplama, ADR-0067; değerler okunmaz).
+/// `args` nesnesi yoksa/boşsa `toolCall` kök anahtarlarını `tc:` önekiyle döner (ADR-0067 Faz 2 probu).
+fn arg_keys(tc: &[u8]) -> Vec<u8> {
+    if let Some(at) = value_at(tc, "args").filter(|&i| tc.get(i) == Some(&b'{')) {
+        let keys = obj_keys(tc, at);
+        if !keys.is_empty() {
+            return keys;
+        }
+    }
+    let Some(at) = find(tc, b"{").filter(|&i| i < 32) else {
+        return Vec::new();
+    };
+    let raw = obj_keys(tc, at);
+    if raw.is_empty() {
+        return raw;
+    }
+    let mut out = Vec::with_capacity(3 + raw.len().min(KEYS_MAX - 3));
+    out.extend_from_slice(b"tc:");
+    out.extend_from_slice(&raw[..raw.len().min(KEYS_MAX - 3)]);
+    out
+}
+
+/// Claude alt ajan olaylarının üst düzey anahtar adları (veri toplama, ADR-0068 Faz 0; değerler okunmaz).
+fn root_keys(doc: &[u8]) -> Vec<u8> {
+    doc.iter()
+        .position(|c| !c.is_ascii_whitespace())
+        .filter(|&i| doc.get(i) == Some(&b'{'))
+        .map(|i| obj_keys(doc, i))
+        .unwrap_or_default()
 }
 
 /// Ham (kaçışlı) yolun son parçası: `E:\\p\\lowmonitor` → `lowmonitor`.
@@ -274,6 +303,7 @@ fn ag_detail<'a>(tc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
         b"run_command" => field(tc, "toolSummary")?,
         b"read_file" | b"edit_file" | b"write_file" => last_part(field(tc, "Path")?),
         b"invoke_subagent" => field(tc, "Role")?,
+        b"update_focus" => field(tc, "focus")?,
         _ => return None,
     };
     (!v.is_empty() && v.len() <= MAX_RAW).then_some(v)
@@ -462,6 +492,14 @@ fn parse_message(
     (None, None)
 }
 
+/// `tool_use_id` biçim denetimi (ADR-0068 Faz 1): yalnız `[A-Za-z0-9_-]`, 1..=64 bayt.
+fn valid_tool_id(id: &[u8]) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .iter()
+            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
 /// `window`: `wants_window` olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
 /// `host`: Claude masaüstü oturum kimliği (`host_session`), `org`: oturumun org'u; aynı olaylarda.
@@ -491,6 +529,27 @@ fn message(
         }
         if event == b"PreToolUse" && matches!(tool, b"mcp__ccd_turn__update_plan" | b"TodoWrite") {
             plan(doc, &mut out);
+        }
+        if matches!(
+            event,
+            b"PreToolUse" | b"PostToolUse" | b"PostToolUseFailure"
+        ) && matches!(tool, b"Agent" | b"Task")
+            && let Some(id) = field(doc, "tool_use_id").filter(|id| valid_tool_id(id))
+        {
+            out.extend_from_slice(b"\",\"tool_use_id\":\"");
+            out.extend_from_slice(id);
+        }
+    }
+    let probe_keys = event == b"SubagentStop"
+        || (matches!(event, b"PreToolUse" | b"PostToolUse")
+            && matches!(tool, Some(b"Agent" | b"Task")))
+        || (event == b"PreToolUse"
+            && (value_at(doc, "agent_id").is_some() || value_at(doc, "agent_type").is_some()));
+    if probe_keys {
+        let keys = root_keys(doc);
+        if !keys.is_empty() {
+            out.extend_from_slice(b"\",\"arg_keys\":\"");
+            out.extend_from_slice(&keys);
         }
     }
     if event == b"StopFailure"
@@ -1056,5 +1115,50 @@ mod tests {
                 && s.contains(r#""detail":"big.rs""#),
             "{s}"
         );
+    }
+
+    #[test]
+    fn antigravity_toolcall_keys_fallback_when_no_args() {
+        let doc = br#"{"toolCall":{"id":"t1","name":"update_steps","arguments":{"steps":[]}},"conversationId":"c1","hookEventName":"PostToolUse"}"#;
+        let out = String::from_utf8(ag_message(doc, b"", || None).unwrap()).unwrap();
+        assert!(
+            out.contains(r#""arg_keys":"tc:id,name,arguments""#),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn antigravity_update_focus_emits_detail() {
+        let doc = br#"{"toolCall":{"id":"t2","name":"update_focus","args":{"focus":"Running unit tests"}},"conversationId":"c1","hookEventName":"PostToolUse"}"#;
+        let out = String::from_utf8(ag_message(doc, b"", || None).unwrap()).unwrap();
+        assert!(out.contains(r#""detail":"Running unit tests""#), "{out}");
+    }
+
+    #[test]
+    fn claude_subagent_and_agent_id_report_root_keys() {
+        let pre = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Agent","tool_use_id":"u1","tool_input":{"description":"scan","prompt":"secret"}}"#;
+        let out = String::from_utf8(message(pre, || None, None, None).unwrap()).unwrap();
+        assert!(
+            out.contains(
+                r#""arg_keys":"hook_event_name,session_id,tool_name,tool_use_id,tool_input""#
+            ),
+            "{out}"
+        );
+        assert!(out.contains(r#""tool_use_id":"u1""#), "{out}");
+        assert!(!out.contains("secret"));
+
+        let nested = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Read","agent_id":"a1","tool_input":{"file_path":"x.rs"}}"#;
+        let out = String::from_utf8(message(nested, || None, None, None).unwrap()).unwrap();
+        assert!(
+            out.contains(
+                r#""arg_keys":"hook_event_name,session_id,tool_name,agent_id,tool_input""#
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("a1"));
+
+        let plain = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+        let out = String::from_utf8(message(plain, || None, None, None).unwrap()).unwrap();
+        assert!(!out.contains("arg_keys"), "{out}");
     }
 }

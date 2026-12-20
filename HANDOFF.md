@@ -1,14 +1,14 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-20 · **Güncelleyen:** Claude Code (claude-opus-5-5) · **Kaynak durumu:** dal `feat/ai-bubble-verbose` (main `v1.6.1` üstü; ADR-0067, ADR-0068)
+**Güncelleme:** 2026-12-20 · **Güncelleyen:** Antigravity (Gemini Helium) + Hermes Agent · **Kaynak durumu:** dal `agy/workspace` (`main` `5ec436b` üstü; spek güncellemesi + ADR-0068 Faz 0 eki + Aşama A probu + Faz 1)
+
+## Devir (2026-12-20) — AI balonu: ADR-0068 Faz 1 + `update_focus` tamam
+**Durum:** `docs/spesifikasyon.md` `v1.6.1` + aktif worktree'lerle hizalandı (`ded2d70`). Aşama A probu (`b986fe5`) canlı `deck.log`'da `toolCall.args` (`update_focus [focus]`, `manage_task`, `schedule`) ve `tool_use_id` doğruladı. ADR-0068 Faz 1 (`tool_use_id`, `Agent` modeli, `Ai.bubble_agents`, `lowmon-ui` "AI balonu" grubu, Antigravity `update_focus` detayı) yazıldı; fmt / clippy 0 uyarı / 137 test geçti (`lowmon-ai` 75, `lowmon-hook` 20, `lowmon-taskbar` 8, `lowmon-ui` 34).
 
 ## Devir (2026-12-20) — widget-sync (dal `feat/widget-sync`)
 **Durum:** `scripts/widget-sync/widget_sync.py` tüm `E:\Documents\Projects` HANDOFF'larının açık maddelerini (proje başına ≤ 3) Todoist `HANDOFF` projesine yazar (repo başına bir görev); Claude Android widget'ı Todoist'i connector'dan okur → Claude tokenı yok. Görev Zamanlayıcı `LowMonitor widget-sync` (30 dk) + global hook (`PostToolUse` HANDOFF.md düzenlemesi, `SessionEnd`).
 - Hook ve görev betiği ana checkout yolundan çağırır: dal merge edilmeden ana checkout başka dala geçerse betik bulunamaz (hook sessiz, görev hata).
 - Açık: widget telefonda yapılmadı (Claude Android'de android-widget-builder: "Todoist görevlerim + HANDOFF projesi"); `lowmonitor-msix-fix` kopya klasörü listede (atlansın mı?).
 - Sonra: exe'ye geçiş (PyInstaller vb., kullanıcı onayı).
-
-## Devir (2026-12-20) — AI balonu: ADR-0067 Faz 1 bitti, ADR-0068 Kabul
-**Durum:** Ayrıntılı balon (plan adımı `n/m` + metin, son araç, daktilo + kayan yazı, `[ai] bubble_verbose`) kodlandı; fmt / clippy / 316 test temiz; kullanıcı dev tray'le ekranda denedi, beğendi → PR. ADR-0068 (alt ajanlar, fareyle açılan oturum paneli, dönen nokta, ayrı "AI balonu" ayar grubu) Kabul; kod yok.
 - Kullanıcının PC'sinde dev tray (`target\release\lowmon-tray.exe`) çalışıyor; Claude Code hook'ları `target\release\lowmon-hook.exe`'ye kurulu; `taskbar.toml`'da `bubble_verbose = true`.
 - Gemini CLI kapsam dışı; kullanıcı Antigravity CLI (`agy`) kullanıyor. LowDeck (telefon) kullanılmıyor (2026-12-19).
 

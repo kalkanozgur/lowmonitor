@@ -168,6 +168,26 @@ pub enum Monitor {
     Other,
 }
 
+/// Alt ajan ayrıntı düzeyi (ADR-0068 Faz 1, `[ai] bubble_agents`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BubbleAgents {
+    #[default]
+    List,
+    Steps,
+    Count,
+}
+
+impl BubbleAgents {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Steps => "steps",
+            Self::Count => "count",
+        }
+    }
+}
+
 /// `[ai]`: AI kullanım bloğu.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -181,6 +201,8 @@ pub struct Ai {
     pub bubble_pt: Option<f32>,
     /// Ayrıntılı balon: plan adımı + son araç, daktilo / kayan yazı (ADR-0067)
     pub bubble_verbose: bool,
+    /// Alt ajan ayrıntı düzeyi (ADR-0068 Faz 1): `list` / `steps` / `count`
+    pub bubble_agents: BubbleAgents,
     /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
     pub providers: Vec<Provider>,
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
@@ -200,6 +222,7 @@ impl Default for Ai {
             bubble: true,
             bubble_pt: None,
             bubble_verbose: false,
+            bubble_agents: BubbleAgents::List,
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,

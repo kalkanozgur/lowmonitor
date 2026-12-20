@@ -59,6 +59,8 @@ pub enum Hook {
     Stop,
     /// Tur API hatasıyla bitti (`Stop` yerine gelir)
     StopFailure,
+    /// Alt ajan durdu (ADR-0068 Faz 0: şimdilik yalnız alan adı log'u için)
+    SubagentStop,
     SessionEnd,
 }
 
@@ -77,6 +79,29 @@ pub enum Step {
     At(usize),
     /// `advance`: sıradaki adım
     Next,
+}
+
+/// Açık alt ajan sayısı üst sınırı (oturum başına, ADR-0068 Faz 1).
+const MAX_AGENTS: usize = 16;
+
+/// Çalışan bir alt ajan kaydı (ADR-0068 Faz 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    /// `tool_use_id` (Claude Code `Agent` / `Task`)
+    pub id: String,
+    /// Güvenli açıklama (`description`, 80 karaktere kırpılı)
+    pub label: String,
+    /// Alt ajan aracı (`Agent` / `Task`)
+    pub kind: String,
+    /// Başlangıç zamanı (Unix s)
+    pub since: i64,
+}
+
+/// `tool_use_id` biçim denetimi (`lowmon-hook` ile aynı).
+pub fn valid_tool_id(v: &str) -> bool {
+    (1..=64).contains(&v.len())
+        && v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +126,8 @@ pub struct Event {
     pub step: Option<Step>,
     /// Antigravity'nin tanınmayan aracının argüman adları (veri toplama, ADR-0067); yoksa boş
     pub arg_keys: String,
+    /// Claude `Agent` / `Task` eşleme kimliği (ADR-0068 Faz 1); yoksa boş
+    pub tool_use_id: String,
 }
 
 /// Org UUID biçimi (`lowmon-hook` ile aynı): dosya adına ve URL yoluna girer.
@@ -135,6 +162,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         "Notification" => Hook::Notification,
         "Stop" => Hook::Stop,
         "StopFailure" => Hook::StopFailure,
+        "SubagentStop" => Hook::SubagentStop,
         "SessionEnd" => Hook::SessionEnd,
         _ => return None,
     };
@@ -177,6 +205,9 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
                     && k.bytes()
                         .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b',')
             })
+            .unwrap_or_default(),
+        tool_use_id: field("tool_use_id")
+            .filter(|id| valid_tool_id(id))
             .unwrap_or_default(),
     })
 }
@@ -280,12 +311,14 @@ struct Session {
     step: Option<usize>,
     /// Son araç ("Edit · ui.rs"); tur başında silinir
     last: String,
+    /// Çalışan alt ajanlar (ADR-0068 Faz 1; `tool_use_id` ile eşlenir)
+    agents: Vec<Agent>,
 }
 
 impl Session {
-    /// Plan adımı ve son araç (ADR-0067). `advance` metin taşımaz: liste burada tutulur.
-    /// Sürmekte olan adım yokken gelen `advance` yok sayılır (başlamamış / bitmiş ayırt edilemez).
-    fn track(&mut self, ev: &Event) {
+    /// Plan adımı, son araç (ADR-0067) ve alt ajan takibi (ADR-0068 Faz 1).
+    /// `advance` metin taşımaz: liste burada tutulur.
+    fn track(&mut self, ev: &Event, now: i64) {
         if let Some(p) = &ev.plan {
             (self.plan, self.step) = (p.clone(), None);
         }
@@ -294,6 +327,35 @@ impl Session {
             Some(Step::At(n)) => self.step = n.checked_sub(1).filter(|&i| i < len),
             Some(Step::Next) => self.step = self.step.map(|i| i + 1).filter(|&i| i < len),
             None => {}
+        }
+        if ev.source == Source::Claude && matches!(ev.tool.as_str(), "Agent" | "Task") {
+            match ev.hook {
+                Hook::PreToolUse if !ev.tool_use_id.is_empty() => {
+                    if let Some(existing) = self.agents.iter_mut().find(|a| a.id == ev.tool_use_id)
+                    {
+                        existing.label = cut(&ev.detail, DETAIL_MAX);
+                        existing.kind = ev.tool.clone();
+                        existing.since = now;
+                    } else {
+                        if self.agents.len() >= MAX_AGENTS {
+                            self.agents.remove(0);
+                        }
+                        self.agents.push(Agent {
+                            id: ev.tool_use_id.clone(),
+                            label: cut(&ev.detail, DETAIL_MAX),
+                            kind: ev.tool.clone(),
+                            since: now,
+                        });
+                    }
+                }
+                Hook::PostToolUse | Hook::PostToolUseFailure if !ev.tool_use_id.is_empty() => {
+                    self.agents.retain(|a| a.id != ev.tool_use_id);
+                }
+                _ => {}
+            }
+        }
+        if matches!(ev.hook, Hook::Stop | Hook::StopFailure) {
+            self.agents.clear();
         }
         let plan_tool = ev.plan.is_some() || ev.step.is_some();
         // Antigravity'de `PreToolUse` yalnız soru aracı için kurulu (ADR-0066): son araç `PostToolUse`'tan
@@ -347,6 +409,7 @@ impl Activity {
             Hook::Stop => (Kind::Done, Label::Done),
             Hook::StopFailure => (Kind::Error, Label::ApiError),
             Hook::PostToolUseFailure => (Kind::Error, Label::ToolFailed(tool_label(&ev.tool))),
+            Hook::SubagentStop => return,
         };
         let detail = if matches!(
             label,
@@ -395,24 +458,34 @@ impl Activity {
                     plan: Vec::new(),
                     step: None,
                     last: String::new(),
+                    agents: Vec::new(),
                 });
             }
         }
         // yeni oturum sona eklendi; var olanın sırası değişmedi
         let i = pos.unwrap_or(self.sessions.len() - 1);
-        self.sessions[i].track(ev);
+        self.sessions[i].track(ev, now);
     }
 
     /// Bayatları düşürür ("çalışıyor" 10 dk, "bekliyor" 60 dk). "Bitti" / "hata" süreyle düşmez
     /// (ADR-0051): sonraki olay, `SessionEnd` ya da balona tık (`dismiss_shown`). Bir şey düştüyse `true`.
     pub fn prune(&mut self, now: i64) -> bool {
         let before = self.sessions.len();
-        self.sessions.retain(|s| match s.kind {
-            Kind::Done | Kind::Error => true,
-            Kind::Working => now - s.at < WORKING_STALE_SEC,
-            Kind::Waiting => now - s.at < WAITING_STALE_SEC,
+        let mut changed = false;
+        self.sessions.retain_mut(|s| {
+            let keep = match s.kind {
+                Kind::Done | Kind::Error => true,
+                Kind::Working => now - s.at < WORKING_STALE_SEC,
+                Kind::Waiting => now - s.at < WAITING_STALE_SEC,
+            };
+            if keep {
+                let n = s.agents.len();
+                s.agents.retain(|a| now - a.since < WORKING_STALE_SEC);
+                changed |= s.agents.len() != n;
+            }
+            keep
         });
-        self.sessions.len() != before
+        changed || self.sessions.len() != before
     }
 
     fn top(&self) -> Option<&Session> {
@@ -540,6 +613,11 @@ impl Activity {
         self.kinds_for(Source::Claude)
     }
 
+    /// Gösterilen oturumun açık alt ajanları (ADR-0068 Faz 1).
+    pub fn shown_agents(&self) -> &[Agent] {
+        self.top().map(|s| s.agents.as_slice()).unwrap_or(&[])
+    }
+
     /// En az bir oturum kullanıcıdan girdi bekliyor mu (telefon / LM alarmı).
     pub fn any_waiting(&self) -> bool {
         self.sessions.iter().any(|s| s.kind == Kind::Waiting)
@@ -564,7 +642,40 @@ mod tests {
             plan: None,
             step: None,
             arg_keys: String::new(),
+            tool_use_id: String::new(),
         }
+    }
+
+    #[test]
+    fn tracks_parallel_agents_by_tool_use_id() {
+        let mut a = Activity::default();
+        let mut e1 = ev("s1", Hook::PreToolUse, "Agent");
+        e1.tool_use_id = "u1".into();
+        e1.detail = "scan api".into();
+        let mut e2 = ev("s1", Hook::PreToolUse, "Task");
+        e2.tool_use_id = "u2".into();
+        e2.detail = "read docs".into();
+        a.apply(&e1, 100);
+        a.apply(&e2, 105);
+        assert_eq!(a.shown_agents().len(), 2);
+        // Out-of-order completion by tool_use_id
+        let mut d1 = ev("s1", Hook::PostToolUse, "Agent");
+        d1.tool_use_id = "u1".into();
+        a.apply(&d1, 110);
+        assert_eq!(a.shown_agents().len(), 1);
+        assert_eq!(a.shown_agents()[0].id, "u2");
+        assert_eq!(a.shown_agents()[0].label, "read docs");
+        // Stop clears remaining open agents
+        a.apply(&ev("s1", Hook::Stop, ""), 120);
+        assert!(a.shown_agents().is_empty());
+        // Stale agent is pruned even while session stays alive
+        a.apply(&e2, 200);
+        a.apply(
+            &ev("s1", Hook::UserPromptSubmit, ""),
+            200 + WORKING_STALE_SEC - 10,
+        );
+        assert!(a.prune(200 + WORKING_STALE_SEC));
+        assert!(a.shown_agents().is_empty());
     }
 
     fn plan_ev(session: &str, plan: Option<&[&str]>, step: Option<Step>) -> Event {
@@ -798,7 +909,7 @@ mod tests {
         assert_eq!(parse_hook(doc), Some(ev("s", Hook::Stop, "")));
         // bilinmeyen olay, eksik / boş oturum, bozuk JSON → yok sayılır
         assert_eq!(
-            parse_hook(br#"{"hook_event_name":"SubagentStop","session_id":"s"}"#),
+            parse_hook(br#"{"hook_event_name":"UnknownEvent","session_id":"s"}"#),
             None
         );
         assert_eq!(parse_hook(br#"{"hook_event_name":"Stop"}"#), None);
