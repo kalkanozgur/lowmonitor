@@ -6,6 +6,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 from widget_sync import parse_handoff  # noqa: E402
 
 DOC = """# HANDOFF
+## Devir
+**Durum:** text
+- not open
+**Açık sorular**
+- bold label
+- **bold bullet** stays
 ## Durum
 - not open
 ## Açık sorun
@@ -25,7 +31,7 @@ DOC = """# HANDOFF
 
 class ParseTest(unittest.TestCase):
     def test_open_sections_only(self):
-        self.assertEqual(parse_handoff(DOC), ["bir iki", "open box", "partial", "step one"])
+        self.assertEqual(parse_handoff(DOC), ["bold label", "bold bullet stays", "bir iki", "open box", "partial", "step one"])
 
 
 if __name__ == "__main__":
