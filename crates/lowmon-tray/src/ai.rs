@@ -1902,6 +1902,7 @@ mod tests {
             plan: None,
             step: None,
             arg_keys: String::new(),
+            tool_use_id: String::new(),
         };
         LABELS.set(vec!["personal".into(), "work".into()]);
         ORG_LABELS.set([("o-work".to_string(), "work".to_string())].into());
