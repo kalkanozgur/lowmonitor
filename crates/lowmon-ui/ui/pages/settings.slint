@@ -22,7 +22,7 @@ export struct SvcForm {
 export struct SettingsForm {
     lang: int, refresh: string, auth: int, csv: bool, report: string, all-accounts: bool,
     monitor: int, font-pt: string,
-    ai-on: bool, ai-mon: int, bubble: bool,
+    ai-on: bool, ai-mon: int, bubble: bool, bubble-verbose: bool,
     ag-gemini: bool, ag-claude-gpt: bool, rotate-sec: string,
     sys-on: bool, sys-mon: int, cpu-temp: bool,
     warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
@@ -214,6 +214,11 @@ export component SettingsPage inherits Rectangle {
                             title: Lang.t("AI etkinlik balonu", "AI activity bubble");
                             sub: Lang.t("Claude Code ve Antigravity (hook'lar gerekir)", "Claude Code and Antigravity (needs hooks)");
                             Toggle { checked: root.st.bubble && !root.tray.no-ai; enabled: !root.tray.no-ai; toggled => { root.st.bubble = !root.st.bubble; } }
+                        }
+                        Row {
+                            title: Lang.t("Ayrıntılı balon", "Detailed bubble");
+                            sub: Lang.t("Plan adımı ve son araç, yazılarak / kayarak (4 satır)", "Plan step and last tool, typed / scrolling (4 lines)");
+                            Toggle { checked: root.st.bubble-verbose && root.st.bubble && !root.tray.no-ai; enabled: root.st.bubble && !root.tray.no-ai; toggled => { root.st.bubble-verbose = !root.st.bubble-verbose; } }
                         }
                         Group { text: Lang.t("Sistem göstergesi", "System meter"); }
                         Row {

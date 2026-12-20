@@ -179,6 +179,8 @@ pub struct Ai {
     pub bubble: bool,
     /// Balon yazı boyu (pt); yoksa ortak `font_pt` (issue #101: 32 px taskbar'da küçük kalıyordu)
     pub bubble_pt: Option<f32>,
+    /// Ayrıntılı balon: plan adımı + son araç, daktilo / kayan yazı (ADR-0067)
+    pub bubble_verbose: bool,
     /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
     pub providers: Vec<Provider>,
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
@@ -197,6 +199,7 @@ impl Default for Ai {
             monitor: None,
             bubble: true,
             bubble_pt: None,
+            bubble_verbose: false,
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,
@@ -475,11 +478,14 @@ providers = [\"claude\", \"gemini\"]
 mode = \"rotate\"
 rotate_sec = 5
 bubble_pt = 11.5
+bubble_verbose = true
 antigravity_claude_gpt = false",
         )
         .unwrap();
         assert_eq!(c.ai.bubble_pt, Some(11.5));
         assert_eq!(Config::default().ai.bubble_pt, None);
+        // ADR-0067: ayrıntılı balon isteğe bağlı, eski dosyalar bugünkü davranışta kalır
+        assert!(c.ai.bubble_verbose && c.ai.bubble && !Config::default().ai.bubble_verbose);
         assert_eq!(c.ai.providers, [Provider::Claude, Provider::Gemini]);
         assert_eq!(c.ai.mode, AiMode::Rotate);
         assert!(c.ai.antigravity_gemini && !c.ai.antigravity_claude_gpt);

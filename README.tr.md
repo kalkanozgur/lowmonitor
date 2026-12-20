@@ -41,6 +41,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - Logoda durum renkleri: Claude çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışırken tık alttaki pencereye geçer
 - Tam ekran uygulama (oyun, sunum) açıkken balon gizlenir
+- **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa kayar
 
 ### Alarmlar ve olaylar
 - Alarm kuralları → olaylar, tray balonları, telefonda alarm bandı

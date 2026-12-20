@@ -504,9 +504,15 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
     }
 }
 
-/// Konuşma balonu (ADR-0034, ADR-0053, ADR-0056): ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, tek satır metin.
-/// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı.
-fn draw_bubble(line: &Line, edge: Option<u32>, dpi: u32, cfg: &Config) -> Option<Image> {
+/// Konuşma balonu (ADR-0034, ADR-0053, ADR-0056): ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, `\n` ile çok satır.
+/// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı. `min_w`: en az genişlik (px, ADR-0067).
+fn draw_bubble(
+    line: &Line,
+    edge: Option<u32>,
+    dpi: u32,
+    cfg: &Config,
+    min_w: i32,
+) -> Option<Image> {
     let text: Vec<u16> = line.text.encode_utf16().collect();
     // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
     unsafe {
@@ -557,7 +563,7 @@ fn draw_bubble(line: &Line, edge: Option<u32>, dpi: u32, cfg: &Config) -> Option
         let (pad_x, pad_y) = (scale(8, dpi), scale(3, dpi));
         let (tail, d) = (scale(6, dpi), scale(12, dpi) as f32); // kuyruk yüksekliği, köşe çapı
         let (tw, th) = (b.Width.ceil() as i32, b.Height.ceil() as i32);
-        let (w, body) = (tw + 2 * pad_x, th + 2 * pad_y);
+        let (w, body) = ((tw + 2 * pad_x).max(min_w), th + 2 * pad_y);
         let h = body + tail;
 
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -702,6 +708,8 @@ pub struct Bar {
     widget: Option<widget::Finder>,
     /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
     bubble_click: bool,
+    /// Balon genişliği daralmaz (kayan yazı, ADR-0067): `Some(şimdiye dek en geniş)`; `None` = serbest
+    bubble_min_w: Option<i32>,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
     paused: bool,
 }
@@ -755,6 +763,7 @@ impl Bar {
             bubble_anchor: (0, 0),
             bubble_dirty: false,
             bubble_click: false,
+            bubble_min_w: None,
             paused: false,
             bubble_edge: None,
             widget: None,
@@ -821,6 +830,13 @@ impl Bar {
         self.bubble_edge = rgb;
         self.bubble_dirty = true;
         self.place_bubble();
+    }
+
+    /// Açıkken balon genişliği daralmaz: kayan yazıda sol kenar titremesin (ADR-0067). Kapatınca serbest.
+    pub fn bubble_hold(&mut self, on: bool) {
+        if on != self.bubble_min_w.is_some() {
+            self.bubble_min_w = on.then_some(0);
+        }
     }
 
     /// Balon fareyi alır mı (ADR-0056). Kapalıyken tıklama alttaki pencereye geçer.
@@ -915,9 +931,13 @@ impl Bar {
                 SetWindowLongPtrW(self.bubble_hwnd, GWLP_USERDATA, BUBBLE_DATA);
                 self.apply_bubble_click();
             }
-            let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg) else {
+            let min_w = self.bubble_min_w.unwrap_or(0);
+            let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg, min_w) else {
                 return;
             };
+            if let Some(m) = &mut self.bubble_min_w {
+                *m = img.w;
+            }
             let size = SIZE {
                 cx: img.w,
                 cy: img.h,
