@@ -63,9 +63,10 @@ def find_handoffs(root: Path, depth: int = 4):
 def parse_handoff(text: str):
     items, in_open = [], False
     for line in text.splitlines():
-        h = re.match(r"^#{1,6}\s+(.*)", line)
+        # a heading, or a line that starts with a **bold label** (HANDOFF "Devir" blocks use these)
+        h = re.match(r"^#{1,6}\s+(.*)|^\*\*(.+?)\*\*", line)
         if h:
-            in_open = any(k in h.group(1).casefold() for k in OPEN_HEADINGS)
+            in_open = any(k in (h.group(1) or h.group(2)).casefold() for k in OPEN_HEADINGS)
             continue
         if not in_open:
             continue

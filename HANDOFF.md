@@ -4,7 +4,7 @@
 ## Devir (2026-12-20) — widget-sync (dal `feat/widget-sync`)
 **Durum:** `scripts/widget-sync/widget_sync.py` tüm `E:\Documents\Projects` HANDOFF'larının açık maddelerini (proje başına ≤ 3) Todoist `HANDOFF` projesine yazar (repo başına bir görev); Claude Android widget'ı Todoist'i connector'dan okur → Claude tokenı yok. Görev Zamanlayıcı `LowMonitor widget-sync` (30 dk) + global hook (`PostToolUse` HANDOFF.md düzenlemesi, `SessionEnd`).
 - Hook ve görev betiği ana checkout yolundan çağırır: dal merge edilmeden ana checkout başka dala geçerse betik bulunamaz (hook sessiz, görev hata).
-- Açık: widget telefonda yapılmadı (Claude Android'de android-widget-builder: "Todoist görevlerim + HANDOFF projesi"); `lowmonitor-msix-fix` kopya klasörü listede (atlansın mı?); bu dosyanın üstündeki **kalın** başlıklar (ör. "Açık sorun") başlık sayılmıyor → lowmonitor için eski "Açık sorun / blokaj" maddeleri görünüyor.
+- Açık: widget telefonda yapılmadı (Claude Android'de android-widget-builder: "Todoist görevlerim + HANDOFF projesi"); `lowmonitor-msix-fix` kopya klasörü listede (atlansın mı?).
 - Sonra: exe'ye geçiş (PyInstaller vb., kullanıcı onayı).
 
 ## Devir (2026-12-20) — AI balonu: ADR-0067 Faz 1 bitti, ADR-0068 Kabul
