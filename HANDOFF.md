@@ -3,6 +3,12 @@
 
 ## Devir (2026-12-20) — AI balonu: ADR-0068 Faz 1 + `update_focus` tamam
 **Durum:** `docs/spesifikasyon.md` `v1.6.1` + aktif worktree'lerle hizalandı (`ded2d70`). Aşama A probu (`b986fe5`) canlı `deck.log`'da `toolCall.args` (`update_focus [focus]`, `manage_task`, `schedule`) ve `tool_use_id` doğruladı. ADR-0068 Faz 1 (`tool_use_id`, `Agent` modeli, `Ai.bubble_agents`, `lowmon-ui` "AI balonu" grubu, Antigravity `update_focus` detayı) yazıldı; fmt / clippy 0 uyarı / 137 test geçti (`lowmon-ai` 75, `lowmon-hook` 20, `lowmon-taskbar` 8, `lowmon-ui` 34).
+
+## Devir (2026-12-20) — widget-sync (dal `feat/widget-sync`)
+**Durum:** `scripts/widget-sync/widget_sync.py` tüm `E:\Documents\Projects` HANDOFF'larının açık maddelerini (proje başına ≤ 3) Todoist `HANDOFF` projesine yazar (repo başına bir görev); Claude Android widget'ı Todoist'i connector'dan okur → Claude tokenı yok. Görev Zamanlayıcı `LowMonitor widget-sync` (30 dk) + global hook (`PostToolUse` HANDOFF.md düzenlemesi, `SessionEnd`).
+- Hook ve görev betiği ana checkout yolundan çağırır: dal merge edilmeden ana checkout başka dala geçerse betik bulunamaz (hook sessiz, görev hata).
+- Açık: widget telefonda yapılmadı (Claude Android'de android-widget-builder: "Todoist görevlerim + HANDOFF projesi"); `lowmonitor-msix-fix` kopya klasörü listede (atlansın mı?).
+- Sonra: exe'ye geçiş (PyInstaller vb., kullanıcı onayı).
 - Kullanıcının PC'sinde dev tray (`target\release\lowmon-tray.exe`) çalışıyor; Claude Code hook'ları `target\release\lowmon-hook.exe`'ye kurulu; `taskbar.toml`'da `bubble_verbose = true`.
 - Gemini CLI kapsam dışı; kullanıcı Antigravity CLI (`agy`) kullanıyor. LowDeck (telefon) kullanılmıyor (2026-12-19).
 
@@ -14,7 +20,6 @@
 - Takip edilmeyen yerel dosyalar (`claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md`, `docs/olcumler/2026-11-*.csv`, `scripts/soak.csv`) commit'e girmemeli (`git add -A` yok).
 
 **Açık sorular**
-- lowmonitor `CLAUDE.md`'deki "Merge kullanıcı onayıyla" satırı genel kurala uyarlansın mı? Kullanıcı 2026-12-14: "şimdilik hayır" → bu projede merge onaylı.
 
 **Sıradaki 3 adım**
 1. ADR-0068 Faz 0: hook `Agent` / `Task` / `SubagentStop` yüklerinin alan adlarını yollar, tray log'a yazar; kullanıcı paralel alt ajanlı bir oturum çalıştırır; kimlik alanı ADR-0068'e ek olarak yazılır
@@ -22,7 +27,7 @@
 3. ADR-0067 CPU ölçümü (`docs/olcumler/`); v1.6.1 açıkları (agy canlı doğrulama, Gemini havuzu "eski" işareti, Codex logo maskesi, PawnIO doğrulaması)
 
 **Orchestrator için kurallar (özet; tam metin `CLAUDE.md` + `CLAUDE-RULES.md`)**
-- Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). Merge yalnız kullanıcı onayıyla.
+- Dal → PR → squash merge; main'e doğrudan push yok (pre-push hook). PR'lar otomatik merge (`--auto --squash`, zorunlu CI: `check` + `deny`; 2026-12-20).
 - Push öncesi `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace`.
 - Spekten sapma → önce ADR (`docs/kararlar/ADR-XXXX-<konu>.md`, son: ADR-0068), sonra spek; her anlamlı değişiklikte devlog + CHANGELOG; README EN/TR birlikte.
 - Yasak: tokio/async runtime, PDH (istisna ADR-0033), WMI, .NET, WebView. Yeni bağımlılık → boyut + gerekçe + onay.
