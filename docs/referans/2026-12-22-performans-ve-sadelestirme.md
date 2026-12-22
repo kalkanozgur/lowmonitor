@@ -103,3 +103,26 @@ Kalan: simgeyi basma (`UpdateLayeredWindow`, ~145 µs × 4/s; sabit sistem çağ
 - `lowvolume-hook` (ayrı depo): 0,05–2,77 ms/s, kullanım sırasında yükseliyor. `WH_MOUSE_LL` her fare olayında uyanır; neden koddan çıkarıldı, fare hareketiyle ayrıca denenmedi.
 - `lowmon-ui` ~0,3 ms/s, eski / yeni farkı küçük (0,31–0,33 → 0,26–0,30).
 - Tray exe 1.949.696 bayt (tabana göre +14.848).
+
+## 8. Dördüncü seri: ölçülmemiş yollar ve hata avı (ADR-0073)
+| Yol | Ölçüm | Sonuç |
+|---|---|---|
+| `lowmon-hook` | 13,7 ms (boş exe 10,4; 5 MB girdide 14,8) | Süreç açılışı baskın, pay yok |
+| AI raporu, soğuk / önbellekten | 701–854 ms / 24–32 ms (30 döküm) | — |
+| AI raporu, etkin oturum büyürken (42 MB) | 129 → 7–10 ms | Uygulandı: kaldığı yerden okuma |
+| Servis | 1,2–1,3 ms/s | Pay yok |
+| Arayüz açılışı | pencere ~110–125 ms, dolu kare ~190 ms; bizim kod ~20 ms | Pay yok |
+| dwm, tray açık / kapalı | 9,18 / 9,13 ms/s | Ek yük yok |
+| Blok başına `sync_data` | ortanca 1,2 ms, en çok 8,5 ms; dakikada bir | Kabul |
+
+Oylama (Opus 5.6 × 2, Sonnet 5.6, Gemini Helium; ŞART = şartla evet):
+
+| Bölge | Kabul | Ret |
+|---|---|---|
+| Servis | bozuk ayar, ileri / geri saat, diske zorlama, komut bekleme, `Boot` nedeni | — |
+| Ağ, telefon, arayüz | `/v1/info` kilidi, Hello öncesi sınır, atomik `deck.toml`, port değişimi | eşleştirme kodunu 5 yanlışta silmek (2–2: LAN'daki herkes eşleştirmeyi iptal ettirebilirdi) |
+| Tray | `taskbar.toml` koruması, `NIM_ADD` yeniden deneme, balon, sihirbaz iptali, sıcaklık alarmı, menü kuyruktan | — |
+| AI | kaybolan token + tek kilit, saat farkı, alt ajan anahtarı, `agy` hatası, kaldığı yerden okuma (3–1) | önbelleği atomik yazmak (1–3: bozuk satır zaten atlanıyor) |
+
+Tray exe 1.949.696 → 1.991.680 bayt (+41.984). Canlı tray 2,58 → 1,60 ms/s, bellek 13,0 → 11,2 MB; tek koşu, etkinlik eşit değildi, kazanç sayılmaz.
+Doğrulanmadı: menünün `BAR` ödünçteyken açılıp tray'i düşürdüğü (ucuz önlem olarak uygulandı).

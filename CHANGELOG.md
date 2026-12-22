@@ -15,6 +15,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - "Çalışıyor" balonu tam ekran uygulamanın üstünden ≤ ~1 s'de kalkar (ADR-0072)
 - `lowmon-hook` plan adımlarını (`plan`, `step`) ve Antigravity `arg_keys` alanını iletir; tray hook iletisi sınırı 2048 → 4096 bayt
 
+- Canlı sekmesindeki token raporu yalnız eklenen satırları okur: 42 MB'lık etkin oturumda 129 → ~9 ms
+
 ### Düzeltildi
 - "Çalışıyor" balonu solmuyor, solma zamanı güncelleme denetimini tetikliyor ya da iptal ediyordu (aynı zamanlayıcı kimliği)
 - Arayüzde servis ayarını yeniden yükleme, servis reddetse de başarılı görünüyordu
@@ -26,6 +28,23 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Saklama: özet dosyası diske inmeden ham dosya silinmez
 - Claude masaüstü Microsoft Store (MSIX) paketiyle kuruluyken balona tıklama, ek profilin (`Claude-<ad>`) oturumunu bulamayıp varsayılan profili açıyordu
 - Aynı Claude hesabının iki girişinden biri geçersizleşince (`OAuth yenileme: HTTP 400`) hesap bloğu, diğer giriş çalışsa da hatada kalıyordu; veri artık çalışan girişten gelir
+- `config.toml` bozuk ya da okunamazken PC yeniden başlarsa, `total_days` daha uzun ayarlı olsa da 30 günden eski kayıtlar siliniyordu; artık ayar düzelene dek silme durur (ADR-0073)
+- Bilgisayar saati bir aydan fazla ileri kaçınca bütün geçmiş silinebiliyordu; saat geri alınınca da yeni örnekler gelecekteki günün dosyasına yazılıp Geçmiş'te görünmüyordu (ADR-0073)
+- Elektrik kesintisinden sonra "bozuk bölüm bulundu" uyarısına yol açabilen yazma sırası (blok artık önce diske iner)
+- PC açılışındaki boşluk CSV'de hep "duraklatıldı" yazıyordu
+- Yenilenen Claude girişi diske yazılamazsa kayboluyor, hesap yeniden `/login` istiyordu; artık bellekte tutulur, yazılabilince dosyaya geçer. Ayar değişirken aynı giriş iki kez yenilenmez
+- `taskbar.toml` o anda okunamıyorsa menüden yapılan seçim bütün taskbar ayarlarını siliyordu
+- Oturum açılışında tray simgesi eklenemezse bir daha görünmüyordu
+- Güncelleme sihirbazı iptal edilince tray yeniden başlayana dek güncelleme yapılamıyordu
+- Ayar değişince süren sıcaklık alarmı kapanıp yeniden çalıyordu; gösterge yeniden kurulunca AI balonu kayboluyordu
+- Arayüzden telefon portu değişince arayüz eski porta bağlanmaya çalışıyordu
+- AI sekmesinde yalnız alt ajanlar çalışırken harcanan token eksik sayılıyordu
+- Saat geri alınınca AI kotaları yenilenmiyordu; `agy` hatası menüde "0 dk önce" diye gizleniyordu
+- 3 s'den uzun örnekleme aralığında servis ayarı uygulansa da "servis yeniden yüklemedi" deniyordu
+- İzleme duraklatılmışken `/v1/info` isteği LAN sunucusunu kilitliyordu; artık 1,5 s sonra 503 döner
+
+### Güvenlik
+- Telefon portu: kimliğini doğrulamamış bağlantı sayısı sınırlı (toplam 16, IP başına 4) ve Hello için toplam 5 s; önceden sınırsızdı
 
 ## [1.6.1] - 2026-12-15
 ### Eklendi

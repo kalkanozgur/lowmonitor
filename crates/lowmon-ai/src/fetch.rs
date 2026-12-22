@@ -4,7 +4,9 @@ use crate::creds;
 use crate::text::{Msg, t};
 use crate::win::{self, Http};
 use crate::{Auth, Config, claude_dir};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// Claude Code'un genel OAuth istemcisi; yenilediğimiz token ona verildi.
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -22,6 +24,17 @@ pub enum Source {
 
 pub fn now_ms() -> i64 {
     lowmon_core::time::now_ms() as i64
+}
+
+/// Diske yazılamamış yenilemeler: kimlik dosyası → (dosyada kalan refresh token, yeni kimlik). Eski token
+/// sunucuda iptal oldu; yenisi kaybolursa kullanıcı oturumdan düşer.
+/// Kilit yenileme boyunca tutulur: ayar değişince eski işçi ≤ 15 s yenisiyle birlikte çalışır (`Running::drop`),
+/// ikisi aynı refresh token'ı göndermesin.
+type Unsaved = BTreeMap<PathBuf, (String, creds::OAuth)>;
+static UNSAVED: Mutex<Unsaved> = Mutex::new(Unsaved::new());
+
+fn unsaved() -> MutexGuard<'static, Unsaved> {
+    UNSAVED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub struct Fetcher {
@@ -132,12 +145,7 @@ impl Fetcher {
         account: &str,
         skip: &str,
     ) -> Result<Snapshot, String> {
-        let Ok(mut text) = std::fs::read(path) else {
-            return Err(self.l(Msg::OAuthNoLogin).into());
-        };
-        let parsed = creds::parse(&text);
-        win::wipe(&mut text);
-        let mut c = parsed.ok_or_else(|| self.l(Msg::OAuthCredRead).to_string())?;
+        let mut c = self.load(path, &mut unsaved())?;
         let mut refreshed = false;
         // Çalışan CLI'nin altında refresh token döndürmek onu oturumdan düşürür; CLI zaten kendisi yeniler.
         // shortcut: ek girişi aynı anda bir CLI de kullanıyorsa yenileme onu oturumdan düşürebilir; nadir.
@@ -228,11 +236,36 @@ impl Fetcher {
             m.insert(account_label(p), o.clone());
         }
         let labels: String = m.iter().map(|(l, o)| format!("{o}\t{l}\n")).collect();
-        let _ = std::fs::write(crate::data_dir().join("accounts.txt"), labels);
+        let _ = win::write_atomic(&crate::data_dir().join("accounts.txt"), labels.as_bytes());
         Ok(org)
     }
 
+    /// Dosyadaki kimlik; yenilenip yazılamamışsa bellekteki yenisi (yazma yeniden denenir).
+    fn load(&self, path: &Path, unsaved: &mut Unsaved) -> Result<creds::OAuth, String> {
+        let Ok(mut text) = std::fs::read(path) else {
+            return Err(self.l(Msg::OAuthNoLogin).into());
+        };
+        let parsed = creds::parse(&text);
+        win::wipe(&mut text);
+        let c = parsed.ok_or_else(|| self.l(Msg::OAuthCredRead).to_string())?;
+        // Eşleşmiyorsa CLI yeniden giriş yapmış ya da kendisi yenilemiş: dosya geçerli
+        match unsaved.remove(path) {
+            Some((used, fresh)) if used == c.refresh_token => {
+                if self.persist(path, &used, &fresh).is_err() {
+                    unsaved.insert(path.into(), (used, fresh.clone()));
+                }
+                Ok(fresh)
+            }
+            _ => Ok(c),
+        }
+    }
+
     fn refresh(&self, path: &Path, current: &creds::OAuth) -> Result<creds::OAuth, String> {
+        let mut unsaved = unsaved();
+        let latest = self.load(path, &mut unsaved)?;
+        if latest.access_token != current.access_token {
+            return Ok(latest); // kilidi beklerken öbür işçi (ya da CLI) yeniledi
+        }
         let mut body = creds::refresh_request(&current.refresh_token, CLIENT_ID).into_bytes();
         let headers = wide_header("Content-Type: application/json\r\nAccept: application/json");
         let mut last = self.l(Msg::Unreachable).to_string();
@@ -260,7 +293,16 @@ impl Fetcher {
             let r = creds::parse_refresh(&resp.body)
                 .ok_or_else(|| format!("{prefix}{}", self.l(Msg::Unexpected)))?;
             let fresh = creds::apply_refresh(current, &r, now_ms());
-            self.persist(path, current, &fresh);
+            // Önceki yenileme de yazılamadıysa dosyada hâlâ ondan öncekinin token'ı duruyor
+            let used = unsaved
+                .remove(path)
+                .map_or_else(|| current.refresh_token.clone(), |(used, _)| used);
+            if let Err(e) = self.persist(path, &used, &fresh) {
+                (self.log)(&format!(
+                    "ai: yenilenen kimlik yazılamadı, yeniden denenecek: {e}"
+                ));
+                unsaved.insert(path.into(), (used, fresh.clone()));
+            }
             return Ok(fresh);
         }
         win::wipe(&mut body);
@@ -268,14 +310,13 @@ impl Fetcher {
     }
 
     /// Claude Code yeni refresh token'la çalışmaya devam etsin diye dosyaya yazılır (üç alan, gerisi aynen).
-    fn persist(&self, path: &Path, used: &creds::OAuth, fresh: &creds::OAuth) {
-        let Ok(mut latest) = std::fs::read(path) else {
-            return;
-        };
-        if creds::parse(&latest).is_some_and(|d| d.refresh_token != used.refresh_token) {
+    /// `used`: dosyada beklenen refresh token; başkası varsa dosyaya dokunulmaz (`Ok`).
+    fn persist(&self, path: &Path, used: &str, fresh: &creds::OAuth) -> std::io::Result<()> {
+        let mut latest = std::fs::read(path)?;
+        if creds::parse(&latest).is_some_and(|d| d.refresh_token != used) {
             (self.log)("ai: kimlik dosyası yenileme sırasında değişti; dokunulmadı");
             win::wipe(&mut latest);
-            return;
+            return Ok(());
         }
         let mut backup = path.as_os_str().to_owned();
         backup.push(".lowmon-backup");
@@ -283,19 +324,19 @@ impl Fetcher {
         if !backup.exists() {
             let _ = std::fs::copy(path, &backup);
         }
-        match creds::patch(&latest, fresh) {
+        let r = match creds::patch(&latest, fresh) {
             Some(mut p) => {
                 let r = win::write_atomic(path, &p);
                 win::wipe(&mut p);
-                (self.log)(if r.is_ok() {
-                    "ai: OAuth token yenilendi"
-                } else {
-                    "ai: yenilenen kimlik yazılamadı"
-                });
+                r
             }
-            None => (self.log)("ai: yenilenen kimlik yazılamadı (alan yok)"),
-        }
+            None => Err(std::io::Error::other("alan yok")),
+        };
         win::wipe(&mut latest);
+        if r.is_ok() {
+            (self.log)("ai: OAuth token yenilendi");
+        }
+        r
     }
 
     fn fetch_session(&mut self) -> Result<Snapshot, String> {
@@ -373,6 +414,49 @@ pub fn save_session_key(file: &std::path::Path, key: &str) -> std::io::Result<()
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Yazılamayan yenileme kaybolmaz: bellekten kullanılır, yazılabilince dosyaya geçer; CLI yeniden giriş
+    /// yaptıysa dosyadaki geçerlidir.
+    #[test]
+    fn unsaved_refresh_is_kept_and_written_later() {
+        let dir = std::env::temp_dir().join(format!("lowmon-test-{}-unsaved", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".credentials.json");
+        let doc = |access: &str, refresh: &str, exp: &str| {
+            format!(
+                r#"{{"claudeAiOauth":{{"accessToken":"{access}","refreshToken":"{refresh}"{exp}}}}}"#
+            )
+        };
+        let f = Fetcher::new(Config::default(), dir.join("session.bin"), |_| {});
+        let fresh = creds::OAuth {
+            access_token: "a1".into(),
+            refresh_token: "r1".into(),
+            expires_at_ms: 9,
+        };
+        let held = || Unsaved::from([(path.clone(), ("r0".to_string(), fresh.clone()))]);
+
+        // expiresAt alanı yok → yazılamaz
+        std::fs::write(&path, doc("a0", "r0", "")).unwrap();
+        let mut m = held();
+        assert_eq!(f.load(&path, &mut m).unwrap(), fresh);
+        assert_eq!(m, held());
+
+        std::fs::write(&path, doc("a0", "r0", r#","expiresAt":5"#)).unwrap();
+        assert_eq!(f.load(&path, &mut m).unwrap(), fresh);
+        assert!(m.is_empty());
+        assert_eq!(
+            creds::parse(&std::fs::read(&path).unwrap()),
+            Some(fresh.clone())
+        );
+
+        std::fs::write(&path, doc("a9", "r9", r#","expiresAt":5"#)).unwrap();
+        let mut m = held();
+        assert_eq!(f.load(&path, &mut m).unwrap().access_token, "a9");
+        assert!(m.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn account_label() {
         let l = |p: &str| super::account_label(std::path::Path::new(p));

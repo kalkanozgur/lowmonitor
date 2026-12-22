@@ -80,14 +80,15 @@ pub enum Cmd {
     Control(Control),
 }
 pub type CmdReq = (Cmd, SyncSender<Result<(), ErrorCode>>);
-/// Döngü her tick'te bakar; daha uzun beklenirse cevapsız sayılır.
+/// Döngü her tick'te bakar; örnekleme aralığından bu kadar uzun beklenirse cevapsız sayılır.
 const CMD_WAIT: Duration = Duration::from_secs(3);
 
 /// Kuyruk dolu ya da döngü cevapsızsa `None`.
 fn ask(srv: &Server, cmd: Cmd) -> Option<Result<(), ErrorCode>> {
     let (tx, rx) = sync_channel(1);
+    let tick = Duration::from_millis(srv.publ.lock().interval_ms.into());
     srv.cmd.try_send((cmd, tx)).ok()?;
-    rx.recv_timeout(CMD_WAIT).ok()
+    rx.recv_timeout(CMD_WAIT + tick).ok()
 }
 
 type Frame = Arc<[u8]>;

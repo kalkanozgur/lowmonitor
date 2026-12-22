@@ -640,6 +640,39 @@ fn query_events_chunks_and_terminates() {
     assert_eq!(sizes, [EVENTS_PER_FRAME, EVENTS_PER_FRAME, 3]);
 }
 
+/// Hello göndermeyen bağlantılar sınırlı: IP başına 4, toplam 16; yer boşalınca yenisi girer.
+#[test]
+fn unauthenticated_connections_are_capped() {
+    let hub = Hub::default();
+    let ip = |n: u8| IpAddr::from([192, 168, 1, n]);
+    let mut held: Vec<_> = (0..4).map(|_| hub.admit(ip(1)).unwrap()).collect();
+    assert!(hub.admit(ip(1)).is_none());
+    for n in 2..5 {
+        held.extend((0..4).map(|_| hub.admit(ip(n)).unwrap()));
+    }
+    assert!(hub.admit(ip(9)).is_none());
+    held.pop();
+    assert!(hub.admit(ip(9)).is_some());
+}
+
+/// Bayt damlatan bağlantı da `HELLO_TIMEOUT` sonunda düşer.
+#[test]
+fn trickled_hello_times_out() {
+    use std::io::Write;
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut s = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+    std::thread::spawn(move || {
+        // Uzunluğu büyük bir çerçeve: baytlar geldikçe okuma zaman aşımı yenilenirdi
+        while s.write_all(&[1]).is_ok() {
+            std::thread::sleep(HELLO_TIMEOUT / 6);
+        }
+    });
+    let t = std::time::Instant::now();
+    let r = handle_in(l.accept().unwrap().0, SLOT_LAN, "t", &Hub::default(), &Null);
+    assert!(r.is_err());
+    assert!(t.elapsed() < HELLO_TIMEOUT * 2, "{:?}", t.elapsed());
+}
+
 /// Hello zaman aşımı oturuma taşmamalı (Windows'ta try_clone'lu handle timeout'u paylaşmıyor).
 #[test]
 fn idle_session_survives_hello_timeout() {

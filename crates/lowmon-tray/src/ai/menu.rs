@@ -85,7 +85,7 @@ fn ag_status_line(now: i64) -> String {
     let Ok(g) = GEMINI.lock() else {
         return String::new();
     };
-    if !g.last_err.is_empty() && g.groups.is_empty() {
+    if !g.last_err.is_empty() {
         return clip(&format!("{}: {}", tr("Hata", "Error"), g.last_err), 80);
     }
     if g.groups.is_empty() {

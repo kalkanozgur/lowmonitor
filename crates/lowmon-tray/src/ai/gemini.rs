@@ -53,7 +53,7 @@ pub(super) fn poll_gemini(now: i64, refresh_sec: u64) {
     let interval = (refresh_sec as i64).clamp(15, 60);
     let should_fetch = {
         let Ok(mut g) = GEMINI.lock() else { return };
-        if g.fetching || (g.last_fetch != 0 && now - g.last_fetch < interval) {
+        if g.fetching || (g.last_fetch != 0 && (now - g.last_fetch).abs() < interval) {
             false
         } else {
             g.fetching = true;
@@ -75,7 +75,9 @@ pub(super) fn poll_gemini(now: i64, refresh_sec: u64) {
                     g.last_err.clear();
                 }
                 Err(e) => {
-                    log(&format!("antigravity: {e}"));
+                    if g.last_err != e {
+                        log(&format!("antigravity: {e}"));
+                    }
                     g.last_err = e;
                 }
             }

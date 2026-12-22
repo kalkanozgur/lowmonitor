@@ -403,8 +403,9 @@ mod agy {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const TIMEOUT: Duration = Duration::from_secs(20);
-    /// (son çalıştırma, son sonuç)
-    static LAST: Mutex<(i64, Vec<QuotaGroup>)> = Mutex::new((0, Vec::new()));
+    /// (son çalıştırma, son sonuç); hata da saklanır: aralık içinde eski kota "başarılı" görünmesin
+    type Last = (i64, Result<Vec<QuotaGroup>, String>);
+    static LAST: Mutex<Last> = Mutex::new((0, Ok(Vec::new())));
 
     fn exe() -> PathBuf {
         PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
@@ -421,15 +422,11 @@ mod agy {
         }
         // Kilit çalıştırma boyunca tutulur: tray ve UI aynı anda iki agy başlatmasın
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if last.0 != 0 && now - last.0 < refresh_sec as i64 {
-            return Some(Ok(last.1.clone()));
+        // Hata da aralığı bekler: başarısız agy her turda yeniden başlatılmasın. abs: saat geri alınabilir
+        if last.0 == 0 || (now - last.0).abs() >= refresh_sec as i64 {
+            *last = (now, run(&exe).map(|out| parse_agy_usage(&out, now)));
         }
-        // Hata da aralığı bekler: başarısız agy her turda yeniden başlatılmasın
-        last.0 = now;
-        Some(run(&exe).map(|out| {
-            last.1 = parse_agy_usage(&out, now);
-            last.1.clone()
-        }))
+        Some(last.1.clone())
     }
 
     fn run(exe: &Path) -> Result<String, String> {

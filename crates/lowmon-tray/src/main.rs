@@ -74,6 +74,7 @@ const WM_UPDATE_DL: u32 = WM_APP + 9;
 const WM_DEFER: u32 = WM_APP + 11;
 const DEFER_PAUSE: usize = 1;
 const DEFER_THEME: usize = 2;
+const DEFER_MENU: usize = 3;
 /// İkinci tray kopyası (Başlat kısayolu / autostart) → çalışan kopya: ikon + göstergeyi yeniden kur
 pub(crate) const WM_REBUILD: u32 = WM_APP + 12;
 /// Uyandıktan / ekran değişiminden sonra göstergeyi geri kurma gecikmesi (explorer taskbar'ı kursun)
@@ -266,7 +267,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // Sensör okuması geldi; servis çalışıyorsa çizim zaten WM_DATA ritminde (2 s'de iki çizim olmasın)
         sys::WM_SYS if LATEST.lock().unwrap_or_else(|e| e.into_inner()).is_none() => sys::render(),
-        WM_TRAY if lp as u32 == WM_RBUTTONUP => menu(hwnd),
+        // Menü kendi ileti döngüsünü çalıştırır: `BAR` ödünçteyken içeriden açılmasın diye kuyruktan
+        WM_TRAY if lp as u32 == WM_RBUTTONUP => {
+            // SAFETY: kendi penceremiz.
+            unsafe { PostMessageW(hwnd, WM_DEFER, DEFER_MENU, 0) };
+        }
         ai::WM_AI => ai::render(),
         // Adres değişimi birkaç bildirim üretir (eski sil + yeni ekle); bind hâlâ doğruysa iş yok.
         WM_NETCHANGE if DECK.with_borrow(|d| d.as_ref().is_some_and(|d| d.bind_stale())) => {
@@ -350,6 +355,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             lowmon_deck::log::write("gösterge söküldü");
             ai::pause();
         }
+        WM_DEFER if wp == DEFER_MENU => menu(hwnd),
         WM_DEFER if wp == DEFER_THEME => {
             ai::render();
             sys::render();

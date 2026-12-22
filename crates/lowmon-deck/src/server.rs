@@ -43,6 +43,20 @@ pub trait Backend: Send + Sync {
     }
 }
 
+/// Hello için toplam süre: soket zaman aşımı okuma başınadır, bayt damlatan bağlantı onu hiç doldurmaz.
+struct Until<'a>(&'a mut BufReader<TcpStream>, std::time::Instant);
+
+impl std::io::Read for Until<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.1.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.0.get_ref().set_read_timeout(Some(left))?;
+        self.0.read(b)
+    }
+}
+
 /// Yuva yerel adresten: loopback dinleyici → PC arayüzü, diğeri → telefon (ADR-0003).
 pub(super) fn handle(
     stream: TcpStream,
@@ -68,14 +82,21 @@ pub(super) fn handle_in(
     backend: &dyn Backend,
 ) -> Result<(), FrameError> {
     let peer = stream.peer_addr().ok();
+    let waiting = match peer.filter(|_| slot == SLOT_LAN) {
+        Some(p) => match hub.admit(p.ip()) {
+            Some(w) => Some(w),
+            None => return Ok(()),
+        },
+        None => None,
+    };
     stream.set_nodelay(true).ok();
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok();
     // Timeout'lar okuyan handle'a: Windows'ta try_clone'lu handle SO_RCVTIMEO'yu paylaşmıyor.
     let mut rd = BufReader::new(stream.try_clone()?);
-    rd.get_ref().set_read_timeout(Some(HELLO_TIMEOUT)).ok();
     let mut buf = [0u8; MAX_FRAME];
 
-    match read_frame::<_, C2S>(&mut rd, &mut buf)? {
+    let until = std::time::Instant::now() + HELLO_TIMEOUT;
+    match read_frame::<_, C2S>(&mut Until(&mut rd, until), &mut buf)? {
         C2S::Hello {
             proto,
             token: t,
@@ -94,6 +115,7 @@ pub(super) fn handle_in(
                 write_frame(&mut BufWriter::new(stream), &S2C::Error(e))?;
                 return Ok(());
             }
+            drop(waiting);
             log!("+ bağlandı: {name} {peer:?}");
             rd.get_ref().set_read_timeout(Some(READ_TIMEOUT)).ok();
             let ip = peer.map(|p| p.ip());

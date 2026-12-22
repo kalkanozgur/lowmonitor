@@ -34,6 +34,7 @@ pub fn run(
 ) -> io::Result<Report> {
     let logs = root.join("logs");
     let mut report = Report::default();
+    let mut found = Vec::new();
     for entry in fs::read_dir(&logs)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
@@ -42,7 +43,6 @@ pub fn run(
         let Some(day) = parse_day(&name) else {
             continue;
         };
-        let age = today.saturating_sub(day);
         if let Some(orig) = name.strip_suffix(".tmp") {
             // Önceki çalışma silme ile yeniden adlandırma arasında kesildi
             let orig = logs.join(orig);
@@ -53,10 +53,24 @@ pub fn run(
             }
             continue;
         }
+        found.push((path, day, name.ends_with(".lwm")));
+    }
+    // Saat ileri kaçmış olabilir (BIOS pili, elle): bugünden önceki en yeni gün bile süresi dolmuşsa bu tur
+    // atlanır, yoksa bütün geçmiş silinir. Uzun süre kapalı kalan PC'de silme ertesi güne kalır.
+    let newest = found
+        .iter()
+        .filter(|f| f.2 && f.1 < today)
+        .map(|f| f.1)
+        .max();
+    if newest.is_some_and(|d| today - d > total_days as u64) {
+        return Ok(report);
+    }
+    for (path, day, segment) in found {
+        let age = today.saturating_sub(day);
         if age > total_days as u64 {
             fs::remove_file(&path)?;
             report.deleted += 1;
-        } else if age > raw_days as u64 && name.ends_with(".lwm") {
+        } else if age > raw_days as u64 && segment {
             match downsample(&path, master)? {
                 Some(true) => report.downsampled += 1,
                 Some(false) => {}
@@ -472,6 +486,29 @@ mod tests {
         fs::write(&p, &b).unwrap();
         assert_eq!(run(&r, &KEY, 7, 30, TODAY).unwrap().skipped, 1);
         assert_eq!(fs::read(&p).unwrap(), b);
+    }
+
+    /// Saat bir yıl ileri kaçarsa geçmiş silinmez; saat düzelince (ya da yeni gün oluşunca) saklama sürer.
+    #[test]
+    fn clock_jump_does_not_wipe_history() {
+        let r = root("jump");
+        for age in [1, 2, 40] {
+            raw_segment(&r, TODAY - age, 1);
+        }
+        let count = || fs::read_dir(r.join("logs")).unwrap().count();
+        assert_eq!(
+            run(&r, &KEY, 7, 30, TODAY + 365).unwrap(),
+            Report::default()
+        );
+        // Yanlış saatle açılmış dosya korumayı ikinci kaçışta devre dışı bırakmamalı
+        raw_segment(&r, TODAY + 365, 1);
+        assert_eq!(
+            run(&r, &KEY, 7, 30, TODAY + 365).unwrap(),
+            Report::default()
+        );
+        assert_eq!(count(), 4);
+        assert_eq!(run(&r, &KEY, 7, 30, TODAY).unwrap().deleted, 1);
+        assert_eq!(count(), 3);
     }
 
     #[test]

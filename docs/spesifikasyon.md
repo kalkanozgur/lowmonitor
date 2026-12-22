@@ -241,12 +241,14 @@ Seal block (segment kapanırken, kayıt tipi 0xFF)
 | **Toplam** | | **~20 MB** |
 
 - Downsample her gün 03:00, `THREAD_PRIORITY_IDLE` thread'de; çıktı yeni zincirli segment, eski ham segment doğrulandıktan sonra silinir.
+- Silme ve özetleme yapılmaz (ADR-0073): `config.toml` okunamıyor / hatalıyken; bugünden önceki en yeni segment bile saklama süresinden eskiyken (saat ileri kaçmış).
 
 ### 5.6 Dayanıklılık ve bilinen sınırlar
 - `SERVICE_CONTROL_PRESHUTDOWN` ve `STOP`'ta tampon flush + Seal → kayıp yok.
 - Çökmede en fazla 60 s kayıp; açılışta mühürsüz segment doğrulanır, `Gap` kaydıyla devam edilir.
 - **Sınır:** Açık (mühürsüz) segmentin *son* blokları silinirse tek başına tespit edilemez.
   - Önlem: zincir başı (son tag + blok sayısı) `state.bin`'e ayrı ACL ile yazılır; tutarsızlık açılışta `Event` olarak loglanır.
+- Blok `state.bin`'den önce diske zorlanır. Saat 1 saatten fazla geri alınırsa doğru günün segmentine dönülür (ADR-0073).
 
 ---
 

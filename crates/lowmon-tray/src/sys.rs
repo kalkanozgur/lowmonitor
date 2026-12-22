@@ -22,6 +22,8 @@ pub const BLOCK: usize = 0;
 const PERIOD: Duration = Duration::from_secs(2);
 
 static READING: Mutex<Option<Reading>> = Mutex::new(None);
+/// Süren sıcaklık alarmları. Ayar değişince iş parçacığı yenilenir, alarm sürer (kapanıp yeniden çalmaz).
+static HOT: Mutex<[bool; 3]> = Mutex::new([false; 3]);
 /// Çalışan sensör iş parçacığının kuşağı; değişince eski iş parçacığı bir sonraki turda çıkar.
 static GEN: AtomicU32 = AtomicU32::new(0);
 /// Sensör iş parçacığı çalışıyor (tek kopya).
@@ -101,10 +103,17 @@ fn push_temp(edges: &[(usize, bool, i32)]) {
     }
 }
 
-/// İş parçacığı biterken açık alarmları temizle: okunmayan sıcaklık için alarm asılı kalmasın.
-fn clear_temp(on: &mut [bool; 3]) {
-    let edges: Vec<_> = (0..3).filter(|&i| on[i]).map(|i| (i, false, 0)).collect();
-    *on = [false; 3];
+fn hot() -> std::sync::MutexGuard<'static, [bool; 3]> {
+    HOT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Artık okunmayan sıcaklıkların açık alarmları temizlenir: asılı kalmasın.
+fn clear_temp(which: std::ops::Range<usize>) {
+    let mut on = hot();
+    let edges: Vec<_> = which
+        .filter(|&i| std::mem::take(&mut on[i]))
+        .map(|i| (i, false, 0))
+        .collect();
     push_temp(&edges);
 }
 
@@ -127,23 +136,31 @@ pub fn sync(hwnd: HWND) {
             let mut s = Sensors::open(src);
             // Sıcaklık geçmişi (ADR-0035): dakika bitince bir kayıt
             let (mut minute, log_path) = (log::Minute::default(), log::path());
-            let mut hot = [false; 3];
+            if !src.cpu_temp {
+                clear_temp(0..1); // ayar kapandı: değer artık hiç gelmez
+            }
             while GEN.load(Ordering::Relaxed) == generation {
                 if !wanted() {
                     // Çıkmadan önce bayrağı bırak, sonra yeniden bak: arada abone geldiyse sync bizi görmedi
                     RUNNING.store(false, Ordering::Release);
                     if !wanted() || RUNNING.swap(true, Ordering::AcqRel) {
-                        clear_temp(&mut hot);
+                        clear_temp(0..3);
                         return;
                     }
                 }
                 let r = s.read();
-                push_temp(&temp_edges(
-                    &mut hot,
-                    &r,
-                    TEMP_WARN.load(Ordering::Relaxed),
-                    DISK_WARN.load(Ordering::Relaxed),
-                ));
+                {
+                    let mut on = hot();
+                    if GEN.load(Ordering::Relaxed) != generation {
+                        break; // okurken yenilendik: alarmlar yeni iş parçacığının
+                    }
+                    push_temp(&temp_edges(
+                        &mut on,
+                        &r,
+                        TEMP_WARN.load(Ordering::Relaxed),
+                        DISK_WARN.load(Ordering::Relaxed),
+                    ));
+                }
                 *READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
                 let now_s = lowmon_core::time::now_ms() / 1000;
                 if let Some(rec) = minute.add(now_s, &r)
@@ -158,8 +175,10 @@ pub fn sync(hwnd: HWND) {
                 unsafe { PostMessageW(owner as HWND, WM_SYS, 0, 0) };
                 std::thread::sleep(PERIOD);
             }
-            clear_temp(&mut hot);
-            // Kuşak değişti (stop/start): yeni iş parçacığı RUNNING'i zaten aldı ya da alacak
+            // Kuşak değişti (stop/start): yeni iş parçacığı RUNNING'i zaten aldı ya da alacak, alarmlar ona kalır
+            if !wanted() {
+                clear_temp(0..3);
+            }
         });
     if let Err(e) = spawned {
         RUNNING.store(false, Ordering::Release);

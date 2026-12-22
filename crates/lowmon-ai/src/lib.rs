@@ -320,9 +320,11 @@ pub struct Account {
 }
 
 impl State {
-    /// Veri eski: son sorgu hatalı, sorgu kapalı ya da 2 aralıktan eski.
+    /// Veri eski: son sorgu hatalı, sorgu kapalı ya da 2 aralıktan eski (abs: saat geri alınabilir).
     pub fn stale(&self, now: i64, refresh_sec: u64) -> bool {
-        !self.error.is_empty() || !self.active || now - self.fetched_at > 2 * refresh_sec as i64
+        !self.error.is_empty()
+            || !self.active
+            || (now - self.fetched_at).abs() > 2 * refresh_sec as i64
     }
 }
 

@@ -234,6 +234,7 @@ fn content_tokens(doc: &[u8], content: Span) -> f64 {
         .sum()
 }
 
+#[derive(Clone)]
 struct Pending {
     id: String,
     model: String,
@@ -250,6 +251,7 @@ struct Pending {
 }
 
 /// Akış analizörü: dökümü satır satır besle, sonra bir kez `finish`.
+#[derive(Clone)]
 pub struct Analyzer {
     names: Vec<String>,
     /// bağlamdaki tahmini token, grup başına
