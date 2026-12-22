@@ -96,7 +96,7 @@ pub fn refresh(ui: &MainWindow, offset: i64) {
 pub fn poll_live(ui: &MainWindow, done: fn(&MainWindow)) {
     let now = unix_now();
     // Kurulum ~20–60 ms (2026-12-13 ölçümü); harcama kovası 10 dk olduğundan 2 dk yeterli
-    if now - LIVE_AT.get() < 120 {
+    if (now - LIVE_AT.get()).abs() < 120 {
         return;
     }
     LIVE_AT.set(now);
@@ -116,7 +116,7 @@ fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 
         // Antigravity RPC rapora paralel (yerel sunucu yanıtsızsa süreler toplanmasın)
         let groups = quotas.then(|| {
             let r = cfg.refresh_sec;
-            std::thread::spawn(move || lowmon_ai::antigravity::fetch_groups(r).unwrap_or_default())
+            std::thread::spawn(move || lowmon_ai::antigravity::fetch_groups(r).ok())
         });
         let d = report::build(
             &lowmon_ai::report_paths(&cfg),
@@ -126,13 +126,16 @@ fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 
         let q = groups.map(|g| {
             let codex =
                 lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
-            (g.join().unwrap_or_default(), codex)
+            (g.join().ok().flatten(), codex)
         });
         let _ = w.upgrade_in_event_loop(move |ui| {
             BUSY.set(None);
             DATA.set(Some(d));
             if let Some((groups, codex)) = q {
-                QUOTAS.set(groups);
+                // Okunamadıysa son kota kalır (kartta kendi zamanı yazar)
+                if let Some(g) = groups {
+                    QUOTAS.set(g);
+                }
                 CODEX.set(codex);
             }
             COLORS.set(cfg.colors);

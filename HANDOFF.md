@@ -3,6 +3,8 @@
 
 ## Devir (2026-12-22) — performans serileri (dal `claude/sharp-goodall-7bfa3e`)
 **Durum:** üç seri bitti (ADR-0072), PR #135 birleşti. Canlı 12,94 → ~3,0 ms/s, sonra ana thread 3,2 → 2,2. 334 test geçti. Yeni tray bu worktree'nin `target\r4\release`'inden çalışıyor. Büyük dosyalar (`tray/ai.rs`, `tray/main.rs`, `ui/main.rs`, `deck/lib.rs`, `taskbar/bar.rs`) alt modüllere bölündü.
+- 4. seri (hata avı, dal `perf/round-4`, ADR-0073): 22 düzeltme, 342 test. Servis düzeltmeleri **kurulumla gelir** (kurulu servis eski). Yeni tray `target\r5\release`'ten çalışıyor.
+- Elle denenecek: tray sağ tık menüsü (artık kuyruktan açılır), arayüzden port değiştirme, kurulum sihirbazını iptal, USB belleği "Güvenle kaldır" (servis disk tutamacını açık tutuyor olabilir; doğrulanmadı).
 - Sonra: elle deneme (explorer yeniden başlatma, Başlat menüsü, taskbar gizleme, tam ekran, iki monitör); `lowvolume` fare kancası (ayrı depo). Ölçümde `TotalProcessorTime` değil `QueryProcessCycleTime`.
 
 ## Devir (2026-12-20) — AI balonu: ADR-0068 Faz 1 + `update_focus` tamam
@@ -24,7 +26,7 @@
 - ADR-0067 CPU ölçümü (ayrıntılı açık / kapalı, ms/s) yapılmadı.
 - `TaskCreate` / `TaskUpdate` plan araçları okunmuyor (yalnız `update_plan`, `TodoWrite`).
 - Kurulu v1.6.1'e dönüşte `taskbar.toml`'dan `bubble_verbose` silinmeli (`deny_unknown_fields` → taskbar ayarları varsayılana döner); hook'lar kurulu tray menüsünden yeniden kurulmalı.
-- v1.6.1'den kalan: `agy usage` zaman aşımında yetim `language_server` (gözlenmedi); Antigravity kapanınca Gemini havuzu yer tutucuya dönüyor, RPC / agy hatası her turda loglanıyor.
+- v1.6.1'den kalan: `agy usage` zaman aşımında yetim `language_server` (gözlenmedi); Antigravity kapanınca Gemini havuzu yer tutucuya dönüyor.
 - Takip edilmeyen yerel dosyalar (`claude-thinking.md`, `lowmonitor_full.txt`, `graphify-out/`, `research/`, `docs/referans/ai_studio_code.md`, `docs/olcumler/2026-11-*.csv`, `scripts/soak.csv`) commit'e girmemeli (`git add -A` yok).
 
 **Açık sorular**
@@ -148,7 +150,7 @@ Repo dışı: `E:\Documents\Claude\Tools\usage_summary.py` aynı isteği araya a
 
 ### Kısayollar (`shortcut:` borcu)
 - Kopya Claude girişi `accounts.txt` org önbelleğiyle düşer: yeni kopya ilk sorgudan ve tray yeniden açılışından sonra kaybolur; varsayılan giriş başka hesaba geçerse `accounts.txt` silinene dek gizli
-- Firewall kuralı portu sabit 47800; istemcisiz `/v1/info` ağ thread'ini ≤ 1 örnek bloklar
+- Firewall kuralı portu sabit 47800
 - Anahtar bellekten silinmiyor (zeroize yok)
 - ~~Export yazıcının bellekteki son ≤ 60 s'sini içermiyor~~ → M4 flush (döngü ≤ 1 s içinde, 3 s zaman aşımı); QueryRange hâlâ son ≤ 60 s'siz (her kullanıcı tetikleyebileceği için flush yok)
 - Tray ikonu sabit 16 px (DPI); menüden autostart kayıt hatası sessiz

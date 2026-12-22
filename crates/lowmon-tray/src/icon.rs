@@ -1,6 +1,7 @@
 //! Tray simgesi, ipucu ve alarm balonu.
 use super::*;
 use windows_sys::Win32::{
+    Foundation::ERROR_TIMEOUT,
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
         DeleteObject, GetDC, ReleaseDC,
@@ -176,7 +177,11 @@ pub(super) fn notify(hwnd: HWND, msg: u32) {
         if same {
             nid.uFlags &= !NIF_ICON;
         }
-        let ok = Shell_NotifyIconW(msg, &nid) != 0;
+        let mut ok = Shell_NotifyIconW(msg, &nid) != 0;
+        // Simge kabukta yok (oturum açılışında NIM_ADD düşmüş): yeniden eklenir. Zaman aşımı "yok" demek değil.
+        if !ok && !same && msg == NIM_MODIFY && GetLastError() != ERROR_TIMEOUT {
+            ok = Shell_NotifyIconW(NIM_ADD, &nid) != 0;
+        }
         ICON_PX.set((ok && !icon.is_null()).then_some(px));
         let old = ICON.replace(icon);
         if !old.is_null() && old != icon {

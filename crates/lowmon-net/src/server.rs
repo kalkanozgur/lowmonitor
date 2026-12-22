@@ -17,7 +17,10 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     net::{IpAddr, TcpListener, TcpStream},
     os::windows::{fs::OpenOptionsExt, io::AsRawSocket},
-    sync::{Condvar, Mutex, MutexGuard},
+    sync::{
+        Condvar, Mutex, MutexGuard,
+        mpsc::{Receiver, RecvTimeoutError, sync_channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -34,6 +37,8 @@ const RETRY: Duration = Duration::from_secs(10);
 /// Pipe'tan 1 Hz alınır, istemci başına `rate_ms / 1000`'de bir gönderilir.
 const PIPE_RATE_MS: u32 = 1000;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
+/// İstemci yokken `/v1/info` örneği en çok bu kadar beklenir (ağ thread'i bekler).
+const INFO_WAIT: Duration = Duration::from_millis(1500);
 /// Aynı anda el sıkışmada bekleyen bağlantı sınırı.
 const MAX_PENDING: usize = 8;
 
@@ -61,6 +66,8 @@ pub struct Shared {
     wake: Condvar,
     /// Pipe açıkken son örnek; `/v1/info` id'leri için. Pipe kapanınca boşalır.
     last: Mutex<Option<Sample>>,
+    /// Süren tek seferlik okuma (`probe`).
+    probing: Mutex<Option<Receiver<Option<Sample>>>>,
 }
 
 impl Shared {
@@ -86,6 +93,31 @@ impl Shared {
 
     fn last(&self) -> Option<Sample> {
         self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// İstemci yokken tek örnek. Servis duraklatılmışsa okuma asılı kalır → ayrı thread, ağ thread'i en çok
+    /// `INFO_WAIT` bekler. Aynı anda tek okuma (fazlası servisin 8 pipe yuvasını doldururdu); geç gelen örnek
+    /// sonraki isteğe kalır (yalnız disk / ağ kimlikleri kullanılır, eskimesi zararsız).
+    fn probe(&self, read: fn() -> io::Result<Sample>) -> Option<Sample> {
+        let mut g = self.probing.lock().unwrap_or_else(|e| e.into_inner());
+        let rx = match g.take() {
+            Some(rx) => rx,
+            None => {
+                let (tx, rx) = sync_channel(1);
+                thread::Builder::new()
+                    .name("info".into())
+                    .spawn(move || {
+                        let _ = tx.send(read().ok());
+                    })
+                    .ok()?;
+                rx
+            }
+        };
+        let r = rx.recv_timeout(INFO_WAIT);
+        if matches!(r, Err(RecvTimeoutError::Timeout)) {
+            *g = Some(rx);
+        }
+        r.ok().flatten()
     }
 
     /// Token'ı artık kayıtlı olmayan istemcileri düşürür (`unpair --all`).
@@ -170,8 +202,7 @@ fn step(p: &mut Pending, ctx: &Ctx, guard: &mut Guard, shared: &Shared, now: Ins
     }
     match (r.method.as_str(), r.path.as_str(), &r.ws_key, token) {
         ("GET", "/v1/info", None, Some(_)) => {
-            // shortcut: istemci yokken tek seferlik pipe okuması ağ thread'ini ≤ 1 s bloklar (info nadir: istemci açılışı)
-            match shared.last().or_else(|| one_sample().ok()) {
+            match shared.last().or_else(|| shared.probe(one_sample)) {
                 Some(s) => {
                     let body = info_json(
                         &s,
@@ -447,6 +478,25 @@ mod tests {
     }
 
     const WS_HEAD: &str = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+    /// Servis yanıtsızken istek sınırlı bekler, ikinci okuma açılmaz, geç gelen örnek sonraki isteğe kalır.
+    #[test]
+    fn info_probe_is_bounded_and_single() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        static CALLS: AtomicU32 = AtomicU32::new(0);
+        fn slow() -> io::Result<Sample> {
+            CALLS.fetch_add(1, SeqCst);
+            thread::sleep(INFO_WAIT * 3 / 2);
+            Ok(Sample::default())
+        }
+        let s = Shared::default();
+        let t = Instant::now();
+        assert!(s.probe(slow).is_none());
+        assert!(t.elapsed() < INFO_WAIT * 5 / 4);
+        assert!(s.probe(slow).is_some());
+        assert_eq!(CALLS.load(SeqCst), 1);
+        assert!(s.probe(|| Err(ErrorKind::NotFound.into())).is_none());
+    }
 
     #[test]
     fn auth_pair_origin_limits_and_revoke() {

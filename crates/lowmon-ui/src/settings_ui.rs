@@ -195,7 +195,7 @@ pub(super) fn svc_init(ui: &MainWindow) {
     svc_load(ui, None);
 }
 
-pub(super) fn settings_init(ui: &MainWindow) {
+pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
     ui.set_tray(tray_state(None));
     let w = ui.as_weak();
     ui.on_st_edited(move || {
@@ -278,6 +278,15 @@ pub(super) fn settings_init(ui: &MainWindow) {
                     )
                 };
                 settings_load(&ui, Some(note.into()));
+                // Tray yeni portta dinleyecek; arayüz eskisini sonsuza dek denemesin
+                if written[2]
+                    && old.port != new.port
+                    && let Some((port, token)) = target()
+                {
+                    let reason = tr("port değişti", "port changed").into();
+                    apply(&ui, Event::Disconnected { reason }, offset);
+                    start_client(&ui, port, token, offset);
+                }
                 tray_refresh(&ui, 500, false);
             }
             Err(e) => {

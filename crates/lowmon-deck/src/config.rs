@@ -89,7 +89,7 @@ pub fn load_or_create(path: &std::path::Path, legacy: &std::path::Path) -> std::
         std::fs::create_dir_all(d)?;
     }
     // {:?}: tırnak/ters bölü kaçışı TOML temel dizgesiyle uyumlu (IP ve hex token için yeterli).
-    std::fs::write(
+    lowmon_core::fs::write_atomic(
         path,
         format!(
             "# bind: BU PC'nin LAN IP'si (telefonunki değil). Telefon ⚙ bu adres + port + token.\n\
@@ -97,7 +97,8 @@ pub fn load_or_create(path: &std::path::Path, legacy: &std::path::Path) -> std::
              # power: telefondan uyku / kapat / yeniden başlat (false = kapalı).\n\
              bind = {:?}\nport = {}\ntoken = {:?}\npower = {}\n",
             c.bind, c.port, c.token, c.power
-        ),
+        )
+        .as_bytes(),
     )?;
     if migrated {
         log!("ayar taşındı: {} → {}", legacy.display(), path.display());
@@ -137,7 +138,7 @@ pub fn set_lan(path: &std::path::Path, legacy: &std::path::Path, on: bool) -> st
         })
         .collect();
     out.push(String::new());
-    std::fs::write(path, out.join("\n"))
+    lowmon_core::fs::write_atomic(path, out.join("\n").as_bytes())
 }
 
 /// Telefon sunucusu LAN'da dinliyor mu: `bind` loopback değilse. Dosya yok / okunamaz → açık (eski varsayılan).

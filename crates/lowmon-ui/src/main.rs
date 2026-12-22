@@ -68,7 +68,7 @@ fn main() -> Result<(), slint::PlatformError> {
     events_init(&ui, offset);
     hist_init(&ui, offset);
     procs_init(&ui, offset);
-    settings_init(&ui);
+    settings_init(&ui, offset);
     if admin {
         ui.set_admin(true);
         ui.set_settings_cat(5);
@@ -113,6 +113,9 @@ fn main() -> Result<(), slint::PlatformError> {
 /// İstemciyi başlatır; `Rc<Client>` kancaların (küçültme, Yenile, bağlanınca geçmiş) closure'larında yaşar.
 fn start_client(ui: &MainWindow, port: u16, token: String, offset: i64) {
     let weak = ui.as_weak();
+    // Port değişince eski istemcinin gecikmiş olayları (en geç "koptu") yeni bağlantıyı bozmasın
+    let mine = CLIENT_GEN.get() + 1;
+    CLIENT_GEN.set(mine);
     let client = Rc::new(Client::start(
         Config {
             host: "127.0.0.1".into(),
@@ -121,7 +124,11 @@ fn start_client(ui: &MainWindow, port: u16, token: String, offset: i64) {
             name: tr("LowMonitor arayüzü", "LowMonitor interface").into(),
         },
         move |ev| {
-            let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, ev, offset));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if CLIENT_GEN.get() == mine {
+                    apply(&ui, ev, offset);
+                }
+            });
         },
     ));
     client.subscribe(topics(MINIMIZED.with(|m| m.get())));
@@ -256,6 +263,8 @@ fn sync_model<T: Clone + PartialEq + 'static>(m: &ModelRc<T>, v: Vec<T>) {
 }
 
 thread_local! {
+    /// Geçerli istemcinin sırası (`start_client`)
+    static CLIENT_GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static CLIENT: std::cell::RefCell<Option<Rc<Client>>> = const { std::cell::RefCell::new(None) };
     /// Son AI durumu: geri sayım her metrik örneğinde yenilenir (ek timer yok).
     static LAST_AI: std::cell::RefCell<Option<AiUsage>> = const { std::cell::RefCell::new(None) };

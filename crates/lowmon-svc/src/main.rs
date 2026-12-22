@@ -91,15 +91,20 @@ fn uptime_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// config.toml yoksa varsayılan; hatalıysa varsayılan + hata metni.
+/// config.toml yoksa varsayılan; okunamaz ya da hatalıysa varsayılan + hata metni, ama geçmiş silinmez:
+/// kullanıcının saklama süresi bilinmiyor, varsayılan 7/30 günle silmek geri alınamaz.
 fn load_config(root: &Path) -> (Config, Option<String>) {
-    match fs::read_to_string(root.join("config.toml")) {
-        Err(_) => (Config::default(), None),
+    let err = match fs::read_to_string(root.join("config.toml")) {
         Ok(text) => match Config::parse(&text) {
-            Ok(c) => (c, None),
-            Err(e) => (Config::default(), Some(e)),
+            Ok(c) => return (c, None),
+            Err(e) => e,
         },
-    }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Config::default(), None),
+        Err(e) => e.to_string(),
+    };
+    let mut c = Config::default();
+    (c.retention.raw_days, c.retention.total_days) = (u32::MAX, u32::MAX);
+    (c, Some(err))
 }
 
 fn manager(access: ServiceManagerAccess) -> windows_service::Result<ServiceManager> {
@@ -650,6 +655,32 @@ mod tests {
             start_events(true, false),
             ["service_start", "config_invalid", "pipe_unavailable"]
         );
+    }
+
+    /// Okunamayan / bozuk ayar geçmişi varsayılan 30 günle sildirmemeli; dosya yoksa varsayılan geçerli.
+    #[test]
+    fn broken_config_keeps_history() {
+        let dir = std::env::temp_dir().join(format!("lowmon-test-{}-badcfg", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let days = || {
+            let (c, e) = load_config(&dir);
+            (c.retention.raw_days, c.retention.total_days, e.is_some())
+        };
+        assert_eq!(days(), (7, 30, false));
+        let utf16: Vec<u8> = "[retention]"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for bad in [
+            &b"[retention]\ntotal_days = 365\n[[alarm]\n"[..],
+            &[0xFF, 0xFE],
+            &utf16,
+        ] {
+            fs::write(dir.join("config.toml"), bad).unwrap();
+            assert_eq!(days(), (u32::MAX, u32::MAX, true));
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

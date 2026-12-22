@@ -6,8 +6,9 @@ use crate::json;
 use crate::usage::{SESSION_SEC, csv_file_name};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
-use std::io::BufRead;
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DAY: i64 = 86_400;
@@ -85,16 +86,30 @@ struct Transcript {
     project: String,
 }
 
-fn cache_key(t: &Transcript) -> String {
-    let ms = t
-        .mtime
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
-    // v3: özet model başına token + 10 dk harcama kovaları içerir; eski satırlar eşleşmez → bir kez yeniden ayrıştırılır
-    format!("v3|{}|{ms}|{}", t.path.display(), t.size)
+/// Claude Code subagent dökümleri: <proje>/<oturum>/subagents/*.jsonl
+fn subagent_files(t: &Transcript) -> impl Iterator<Item = (PathBuf, std::fs::Metadata)> + use<> {
+    jsonl_files(&t.path.with_extension("").join("subagents"))
 }
 
-fn jsonl_files(dir: &Path) -> impl Iterator<Item = (PathBuf, std::fs::Metadata)> {
+fn cache_key(t: &Transcript) -> String {
+    let ms = |t: SystemTime| t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let (mut n, mut bytes, mut newest) = (0, 0, 0);
+    for (_, m) in subagent_files(t) {
+        n += 1;
+        bytes += m.len();
+        newest = newest.max(m.modified().map_or(0, ms));
+    }
+    // v4: subagent dökümleri de anahtarda (ana döküm değişmeden büyürler); eski satırlar eşleşmez → bir kez
+    // yeniden ayrıştırılır
+    format!(
+        "v4|{}|{}|{}|{n}|{bytes}|{newest}",
+        t.path.display(),
+        ms(t.mtime),
+        t.size
+    )
+}
+
+fn jsonl_files(dir: &Path) -> impl Iterator<Item = (PathBuf, std::fs::Metadata)> + use<> {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -137,32 +152,74 @@ fn list_transcripts(claude_dir: &Path, max: usize) -> Vec<Transcript> {
     all
 }
 
-fn analyze_file(path: &Path, mut a: Analyzer) -> Option<Session> {
-    let mut r = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+/// Dökümün ayrıştırıldığı yer. Dökümler yalnız sona büyür: sonraki rapor eklenen satırlardan sürer
+/// (etkin oturum 10–40 MB, baştan 50–220 ms).
+#[derive(Default)]
+struct Tail {
+    /// İşlenen tam satırların sonu
+    at: u64,
+    /// `at`'tan önceki son baytlar; tutmuyorsa dosya yeniden yazılmıştır, baştan başlanır
+    seen: Vec<u8>,
+    a: Analyzer,
+}
+
+type Tails = BTreeMap<PathBuf, Tail>;
+/// Süreç geneli: arayüz her raporu yeni thread'de kurar. Yalnız etkin oturumlar kalır (`build`).
+static TAILS: Mutex<Tails> = Mutex::new(Tails::new());
+/// Bu süredir yazılmayan oturumun durumu tutulmaz (önbellek satırı yeter)
+const ACTIVE: Duration = Duration::from_secs(3600);
+
+impl Tail {
+    fn continues(&self, f: &mut std::fs::File) -> bool {
+        let mut b = vec![0; self.seen.len()];
+        f.seek(SeekFrom::Start(self.at - b.len() as u64)).is_ok()
+            && f.read_exact(&mut b).is_ok()
+            && b == self.seen
+    }
+}
+
+fn analyze_file(path: &Path, tails: &mut Tails) -> Option<Analyzer> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut t = tails
+        .remove(path)
+        .filter(|t| t.continues(&mut f))
+        .unwrap_or_default();
+    f.seek(SeekFrom::Start(t.at)).ok()?;
+    let mut r = std::io::BufReader::new(f);
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if r.read_until(b'\n', &mut line).ok()? == 0 {
-            break;
+    let mut half = None;
+    while r.read_until(b'\n', &mut line).ok()? > 0 {
+        let whole = line.ends_with(b"\n");
+        if whole {
+            t.at += line.len() as u64;
+            t.seen.clear();
+            t.seen
+                .extend_from_slice(&line[line.len().saturating_sub(64)..]);
         }
         while matches!(line.last(), Some(b'\n' | b'\r')) {
             line.pop();
         }
-        a.feed_line(&line);
+        if whole {
+            t.a.feed_line(&line);
+        } else {
+            // Yazılmakta olan son satır yalnız bu rapora girer, sonrakinde tamamı yeniden okunur
+            half.insert(t.a.clone()).feed_line(&line);
+        }
+        line.clear();
     }
-    Some(a.finish())
+    let a = half.unwrap_or_else(|| t.a.clone());
+    tails.insert(path.into(), t);
+    Some(a)
 }
 
-fn analyze_session(t: &Transcript) -> Option<Session> {
-    let mut a = Analyzer::default();
-    // Claude Code subagent dökümleri: <proje>/<oturum>/subagents/*.jsonl
-    let sub_dir = t.path.with_extension("").join("subagents");
-    for (p, _) in jsonl_files(&sub_dir) {
-        if let Some(s) = analyze_file(&p, Analyzer::default()) {
-            a.add_subagent(&s);
+fn analyze_session(t: &Transcript, tails: &mut Tails) -> Option<Session> {
+    let mut a = analyze_file(&t.path, tails)?;
+    for (p, _) in subagent_files(t) {
+        if let Some(s) = analyze_file(&p, tails) {
+            a.add_subagent(&s.finish());
         }
     }
-    let mut r = analyze_file(&t.path, a)?;
+    let mut r = a.finish();
     r.project = t.project.clone();
     Some(r)
 }
@@ -209,12 +266,17 @@ pub fn build(p: &Paths, max_sessions: usize, now: i64) -> Data {
         ..Default::default()
     };
     let mut cache = String::new();
+    let mut tails = std::mem::take(&mut *TAILS.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut active = Vec::new();
     for t in list_transcripts(&p.claude_dir, max_sessions) {
+        if t.mtime.elapsed().map_or(true, |d| d < ACTIVE) {
+            active.push((t.path.clone(), t.path.with_extension("")));
+        }
         let key = cache_key(&t);
         let s = match old.get(&key) {
             Some(s) => s.clone(),
             None => {
-                let Some(s) = analyze_session(&t) else {
+                let Some(s) = analyze_session(&t, &mut tails) else {
                     continue;
                 };
                 d.parsed += 1;
@@ -229,6 +291,8 @@ pub fn build(p: &Paths, max_sessions: usize, now: i64) -> Data {
         );
         d.sessions.push(s);
     }
+    tails.retain(|p, _| active.iter().any(|(f, dir)| p == f || p.starts_with(dir)));
+    *TAILS.lock().unwrap_or_else(|e| e.into_inner()) = tails;
     // Önbellek yazılamazsa rapor yine çıkar; sonraki sefer yeniden ayrıştırılır. Yeni ayrıştırma yoksa
     // yazılmaz (Canlı bandı birkaç dakikada bir kurar); listeden düşen eski kayıtlar zararsız kalır.
     if d.parsed > 0 || old.len() != d.sessions.len() {
@@ -426,7 +490,42 @@ mod tests {
         let d2 = build(&p, 30, now);
         assert_eq!(d2.parsed, 0);
         assert!((d2.sessions[0].total_effective - 6096.0).abs() < 0.06);
+        // yalnız subagent dökümü büyüdü: önbellek satırı geçersiz
+        std::fs::write(proj.join("s1/subagents/b.jsonl"), fixture).unwrap();
+        let d3 = build(&p, 30, now);
+        assert_eq!(d3.parsed, 1);
+        assert!((d3.sessions[0].total_effective - 9144.0).abs() < 1e-6);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Parça parça büyüyen döküm (satır ortasında kesilse de) tek seferde okunanla aynı; yeniden yazılan baştan.
+    #[test]
+    fn growing_transcript_matches_full_parse() {
+        let dir = std::env::temp_dir().join(format!("lowmon-test-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let fixture = include_str!("../fixtures/session_sample.jsonl").as_bytes();
+        let full = |b: &[u8]| {
+            std::fs::write(&p, b).unwrap();
+            analyze_file(&p, &mut Tails::new()).unwrap().finish()
+        };
+        let mut tails = Tails::new();
+        for end in (0..fixture.len()).step_by(97).chain([fixture.len()]) {
+            let want = full(&fixture[..end]);
+            assert_eq!(
+                analyze_file(&p, &mut tails).unwrap().finish(),
+                want,
+                "{end}"
+            );
+        }
+        assert!(tails[&p].at > 0);
+        // aynı boyda başka içerik: ilk satırlar iki kez
+        let first = fixture.iter().position(|b| *b == b'\n').unwrap() + 1;
+        let mut other = [&fixture[..first], fixture].concat();
+        other.truncate(fixture.len());
+        let want = full(&other);
+        assert_eq!(analyze_file(&p, &mut tails).unwrap().finish(), want);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Canlı bandının dakikalık yeniden kurulum maliyeti: ikinci kurulum önbellekten.

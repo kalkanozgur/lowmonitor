@@ -386,6 +386,7 @@ fn recreate_bar(blocks: usize) {
     BAR.set(None);
     BAR.set(Some(Bar::new(hwnd, WM_BAR, tb, &monitors)));
     crate::sys::render();
+    show_activity(); // yeni göstergenin balonları boş: süren "çalışıyor / bekliyor" kaybolmasın
 }
 
 /// Son durumla göstergeyi çizer (veri hiç yoksa gizler) ve deck'e yayınlar (değiştiyse gider).
@@ -458,12 +459,16 @@ pub fn rotate_tick() {
 /// `taskbar.toml` `[ai]` anahtarını değiştirir, sonra göstergeyi yeniden kurar (menü seçimleri).
 fn set_cfg(hwnd: HWND, key: &str, value: &str) {
     let path = lowmon_taskbar::config_path();
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
-    let new = lowmon_taskbar::set_ai_key(&old, key, value);
-    let r = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|_| lowmon_ai::win::write_atomic(&path, new.as_bytes()));
+    let r = match std::fs::read_to_string(&path) {
+        // Okunamayan dosya boş sayılmaz: bütün ayarların üzerine tek satır yazılırdı
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        old => {
+            let new = lowmon_taskbar::set_ai_key(&old.unwrap_or_default(), key, value);
+            path.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|_| lowmon_ai::win::write_atomic(&path, new.as_bytes()))
+        }
+    };
     if let Err(e) = r {
         log(&format!("taskbar.toml yazılamadı: {e}"));
         message(

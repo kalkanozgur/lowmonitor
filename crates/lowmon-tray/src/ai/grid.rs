@@ -4,7 +4,7 @@ use super::*;
 /// Codex: yerel oturum dosyasından (ADR-0047); en çok 10 sn'de bir okunur.
 pub(super) fn codex_state(now: i64) -> State {
     CODEX.with_borrow_mut(|c| {
-        if c.0 == 0 || now - c.0 >= 10 {
+        if c.0 == 0 || (now - c.0).abs() >= 10 {
             *c = (
                 now,
                 lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), now),

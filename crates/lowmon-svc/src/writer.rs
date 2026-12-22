@@ -6,7 +6,7 @@ use lowmon_core::{
     codec::{BlockDecoder, BlockEncoder, Dict, EventKind, GapReason, Record, SCHEMA},
     crypto::{CryptoError, HEADER_LEN, Header, MasterKey, Opener, Sealer},
     metrics::{Sample, TopEntry},
-    time::{day_of, segment_name},
+    time::{DAY_MS, day_of, segment_name},
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -15,8 +15,8 @@ use std::{
 };
 
 pub const SAMPLES_PER_BLOCK: u32 = 60;
-/// Bu süreden kısa uptime → açılış (Boot), değilse servis duraklatılmış (Paused).
-const BOOT_UPTIME_MS: u64 = 120_000;
+/// Saat bu kadar geri alınırsa segment değişir; gece yarısındaki küçük eşitleme oynaması değiştirmez.
+const BACK_MS: u64 = 3_600_000;
 
 pub struct Writer {
     root: PathBuf,
@@ -154,6 +154,18 @@ impl Writer {
         now_ms: u64,
         uptime_ms: u64,
     ) -> io::Result<Self> {
+        Self::open_day(root, master, interval_ms, now_ms, Some(uptime_ms))
+    }
+
+    /// `uptime_ms = None`: çalışırken gün değişimi. `state.bin` o anda önceki segmenti gösterir →
+    /// var olan dosyanın zincir başı onunla karşılaştırılmaz.
+    fn open_day(
+        root: &Path,
+        master: MasterKey,
+        interval_ms: u32,
+        now_ms: u64,
+        uptime_ms: Option<u64>,
+    ) -> io::Result<Self> {
         fs::create_dir_all(root.join("logs"))?;
         fs::create_dir_all(root.join("state"))?;
         let state = fs::read(root.join("state").join("state.bin"))
@@ -173,14 +185,20 @@ impl Writer {
                             .open(&path)?
                             .set_len(len as u64)?;
                     }
-                    let from = r.last_ts.unwrap_or(r.header.created_unix * 1000);
-                    let reason = match (r.clean, uptime_ms < BOOT_UPTIME_MS) {
+                    // Saat geri alındıysa son kayıt ileride kalabilir: ters boşluk yazılmaz
+                    let from = r
+                        .last_ts
+                        .unwrap_or(r.header.created_unix * 1000)
+                        .min(now_ms);
+                    // PC son kayıttan sonra açıldıysa Boot (servis gecikmeli başlar, süre eşiği tutmaz)
+                    let booted = uptime_ms.is_some_and(|up| now_ms.saturating_sub(up) > from);
+                    let reason = match (r.clean, booted) {
                         (false, _) => GapReason::Crash,
                         (true, true) => GapReason::Boot,
                         (true, false) => GapReason::Paused,
                     };
                     gaps.push((from, reason));
-                    if !r.verified {
+                    if !r.verified && uptime_ms.is_some() {
                         gaps.push((from, GapReason::Integrity));
                     }
                     Segment {
@@ -250,23 +268,24 @@ impl Writer {
         Ok(seg)
     }
 
-    /// `Ok(true)`: örnekten önce Gap (Paused/Sleep) yazıldı → alarm süreleri sıfırlanmalı.
+    /// `Ok(true)`: örnekten önce Gap (Paused/Sleep) yazıldı ya da saat geri alındı → alarm süreleri sıfırlanmalı.
     pub fn sample(&mut self, s: &Sample) -> io::Result<bool> {
         let day = day_of(s.ts_unix_ms);
-        // Saat geri giderse mevcut segmentte kalınır; yalnızca ileri gün dönümü döndürür.
-        if day > self.seg.day {
+        // Saat geri alındı: gelecekteki günün dosyasında kalan örnekler Geçmiş'te ve Export'ta görünmez
+        let back = s.ts_unix_ms + BACK_MS < self.seg.day * DAY_MS;
+        if day > self.seg.day || back {
             self.close()?;
             let (last_ts, paused) = (self.seg.last_ts, self.paused);
             // create değil open: dosya önceden kalmış olabilir (yarım oluşturma, saat düzeltmesi)
-            *self = Self::open(
+            *self = Self::open_day(
                 &self.root,
                 self.master,
                 self.interval_ms,
                 s.ts_unix_ms,
-                u64::MAX,
+                None,
             )?;
             // Boşluk gün dönümünü aşabilir (uyku, duraklama, dolu disk): yeni segmente yazılır
-            (self.seg.last_ts, self.paused) = (last_ts, paused);
+            (self.seg.last_ts, self.paused) = (last_ts.filter(|_| !back), paused);
         }
         // Lazy flush: dolu blok bir sonraki örnekte yazılır → aynı tick'in TopN'i örneğiyle aynı blokta kalır.
         // Hata sonda döner: bu örnek tampona girsin, blok sonraki flush'ta yeniden denenir.
@@ -292,7 +311,7 @@ impl Writer {
         seg.in_block += 1;
         seg.samples += 1;
         seg.last_ts = Some(s.ts_unix_ms);
-        flushed.map(|()| gap.is_some())
+        flushed.map(|()| gap.is_some() || back)
     }
 
     pub fn top(&mut self, top: &[TopEntry]) {
@@ -326,6 +345,9 @@ impl Writer {
                 .set_len(seg.len)?;
         }
         seg.file.write_all(&self.out)?;
+        // state.bin'den önce diske insin: elektrik kesintisinde zincir başı dosyadan ileride kalmasın
+        // (~1 ms, dakikada bir). Hata: uzunluk ilerlemedi, sonraki flush kırpıp yeniden yazar.
+        seg.file.sync_data()?;
         seg.len += self.out.len() as u64;
         self.out.clear();
         save_state(&self.root, seg)
@@ -369,7 +391,6 @@ fn save_state(root: &Path, seg: &Segment) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowmon_core::time::DAY_MS;
 
     const KEY: MasterKey = [3; 32];
     const T0: u64 = 20_000 * DAY_MS + 1_000; // gün başı + 1 s
@@ -484,7 +505,38 @@ mod tests {
         w.close().unwrap();
         let mut w = Writer::open(&r, KEY, 1000, t + 60_000, 30_000).unwrap();
         w.close().unwrap();
-        assert_eq!(gaps(&records(&seg_path(&r, T0))), [GapReason::Boot]);
+        // Gecikmeli başlatma: servis açılıştan 150 s sonra gelir, yine Boot
+        let mut w = Writer::open(&r, KEY, 1000, t + 600_000, 150_000).unwrap();
+        w.close().unwrap();
+        assert_eq!(
+            gaps(&records(&seg_path(&r, T0))),
+            [GapReason::Boot, GapReason::Boot]
+        );
+    }
+
+    /// Saat bir ay ileri gidip düzelir: örnekler yine bugünün dosyasında, "bozuk bölüm" ve ters boşluk yok.
+    #[test]
+    fn clock_set_back_returns_to_today() {
+        let r = root("back");
+        let future = T0 + 30 * DAY_MS;
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        let t = write_n(&mut w, T0, 5);
+        w.sample(&smp(future)).unwrap();
+        assert!(w.sample(&smp(t)).unwrap()); // alarm süreleri sıfırlanır
+        write_n(&mut w, t + 1000, 4);
+        w.sample(&smp(future + 1000)).unwrap(); // yine ileri: dosya zaten var
+        w.sample(&smp(T0)).unwrap(); // son kayıttan da geri
+        w.close().unwrap();
+        let recs = records(&seg_path(&r, T0));
+        assert_eq!(samples(&recs), 11);
+        assert!(!gaps(&recs).contains(&GapReason::Integrity));
+        assert!(recs.iter().all(|r| match r {
+            Record::Gap { from_ms, to_ms, .. } => from_ms <= to_ms,
+            _ => true,
+        }));
+        // Gece yarısındaki küçük oynama dosya değiştirmez
+        let mut w = Writer::open(&root("back2"), KEY, 1000, T0, LONG_UP).unwrap();
+        assert!(!w.sample(&smp(T0)).unwrap() && !w.sample(&smp(T0 - 5_000)).unwrap());
     }
 
     #[test]

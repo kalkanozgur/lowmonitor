@@ -16,6 +16,24 @@ pub struct Hub {
     pub want_procs: Want,
     /// `deck.toml` `power = false` (ADR-0044): güç komutları `POWER_DISABLED` ile reddedilir. `listen` ayarlar.
     pub power_off: std::sync::atomic::AtomicBool,
+    /// LAN'dan bağlanıp henüz geçerli Hello göndermemiş adresler (`admit`).
+    waiting: Mutex<Vec<IpAddr>>,
+}
+
+/// Her bekleyen bağlantı bir thread tutar; IP sınırı, tek cihazın telefonun yerini kapatmasını önler.
+const MAX_WAITING: usize = 16;
+const MAX_WAITING_PER_IP: usize = 4;
+
+/// Bekleyen bağlantının yeri; düşünce açılır.
+pub(super) struct Waiting<'a>(&'a Hub, IpAddr);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut g = self.0.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = g.iter().position(|ip| *ip == self.1) {
+            g.swap_remove(i);
+        }
+    }
 }
 
 /// Koşul değişkenli bayrak: lowmon thread abonelik yokken burada uyur (sıfır uyanma).
@@ -149,6 +167,17 @@ impl Hub {
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, HubInner> {
         // Zehirlenmiş kilit: içerik yalnız önbellek + soket, kullanmaya devam etmek güvenli.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// LAN bağlantısına Hello bekleme yeri; dolu → `None` (bağlantı kapatılır).
+    pub(super) fn admit(&self, ip: IpAddr) -> Option<Waiting<'_>> {
+        let mut g = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let same = g.iter().filter(|w| **w == ip).count();
+        if g.len() >= MAX_WAITING || same >= MAX_WAITING_PER_IP {
+            return None;
+        }
+        g.push(ip);
+        Some(Waiting(self, ip))
     }
 
     /// İstemci ya da aboneliği değişti: tray + lowmon'a bildir. Kilit dışında çağrılır.

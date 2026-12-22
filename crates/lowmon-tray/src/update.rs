@@ -10,7 +10,8 @@ use lowmon_ai::{
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::Mutex, thread};
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM},
+    System::Threading::{INFINITE, WaitForSingleObject},
     UI::WindowsAndMessaging::PostMessageW,
 };
 
@@ -243,28 +244,50 @@ pub fn describe(s: &Status, tr: fn(&'static str, &'static str) -> &'static str) 
 /// Dosya yalnız-okuma paylaşımıyla açık tutulur, özet yeniden doğrulanır: doğrulama ile UAC onayı arasında
 /// başka süreç `%TEMP%`'teki exe'yi yazamaz / silemez / yeniden adlandıramaz (TOCTOU).
 pub fn launch(hwnd: HWND, path: &std::path::Path, sha256: &str) {
-    // Başarısızsa durum `Failed`: sonraki "Güncelle" yeniden denetleyip indirir
-    let ok = run_setup(hwnd, path, sha256);
-    *lock(&STATE) = if ok {
-        Status::Installing
-    } else {
-        Status::Failed("kurulum başlatılamadı (UAC iptal ya da dosya doğrulanamadı)".into())
+    let Some(process) = run_setup(hwnd, path, sha256) else {
+        // Sonraki "Güncelle" yeniden denetleyip indirir
+        *lock(&STATE) =
+            Status::Failed("kurulum başlatılamadı (UAC iptal ya da dosya doğrulanamadı)".into());
+        return;
     };
+    // Setup tray'i kapatmadan bittiyse (sihirbaz iptal edildi) güncelleme yeniden denenebilsin
+    let finished = move || {
+        if process != 0 {
+            // SAFETY: tutamaç bizim (SEE_MASK_NOCLOSEPROCESS), bir kez kapatılır.
+            unsafe {
+                WaitForSingleObject(process as HANDLE, INFINITE);
+                CloseHandle(process as HANDLE);
+            }
+        }
+        let mut s = lock(&STATE);
+        if *s == Status::Installing {
+            *s = Status::Idle;
+        }
+    };
+    // İş parçacığı açılamazsa durum `Installing` kalır (tray yeniden başlayana dek)
+    let _ = thread::Builder::new()
+        .name("update-setup".into())
+        .stack_size(64 * 1024)
+        .spawn(finished);
 }
 
-fn run_setup(hwnd: HWND, path: &std::path::Path, sha256: &str) -> bool {
+/// Başlayan setup'ın süreç tutamacı (0 = kabuk vermedi); `None` = başlamadı.
+fn run_setup(hwnd: HWND, path: &std::path::Path, sha256: &str) -> Option<usize> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    use windows_sys::Win32::UI::{
+        Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
+        WindowsAndMessaging::SW_SHOWNORMAL,
+    };
     const FILE_SHARE_READ: u32 = 1;
-    // ShellExecuteW UAC sürerken ileti döngüsünü çalıştırır: ikinci tık bu arada yeni indirme başlatmasın
+    // ShellExecuteExW UAC sürerken ileti döngüsünü çalıştırır: ikinci tık bu arada yeni indirme başlatmasın
     *lock(&STATE) = Status::Installing;
     let Ok(mut f) = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(path)
     else {
-        return false;
+        return None;
     };
     let mut h = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -272,28 +295,28 @@ fn run_setup(hwnd: HWND, path: &std::path::Path, sha256: &str) -> bool {
         match f.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => h.update(&buf[..n]),
-            Err(_) => return false,
+            Err(_) => return None,
         }
     }
     if hex(&h.finalize()) != sha256 {
         drop(f);
         let _ = std::fs::remove_file(path);
-        return false;
+        return None;
     }
-    // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar; `f` UAC onayı bitene dek (ShellExecuteW dönene dek) açık kalır.
-    // > 32 = başladı (ShellExecuteW sözleşmesi); UAC iptali 5 döner
-    let r = unsafe {
-        ShellExecuteW(
-            hwnd,
-            wide("open").as_ptr(),
-            wide(&path.display().to_string()).as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
+    let (verb, file) = (wide("open"), wide(&path.display().to_string()));
+    // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar; `f` UAC onayı bitene dek (çağrı dönene dek) açık kalır.
+    let (ok, process) = unsafe {
+        let mut x: SHELLEXECUTEINFOW = std::mem::zeroed();
+        x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        x.hwnd = hwnd;
+        x.lpVerb = verb.as_ptr();
+        x.lpFile = file.as_ptr();
+        x.nShow = SW_SHOWNORMAL;
+        (ShellExecuteExW(&mut x) != 0, x.hProcess as usize)
     };
     drop(f);
-    r as usize > 32
+    ok.then_some(process)
 }
 
 #[cfg(test)]
