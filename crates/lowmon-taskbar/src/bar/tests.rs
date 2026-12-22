@@ -1,0 +1,165 @@
+use super::*;
+use crate::Provider;
+
+/// Çizim yolunun parça maliyetleri (µs / çağrı); pencere göstermez.
+/// `cargo test --release -p lowmon-taskbar cost -- --ignored --nocapture`
+#[test]
+#[ignore = "ölçüm"]
+fn cost() {
+    /// Sürecin CPU süresi (15,6 ms çözünürlük; "taskbar" thread'i dahil).
+    fn cpu_us() -> f64 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetProcessTimes(
+                h: isize,
+                t: *mut [u64; 4],
+                e: *mut u64,
+                k: *mut u64,
+                u: *mut u64,
+            ) -> i32;
+        }
+        let (mut t, mut k, mut u) = ([0u64; 4], 0, 0);
+        let e = unsafe { (&raw mut t).cast::<u64>().add(1) };
+        // SAFETY: -1 = kendi sürecimiz; çıktılar yerel.
+        unsafe { GetProcessTimes(-1, &mut t, e, &mut k, &mut u) };
+        (k + u) as f64 / 10.0
+    }
+    fn t(name: &str, n: u32, mut f: impl FnMut()) {
+        f(); // ısınma: font önbelleği, DLL yüklemesi
+        let (s, c) = (std::time::Instant::now(), cpu_us());
+        for _ in 0..n {
+            f();
+        }
+        let (wall, cpu) = (s.elapsed().as_secs_f64() * 1e6, cpu_us() - c);
+        let n = f64::from(n);
+        println!("{name:<30}{:>8.1} µs   CPU {:>7.1} µs", wall / n, cpu / n);
+    }
+    let mut gdip = 0;
+    let input = GdiplusStartupInput {
+        GdiplusVersion: 1,
+        ..Default::default()
+    };
+    // SAFETY: jeton test sonunda kapatılır.
+    unsafe { GdiplusStartup(&mut gdip, &input, null_mut()) };
+    let cfg = Config::default();
+    let line = |s: &str| Line {
+        text: s.into(),
+        rgb: 0xFFFFFF,
+    };
+    let ai = Grid::lines([line("S 33% 2h 10m"), line("W 68% 3d 4h")])
+        .with_icon(Provider::Claude, 0xFFB74D);
+    let mut cols = Vec::new();
+    t("draw (AI bloğu)", 500, || {
+        assert!(draw(&ai, 48, 96, &cfg, &mut cols).is_some());
+    });
+    let text = line("lowmonitor · 3/7\nplan adımı metni burada\nBash: cargo test");
+    t("draw_bubble", 500, || {
+        assert!(draw_bubble(&text, None, 96, &cfg, 0, 140, Some('w')).is_some());
+    });
+    t("font ailesi + font", 500, || unsafe {
+        let (mut fam, mut font) = (null_mut(), null_mut());
+        GdipCreateFontFamilyFromName(wide(&cfg.font).as_ptr(), null_mut(), &mut fam);
+        GdipCreateFont(fam, 12.0, FontStyleRegular, UnitPixel, &mut font);
+        GdipDeleteFont(font);
+        GdipDeleteFontFamily(fam);
+    });
+    t("fullscreen()", 500, || {
+        fullscreen();
+    });
+    t("light_theme()", 2000, || {
+        light_theme();
+    });
+    t("widget_possible()", 2000, || {
+        widget_possible();
+    });
+    // SAFETY: test başındaki jeton; GDI+ nesneleri silindi.
+    unsafe { GdiplusShutdown(gdip) };
+
+    // Uçtan uca: ekran dışında, başka thread'in penceresi taskbar yerine geçer (explorer gibi)
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            wide("Static").as_ptr(),
+            null(),
+            WS_POPUP | WS_VISIBLE,
+            -9000,
+            -9000,
+            1920,
+            48,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        tx.send(h as usize).unwrap();
+        let mut m: MSG = std::mem::zeroed();
+        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&m);
+        }
+    });
+    let tb = rx.recv().unwrap() as HWND;
+    let mut bar = Bar::new(null_mut(), WM_NULL, Config::default(), &[None; 4]);
+    for b in &mut bar.blocks {
+        b.taskbar = tb;
+        // SAFETY: üst pencere yukarıda oluşturuldu; Bar düşünce yok edilir.
+        b.hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
+                wide(CLASS).as_ptr(),
+                null(),
+                WS_CHILD | WS_CLIPSIBLINGS,
+                0,
+                0,
+                1,
+                1,
+                tb,
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        assert!(!b.hwnd.is_null());
+    }
+    for i in 0..4 {
+        bar.show(i, ai.clone());
+    }
+    bar.bubble(Bubble::Working, 1, Some(text.clone()), None, Some('w'));
+    assert!(
+        bar.bubbles[0].h > 0,
+        "balon çizilmedi (tam ekran uygulama: {}, blok: {:?})",
+        fullscreen(),
+        (bar.blocks[1].w, bar.alive())
+    );
+    let h = bar.blocks[1].hwnd;
+    t("SetWindowPos(HWND_TOP)", 400, || unsafe {
+        let f = SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(bar.blocks[1].hwnd, HWND_TOP, 500, 0, 0, 0, f);
+        SetWindowPos(bar.blocks[2].hwnd, HWND_TOP, 700, 0, 0, 0, f);
+    });
+    t("ShowWindow (görünür)", 400, || unsafe {
+        ShowWindow(h, SW_SHOWNA);
+    });
+    let mut n = 0u32;
+    t("yanıp sönme karesi (2 blok)", 400, || {
+        n += 1;
+        for i in 1..3 {
+            let rgb = 0xFFFFFF - 0x10 * (n % 5);
+            bar.show(
+                i,
+                ai.clone().with_icon(Provider::Claude, rgb).with_badge('w'),
+            );
+        }
+    });
+    t("kayan yazı karesi", 400, || {
+        n += 1;
+        let l = line(&format!("{} {n}", text.text));
+        bar.bubble(Bubble::Working, 1, Some(l), None, Some('w'));
+    });
+    t("üzerine gelme karesi", 400, || {
+        if !bar.hover_step() {
+            bar.bubbles[0].hover ^= true;
+            bar.hover_step();
+        }
+    });
+}
