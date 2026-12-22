@@ -213,6 +213,19 @@ fn last_part(raw: &[u8]) -> &[u8] {
         .unwrap_or_default()
 }
 
+/// Proje adı: `…\\p\\.claude\\worktrees\\<rastgele ad>` → `p`, yoksa yolun son parçası (ADR-0071).
+fn project(raw: &[u8]) -> &[u8] {
+    let sep = |c: &u8| *c == b'\\' || *c == b'/';
+    let at = raw
+        .windows(b".claude".len())
+        .position(|w| w == b".claude")
+        .filter(|&i| {
+            let rest = raw[i + b".claude".len()..].split(sep);
+            rest.into_iter().find(|p| !p.is_empty()) == Some(b"worktrees".as_slice())
+        });
+    last_part(&raw[..at.unwrap_or(raw.len())])
+}
+
 /// Güvenli özet (ADR-0034 eki): Bash/Agent açıklaması, dosya araçlarında dosya adı, arama deseni.
 /// Komut metni ve tam yol hiç okunmaz. Uzun değer gönderilmez (tray kısaltır; kaçış yarıda kesilmesin).
 fn detail<'a>(doc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
@@ -515,7 +528,7 @@ fn message(
     out.extend_from_slice(event);
     out.extend_from_slice(b"\",\"session_id\":\"");
     out.extend_from_slice(field(doc, "session_id")?);
-    if let Some(p) = field(doc, "cwd").map(last_part).filter(|p| !p.is_empty()) {
+    if let Some(p) = field(doc, "cwd").map(project).filter(|p| !p.is_empty()) {
         out.extend_from_slice(b"\",\"project\":\"");
         out.extend_from_slice(p);
     }
@@ -748,6 +761,17 @@ mod tests {
         assert!(m(stop).ends_with(r#""hwnd":"42"}"#));
         let pre = r#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
         assert!(!m(pre).contains("hwnd"));
+    }
+
+    #[test]
+    fn worktree_reports_its_project() {
+        assert_eq!(project(br"E:\\p\\lowmonitor"), b"lowmonitor");
+        assert_eq!(
+            project(br"E:\\p\\lowmonitor\\.claude\\worktrees\\brave-saha-1a"),
+            b"lowmonitor"
+        );
+        assert_eq!(project(b"/home/x/.claude/worktrees"), b"x");
+        assert_eq!(project(br"C:\\Users\\x\\.claude"), b".claude");
     }
 
     #[test]

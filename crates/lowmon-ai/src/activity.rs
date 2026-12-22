@@ -263,12 +263,34 @@ fn join<const N: usize>(lines: [String; N]) -> String {
         .join("\n")
 }
 
+/// Balon başlığı üst sınırı (karakter)
+const TITLE_MAX: usize = 32;
+
 /// Proje adının ilk 2 kelimesi: `lowmonitor-event-notification-3dcb4a` → `lowmonitor-event`.
 fn short_project(p: &str) -> &str {
     match p.match_indices(['-', '_', ' ', '.']).nth(1) {
         Some((i, _)) => &p[..i],
         None => p,
     }
+}
+
+/// Claude masaüstü oturum kaydından balon başlığı (ADR-0071): gerçek proje klasörü (`originCwd`; worktree'nin
+/// rastgele adı değil), projesiz (scratch) oturumda oturum başlığı.
+pub fn record_title(doc: &[u8]) -> Option<String> {
+    let root = json::root(doc).filter(|&r| json::is_object(doc, r))?;
+    let field = |k| json::member(doc, root, k).and_then(|v| json::as_string(doc, v));
+    let cwd = field("originCwd").or_else(|| field("cwd"))?;
+    let parts: Vec<&str> = cwd.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    let name = if parts.contains(&"scratch-workspaces") {
+        field("title")?
+    } else {
+        let end = parts
+            .windows(2)
+            .position(|w| w == [".claude", "worktrees"])
+            .unwrap_or(parts.len());
+        parts[..end].last()?.to_string()
+    };
+    (!name.trim().is_empty()).then(|| cut(name.trim(), TITLE_MAX))
 }
 
 /// "mcp__sunucu__arac" → "arac"; uzun adlar `LABEL_MAX` karakterde kesilir.
@@ -294,6 +316,8 @@ struct Session {
     source: Source,
     id: String,
     project: String,
+    /// Masaüstü kaydından başlık (`record_title`); boş = `project` kullanılır
+    title: String,
     /// Yalnız araç çalışırken dolu
     detail: String,
     kind: Kind,
@@ -448,6 +472,7 @@ impl Activity {
                     source: ev.source,
                     id: ev.session.clone(),
                     project: ev.project.clone(),
+                    title: String::new(),
                     detail,
                     kind,
                     label,
@@ -465,6 +490,13 @@ impl Activity {
         // yeni oturum sona eklendi; var olanın sırası değişmedi
         let i = pos.unwrap_or(self.sessions.len() - 1);
         self.sessions[i].track(ev, now);
+    }
+
+    /// Oturumun balon başlığını yazar; oturum yoksa iş yapmaz.
+    pub fn set_title(&mut self, session: &str, title: String) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session) {
+            s.title = title;
+        }
     }
 
     /// Bayatları düşürür ("çalışıyor" 10 dk, "bekliyor" 60 dk). "Bitti" / "hata" süreyle düşmez
@@ -486,6 +518,19 @@ impl Activity {
             keep
         });
         changed || self.sessions.len() != before
+    }
+
+    /// Yalnız çalışan (`true`) ya da yalnız dikkat isteyen (bekliyor / hata / bitti, `false`) oturumlar:
+    /// iki balon ayrı içerik gösterir (ADR-0070).
+    pub fn split(&self, working: bool) -> Self {
+        Self {
+            sessions: self
+                .sessions
+                .iter()
+                .filter(|s| (s.kind == Kind::Working) == working)
+                .cloned()
+                .collect(),
+        }
     }
 
     fn top(&self) -> Option<&Session> {
@@ -544,14 +589,18 @@ impl Activity {
         Some((i, s.plan.len(), s.plan.get(i)?.as_str()))
     }
 
-    /// Balonun ilk satırı: `proje (ilk 2 kelime)[ · +N oturum]`; bitenler sayılmaz.
+    /// Balonun ilk satırı: `proje (ilk 2 kelime)[ · +N oturum]`; çalışan oturumda bitenler sayılmaz.
     fn head(&self, s: &Session, lang: Lang) -> String {
         let others = self
             .sessions
             .iter()
-            .filter(|o| o.id != s.id && o.kind != Kind::Done)
+            .filter(|o| o.id != s.id && (o.kind != Kind::Done || s.kind != Kind::Working))
             .count();
-        let mut head = short_project(&s.project).to_string();
+        let mut head = if s.title.is_empty() {
+            short_project(&s.project).to_string()
+        } else {
+            s.title.clone()
+        };
         if others > 0 {
             if !head.is_empty() {
                 head.push_str(" · ");
@@ -578,9 +627,9 @@ impl Activity {
             .filter(|h| !h.is_empty())
     }
 
-    /// Balona tık: gösterilen oturum "bitti" / "hata" ise kaydı silinir, sıradaki görünür. Silindiyse `true`.
+    /// Balona tık: dikkat balonundaki oturum "bitti" / "hata" ise kaydı silinir, sıradaki görünür. Silindiyse `true`.
     pub fn dismiss_shown(&mut self) -> bool {
-        let id = match self.top() {
+        let id = match self.split(false).top() {
             Some(s) if matches!(s.kind, Kind::Done | Kind::Error) => s.id.clone(),
             _ => return false,
         };
@@ -1038,6 +1087,66 @@ mod tests {
         a.apply(&ev("s", Hook::Stop, ""), 12);
         a.apply(&ev("s", Hook::Notification, ""), 13);
         assert_eq!(a.current(), Some((Kind::Done, &Label::Done)));
+    }
+
+    #[test]
+    fn title_from_desktop_record() {
+        let t = |s: &str| record_title(s.as_bytes());
+        // worktree'de gerçek proje; kaydın kendi `originCwd`'si de worktree olabilir
+        assert_eq!(
+            t(
+                r#"{"cwd":"E:\\p\\komur-ton-saat\\.claude\\worktrees\\reverent-hawking-4722a7","originCwd":"E:\\p\\komur-ton-saat","title":"x"}"#
+            ),
+            Some("komur-ton-saat".into())
+        );
+        assert_eq!(
+            t(r#"{"originCwd":"E:\\p\\laptop-holder\\.claude\\worktrees\\ecstatic-saha-a2"}"#),
+            Some("laptop-holder".into())
+        );
+        assert_eq!(
+            t(
+                r#"{"originCwd":"C:\\d\\scratch-workspaces\\a\\b\\scratch-2026-12-20-e5","title":"Yerel model"}"#
+            ),
+            Some("Yerel model".into())
+        );
+        assert_eq!(t(r#"{"title":"x"}"#), None);
+        assert_eq!(t("bozuk"), None);
+        // başlık sonraki olaylarda klasör adına dönmez
+        let mut a = Activity::default();
+        a.apply(&ev("a", Hook::UserPromptSubmit, ""), 1);
+        a.set_title("a", "komur-ton-saat".into());
+        let mut e = ev("a", Hook::PreToolUse, "Bash");
+        e.project = "reverent-hawking-4722a7".into();
+        a.apply(&e, 2);
+        assert_eq!(a.lines(Lang::Tr).unwrap().1, "komur-ton-saat\nBash…");
+    }
+
+    #[test]
+    fn done_is_reachable_while_another_works() {
+        let mut a = Activity::default();
+        let mut stop = ev("work", Hook::Stop, "");
+        (stop.window, stop.org) = (7, "org2".into());
+        a.apply(&ev("home", Hook::UserPromptSubmit, ""), 1);
+        a.apply(&stop, 2);
+        a.apply(&ev("home", Hook::PreToolUse, "Bash"), 3);
+        let (w, alert) = (a.split(true), a.split(false));
+        assert_eq!(w.current().map(|c| c.0), Some(Kind::Working));
+        assert_eq!(w.shown_window(), None);
+        assert_eq!(alert.current(), Some((Kind::Done, &Label::Done)));
+        assert_eq!(
+            (alert.shown_window(), alert.shown_org()),
+            (Some(7), Some("org2"))
+        );
+        // bekleyen "bitti"nin önünde, sıradaki sayılır; tık bekleyeni silmez, sonra "bitti"yi siler
+        a.apply(&ev("ask", Hook::PreToolUse, "AskUserQuestion"), 4);
+        assert_eq!(
+            a.split(false).lines(Lang::En),
+            Some((Kind::Waiting, "+1 session(s)\nWaiting for answer".into()))
+        );
+        assert!(!a.dismiss_shown());
+        a.apply(&ev("ask", Hook::SessionEnd, ""), 5);
+        assert!(a.dismiss_shown());
+        assert!(a.split(false).is_empty() && !a.split(true).is_empty());
     }
 
     #[test]

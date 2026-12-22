@@ -25,7 +25,7 @@ pub const EV_LEFT: usize = 1;
 pub const EV_RIGHT: usize = 2;
 /// Taskbar / bildirim alanı yer değiştirdi → `Bar::layout`
 pub const EV_MOVED: usize = 3;
-/// Tıklanabilir balona sol tık (`Bar::bubble_clickable`)
+/// Dikkat balonuna sol tık (`Bubble::Alert`)
 pub const EV_BUBBLE: usize = 4;
 
 /// Bir hücre: metin + renk.
@@ -188,6 +188,41 @@ impl BubbleAgents {
     }
 }
 
+/// İki konuşma balonu (ADR-0070).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bubble {
+    /// Altta: fareyi geçirir, üzerine gelince saydamlaşır
+    Working,
+    /// Üstte: bekliyor / hata / bitti; tıklanır (`EV_BUBBLE`)
+    Alert,
+}
+
+/// Dikkat balonunun yukarı kayması: alttaki balonla yatayda çakışıyorsa onun yüksekliği, yoksa 0. Bir kez
+/// kalkınca alttaki gizlenene dek inmez; alttaki metin oynadıkça tıklanacak balon zıplamasın.
+pub fn lift(prev: i32, working_h: i32, overlap: bool) -> i32 {
+    if working_h > 0 && (overlap || prev > 0) {
+        prev.max(working_h)
+    } else {
+        0
+    }
+}
+
+/// `bubble_transparency` varsayılanı
+const BUBBLE_TRANSPARENCY: u8 = 45;
+
+/// Balon zemininin alfası. `working` değilse (bekliyor / hata / bitti) varsayılandan daha şeffaf olmaz (ADR-0069).
+pub fn bubble_bg_alpha(transparency: u8, working: bool) -> u8 {
+    let t = transparency.min(if working { 90 } else { BUBBLE_TRANSPARENCY });
+    (255 * (100 - u32::from(t)) / 100) as u8
+}
+
+/// Yumuşak geçişin bir karesi: kalan farkın dörtte biri (hızlı başlar, yavaşlar), en az 4.
+pub fn ease(cur: u8, target: u8) -> u8 {
+    let diff = cur.abs_diff(target);
+    let step = diff.div_ceil(4).max(4).min(diff);
+    if cur < target { cur + step } else { cur - step }
+}
+
 /// `[ai]`: AI kullanım bloğu.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -203,6 +238,8 @@ pub struct Ai {
     pub bubble_verbose: bool,
     /// Alt ajan ayrıntı düzeyi (ADR-0068 Faz 1): `list` / `steps` / `count`
     pub bubble_agents: BubbleAgents,
+    /// Balon zemininin şeffaflığı, % (0–90; ADR-0069)
+    pub bubble_transparency: u8,
     /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
     pub providers: Vec<Provider>,
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
@@ -223,6 +260,7 @@ impl Default for Ai {
             bubble_pt: None,
             bubble_verbose: false,
             bubble_agents: BubbleAgents::List,
+            bubble_transparency: BUBBLE_TRANSPARENCY,
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,
@@ -491,6 +529,42 @@ pub fn anchor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bubble_transparency() {
+        let t = |s: &str| Config::parse(s).unwrap().ai.bubble_transparency;
+        assert_eq!(t(""), 45);
+        assert_eq!(t("[ai]\nbubble_transparency = 70"), 70);
+        assert_eq!(bubble_bg_alpha(45, true), 0x8C); // eski sabit zemin
+        assert_eq!(bubble_bg_alpha(0, true), 255);
+        assert_eq!(bubble_bg_alpha(255, true), bubble_bg_alpha(90, true));
+        // bekliyor / bitti: daha şeffaf olmaz, daha opak olabilir
+        assert_eq!(bubble_bg_alpha(80, false), 0x8C);
+        assert_eq!(bubble_bg_alpha(0, false), 255);
+    }
+
+    #[test]
+    fn alert_bubble_lift() {
+        assert_eq!(lift(0, 80, false), 0); // yan yana bloklar: kendi bloğunun hemen üstünde
+        assert_eq!(lift(0, 80, true), 80);
+        assert_eq!(lift(80, 60, false), 80); // alttaki daralınca zıplamaz
+        assert_eq!(lift(80, 100, true), 100);
+        assert_eq!(lift(100, 0, false), 0); // alttaki kapandı → bloğa iner
+    }
+
+    #[test]
+    fn ease_reaches_target() {
+        for (from, to) in [(255u8, 51u8), (51, 255)] {
+            let (mut a, mut n) = (from, 0);
+            while a != to {
+                let next = ease(a, to);
+                assert!(next.abs_diff(to) < a.abs_diff(to));
+                (a, n) = (next, n + 1);
+            }
+            assert!((8..=16).contains(&n), "{n} kare"); // ~16 ms kareyle 130–260 ms
+        }
+        assert_eq!(ease(51, 51), 51);
+    }
+
     #[test]
     fn ai_providers_config() {
         assert!(Provider::Gemini.mask().is_some());

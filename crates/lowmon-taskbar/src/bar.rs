@@ -1,7 +1,7 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick,
-    scale, widget,
+    Bubble, Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor,
+    bubble_bg_alpha, columns, ease, lift, pick, scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -40,6 +40,8 @@ static WATCH: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
 static MOVED: AtomicBool = AtomicBool::new(false);
 
 const CLASS: &str = "LowMonitorTaskbar";
+/// İmleç "çalışıyor" balonunun üstündeyken balonun tamamının opaklığı (~%20, ADR-0069)
+const HOVER_ALPHA: u8 = 51;
 /// PixelFormat32bppPARGB (gdipluspixelformats.h; windows-sys'te yok)
 const PARGB: i32 = 0x000E_200B;
 
@@ -504,14 +506,18 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
     }
 }
 
-/// Konuşma balonu (ADR-0034, ADR-0053, ADR-0056): ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, `\n` ile çok satır.
+/// Konuşma balonu (ADR-0034, ADR-0056, ADR-0069): yarı saydam yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, `\n` ile çok satır.
 /// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı. `min_w`: en az genişlik (px, ADR-0067).
+/// `badge`: sağ üst köşede hesap harfi (ADR-0071).
+/// `bg_alpha`: zemin alfası.
 fn draw_bubble(
     line: &Line,
     edge: Option<u32>,
     dpi: u32,
     cfg: &Config,
     min_w: i32,
+    bg_alpha: u8,
+    badge: Option<char>,
 ) -> Option<Image> {
     let text: Vec<u16> = line.text.encode_utf16().collect();
     // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
@@ -563,7 +569,9 @@ fn draw_bubble(
         let (pad_x, pad_y) = (scale(8, dpi), scale(3, dpi));
         let (tail, d) = (scale(6, dpi), scale(12, dpi) as f32); // kuyruk yüksekliği, köşe çapı
         let (tw, th) = (b.Width.ceil() as i32, b.Height.ceil() as i32);
-        let (w, body) = ((tw + 2 * pad_x).max(min_w), th + 2 * pad_y);
+        let mark = scale(16, dpi); // hesap harfinin dairesi
+        let side = badge.map_or(0, |_| mark); // sağda ona ayrılan yer
+        let (w, body) = ((tw + 2 * pad_x + side).max(min_w), th + 2 * pad_y);
         let h = body + tail;
 
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -618,14 +626,14 @@ fn draw_bubble(
         );
         GdipAddPathArc(path.0, 0.0, bt - d, d, d, 90.0, 90.0);
         GdipClosePathFigure(path.0);
-        // ~%55 opak (ADR-0053: arkası görünsün); koyu temada koyu, açık temada açık zemin
+        // yarı saydam (arkası görünsün); koyu temada koyu, açık temada açık zemin
         let (bg, thin) = if light_theme() {
-            (0x8CF3_F3F3, 0x4000_0000)
+            (0x00F3_F3F3, 0x4000_0000)
         } else {
-            (0x8C2B_2B2B, 0x50FF_FFFF)
+            (0x002B_2B2B, 0x50FF_FFFF)
         };
         let mut fill: *mut GpSolidFill = null_mut();
-        GdipCreateSolidFill(bg, &mut fill);
+        GdipCreateSolidFill(u32::from(bg_alpha) << 24 | bg, &mut fill);
         let fill = Gp(fill.cast::<GpBrush>(), GdipDeleteBrush);
         GdipFillPath(g.0, fill.0, path.0);
         // ince kenar: koyu masaüstünde / koyu pencere üstünde balon seçilsin; durum vurgusu 2 px
@@ -656,6 +664,35 @@ fn draw_bubble(
             fmt.0,
             brush.0,
         );
+        if let Some(c) = badge {
+            let m = mark as f32;
+            let gap = scale(4, dpi) as f32;
+            let rect = RectF {
+                X: w as f32 - m - gap,
+                Y: gap,
+                Width: m,
+                Height: m,
+            };
+            let mut disc: *mut GpSolidFill = null_mut();
+            GdipCreateSolidFill(thin, &mut disc);
+            let disc = Gp(disc.cast::<GpBrush>(), GdipDeleteBrush);
+            GdipFillEllipse(g.0, disc.0, rect.X, rect.Y, m, m);
+            let mut small = null_mut();
+            GdipCreateFont(fam.0, m * 0.7, FontStyleBold, UnitPixel, &mut small);
+            let small = Gp(small, GdipDeleteFont);
+            GdipSetStringFormatAlign(fmt.0, StringAlignmentCenter);
+            GdipSetStringFormatLineAlign(fmt.0, StringAlignmentCenter);
+            let t: Vec<u16> = c.to_string().encode_utf16().collect();
+            GdipDrawString(
+                g.0,
+                t.as_ptr(),
+                t.len() as i32,
+                small.0,
+                &rect,
+                fmt.0,
+                brush.0,
+            );
+        }
         drop(g); // flush → bits
         drop(bitmap);
         Some(img)
@@ -687,6 +724,56 @@ struct Dock {
     right: i32,
 }
 
+/// Bir konuşma balonu: içeriği ve kendi üst düzey penceresi (ilk gösterimde kurulur).
+struct Balloon {
+    /// (blok, metin, kenar rengi 0xRRGGBB; yoksa tema kenarı, hesap harfi)
+    content: Option<(usize, Line, Option<u32>, Option<char>)>,
+    /// Opaklık (solma); 0 = solmuş, yeni içerik gelene kadar gizli
+    alpha: u8,
+    hwnd: HWND,
+    /// Son çapa (sağ-alt köşe)
+    anchor: (i32, i32),
+    dirty: bool,
+    /// Alttaki boşlukla birlikte yükseklik (px); gizliyken 0
+    h: i32,
+    /// Genişlik (px)
+    w: i32,
+    /// Yukarı kayma (px): dikkat balonu "çalışıyor"la çakışınca (`lift`)
+    lift: i32,
+    /// İmleç "çalışıyor" balonunun üstünde (ADR-0069)
+    hover: bool,
+    /// Üzerine gelme geçişinin o anki üst sınırı (255 ↔ `HOVER_ALPHA`)
+    hover_alpha: u8,
+    /// Genişlik daralmaz (kayan yazı, ADR-0067): `Some(şimdiye dek en geniş)`; `None` = serbest
+    min_w: Option<i32>,
+}
+
+impl Balloon {
+    fn new() -> Self {
+        Self {
+            content: None,
+            alpha: 255,
+            hwnd: null_mut(),
+            anchor: (0, 0),
+            dirty: false,
+            h: 0,
+            w: 0,
+            lift: 0,
+            hover: false,
+            hover_alpha: 255,
+            min_w: None,
+        }
+    }
+
+    fn hide(&mut self) {
+        if !self.hwnd.is_null() {
+            // SAFETY: kendi penceremiz.
+            unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        }
+        (self.h, self.lift, self.dirty) = (0, 0, true); // yeniden görünürken çizilsin
+    }
+}
+
 /// Taskbar göstergesi: bloklar bildirim alanının solunda yan yana; aynı taskbar'daki bloklardan
 /// küçük numaralı olan daha sağda. Sahip pencerenin thread'inde oluşturulur ve kullanılır.
 pub struct Bar {
@@ -694,22 +781,11 @@ pub struct Bar {
     gdip: usize,
     hooks: Vec<HWINEVENTHOOK>,
     blocks: Vec<Block>,
-    /// Konuşma balonu: (blok, içerik), penceresi (ilk gösterimde kurulur), son çapa (bloğun sağ-üstü)
-    bubble: Option<(usize, Line)>,
-    /// Balon opaklığı (solma); 0 = solmuş, yeni satır gelene kadar gizli
-    bubble_alpha: u8,
-    bubble_hwnd: HWND,
-    bubble_anchor: (i32, i32),
-    bubble_dirty: bool,
-    /// Balon kenarı rengi (0xRRGGBB); yoksa tema kenarı
-    bubble_edge: Option<u32>,
+    /// Konuşma balonları, `Bubble` sırasıyla
+    bubbles: [Balloon; 2],
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
-    /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
-    bubble_click: bool,
-    /// Balon genişliği daralmaz (kayan yazı, ADR-0067): `Some(şimdiye dek en geniş)`; `None` = serbest
-    bubble_min_w: Option<i32>,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
     paused: bool,
 }
@@ -757,15 +833,8 @@ impl Bar {
             cfg,
             gdip,
             hooks: Vec::new(),
-            bubble: None,
-            bubble_alpha: 255,
-            bubble_hwnd: null_mut(),
-            bubble_anchor: (0, 0),
-            bubble_dirty: false,
-            bubble_click: false,
-            bubble_min_w: None,
+            bubbles: [Balloon::new(), Balloon::new()],
             paused: false,
-            bubble_edge: None,
             widget: None,
             blocks: monitors
                 .iter()
@@ -809,92 +878,116 @@ impl Bar {
         self.place(Some(block)); // kalan bloklar kayar
     }
 
-    /// Bloğun üstünde konuşma balonu gösterir (`None` → gizler). Balon ayrı üst düzey penceredir:
-    /// tıklamayı geçirir, odak almaz; blok görünmüyorsa ya da tam ekran uygulama varsa gösterilmez.
-    pub fn bubble(&mut self, block: usize, line: Option<Line>) {
-        let new = line.map(|l| (block, l));
-        if self.bubble == new {
+    /// Bloğun üstünde konuşma balonu gösterir (`None` → gizler). Balon ayrı üst düzey penceredir, odak
+    /// almaz; blok görünmüyorsa ya da tam ekran uygulama varsa gösterilmez. `edge`: kenar rengi 0xRRGGBB,
+    /// `badge`: köşedeki hesap harfi.
+    pub fn bubble(
+        &mut self,
+        which: Bubble,
+        block: usize,
+        line: Option<Line>,
+        edge: Option<u32>,
+        badge: Option<char>,
+    ) {
+        let b = &mut self.bubbles[which as usize];
+        let new = line.map(|l| (block, l, edge, badge));
+        if b.content == new {
             return;
         }
-        self.bubble = new;
-        self.bubble_alpha = 255;
-        self.bubble_dirty = true;
-        self.place_bubble();
-    }
-
-    /// Balon kenarını renklendirir (`None` → tema kenarı); değiştiyse yeniden çizer.
-    pub fn bubble_border(&mut self, rgb: Option<u32>) {
-        if self.bubble_edge == rgb {
-            return;
+        if new.is_none() {
+            (b.hover, b.hover_alpha) = (false, 255);
         }
-        self.bubble_edge = rgb;
-        self.bubble_dirty = true;
-        self.place_bubble();
+        (b.content, b.alpha, b.lift, b.dirty) = (new, 255, 0, true);
+        self.place_bubbles();
     }
 
-    /// Açıkken balon genişliği daralmaz: kayan yazıda sol kenar titremesin (ADR-0067). Kapatınca serbest.
+    /// Açıkken "çalışıyor" balonunun genişliği daralmaz: kayan yazıda sol kenar titremesin (ADR-0067).
     pub fn bubble_hold(&mut self, on: bool) {
-        if on != self.bubble_min_w.is_some() {
-            self.bubble_min_w = on.then_some(0);
+        let b = &mut self.bubbles[Bubble::Working as usize];
+        if on != b.min_w.is_some() {
+            b.min_w = on.then_some(0);
         }
     }
 
-    /// Balon fareyi alır mı (ADR-0056). Kapalıyken tıklama alttaki pencereye geçer.
-    pub fn bubble_clickable(&mut self, on: bool) {
-        self.bubble_click = on;
-        self.apply_bubble_click();
-    }
-
-    fn apply_bubble_click(&self) {
-        if self.bubble_hwnd.is_null() {
-            return;
-        }
-        // SAFETY: kendi penceremiz; yalnız WS_EX_TRANSPARENT biti değişir.
-        unsafe {
-            let ex = GetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE);
-            let t = WS_EX_TRANSPARENT as isize;
-            let new = if self.bubble_click { ex & !t } else { ex | t };
-            if new != ex {
-                SetWindowLongPtrW(self.bubble_hwnd, GWL_EXSTYLE, new);
-            }
-        }
-    }
-
-    /// Balon şu an görünür mü (içerik var, solmamış); AI bloğu tıklaması oturuma gider (ADR-0053).
-    pub fn bubble_visible(&self) -> bool {
-        self.bubble.is_some() && self.bubble_alpha > 0
-    }
-
-    /// Balonu bir adım soldurur; hâlâ görünür bir balon varsa `true`.
-    pub fn fade_bubble(&mut self, step: u8) -> bool {
-        if self.bubble.is_none() || self.bubble_alpha == 0 {
+    /// İmleç "çalışıyor" balonuna girdi / çıktıysa `true`: sahip `hover_step` zamanlayıcısını kurar. Bu
+    /// balon fareyi geçirir, fare olayı gelmez; sahip kendi tikinde çağırır.
+    pub fn bubble_track(&mut self) -> bool {
+        let b = &mut self.bubbles[Bubble::Working as usize];
+        if b.content.is_none() {
             return false;
         }
-        self.bubble_alpha = self.bubble_alpha.saturating_sub(step);
-        self.bubble_dirty = true;
-        self.place_bubble();
-        self.bubble_alpha > 0
-    }
-
-    /// Balonu bloğun üstüne yerleştirir / gizler. İçerik ve konum değişmediyse iş yapmaz.
-    fn place_bubble(&mut self) {
-        let hide = |hwnd: HWND| {
-            if !hwnd.is_null() {
-                // SAFETY: kendi penceremiz.
-                unsafe { ShowWindow(hwnd, SW_HIDE) };
+        let over = {
+            let _dpi = Pmv2::enter();
+            // SAFETY: yerel çıktılar; geçersiz tutamaçta IsWindowVisible 0 döner.
+            unsafe {
+                let (mut p, mut r): (POINT, RECT) = std::mem::zeroed();
+                IsWindowVisible(b.hwnd) != 0
+                    && GetCursorPos(&mut p) != 0
+                    && GetWindowRect(b.hwnd, &mut r) != 0
+                    && (r.left..r.right).contains(&p.x)
+                    && (r.top..r.bottom).contains(&p.y)
             }
         };
-        let target = self.bubble.as_ref().and_then(|(i, line)| {
-            let b = self.blocks.get(*i)?;
+        std::mem::replace(&mut b.hover, over) != over
+    }
+
+    /// Üzerine gelme geçişinin bir karesi; geçiş sürüyorsa `true`.
+    pub fn hover_step(&mut self) -> bool {
+        let b = &mut self.bubbles[Bubble::Working as usize];
+        let target = if b.hover { HOVER_ALPHA } else { 255 };
+        if b.hover_alpha == target {
+            return false;
+        }
+        b.hover_alpha = ease(b.hover_alpha, target);
+        b.dirty = true;
+        let more = b.hover_alpha != target;
+        self.place_bubbles();
+        more
+    }
+
+    /// Balonlardan biri görünür mü (içerik var, solmamış); AI bloğu tıklaması oturuma gider (ADR-0053).
+    pub fn bubble_visible(&self) -> bool {
+        self.bubbles
+            .iter()
+            .any(|b| b.content.is_some() && b.alpha > 0)
+    }
+
+    /// "Çalışıyor" balonunu bir adım soldurur; hâlâ görünürse `true`.
+    pub fn fade_bubble(&mut self, step: u8) -> bool {
+        let b = &mut self.bubbles[Bubble::Working as usize];
+        if b.content.is_none() || b.alpha == 0 {
+            return false;
+        }
+        b.alpha = b.alpha.saturating_sub(step);
+        b.dirty = true;
+        let more = b.alpha > 0;
+        self.place_bubbles();
+        more
+    }
+
+    /// İki balonu yerleştirir: "çalışıyor" bloğun üstünde, dikkat balonu kendi
+    /// bloğunun üstünde, "çalışıyor"la çakışırsa onun da üstünde (ADR-0070).
+    fn place_bubbles(&mut self) {
+        self.place_bubble(Bubble::Working, (0, 0, 0));
+        let w = &self.bubbles[Bubble::Working as usize];
+        let below = (w.anchor.0 - w.w, w.anchor.0, w.h);
+        self.place_bubble(Bubble::Alert, below);
+    }
+
+    /// Balonu bloğun üstüne yerleştirir / gizler. `below`: kaçınılacak balon (sol, sağ, yükseklik). İçerik ve konum değişmediyse iş yapmaz.
+    fn place_bubble(&mut self, which: Bubble, below: (i32, i32, i32)) {
+        let working = which == Bubble::Working;
+        let b = &mut self.bubbles[which as usize];
+        let target = b.content.as_ref().and_then(|(i, line, edge, badge)| {
+            let k = self.blocks.get(*i)?;
             // SAFETY: IsWindowVisible geçersiz tutamaçta 0 döner.
             let shown =
-                b.grid.is_some() && !b.hwnd.is_null() && unsafe { IsWindowVisible(b.hwnd) } != 0;
-            (shown && self.bubble_alpha > 0 && !fullscreen())
-                .then(|| (b.hwnd, b.dpi.max(96), line.clone()))
+                k.grid.is_some() && !k.hwnd.is_null() && unsafe { IsWindowVisible(k.hwnd) } != 0;
+            (shown && b.alpha > 0 && !fullscreen())
+                .then(|| (k.hwnd, k.dpi.max(96), line.clone(), *edge, *badge))
         });
-        let Some((block, dpi, line)) = target else {
-            hide(self.bubble_hwnd);
-            self.bubble_dirty = true; // yeniden görünürken çizilsin
+        let Some((block, dpi, line, edge, badge)) = target else {
+            b.hide();
             return;
         };
         let _dpi = Pmv2::enter();
@@ -902,17 +995,18 @@ impl Bar {
         unsafe {
             let mut r: RECT = std::mem::zeroed();
             GetWindowRect(block, &mut r);
-            let anchor = (r.right, r.top);
-            if !self.bubble_dirty && self.bubble_anchor == anchor {
+            let up = |prev, w| {
+                let overlap = r.right - w < below.1 && below.0 < r.right;
+                lift(prev, below.2, overlap)
+            };
+            if !b.dirty && b.anchor == (r.right, r.top - up(b.lift, b.w)) {
                 return;
             }
-            if self.bubble_hwnd.is_null() {
-                self.bubble_hwnd = CreateWindowExW(
-                    WS_EX_LAYERED
-                        | WS_EX_TOPMOST
-                        | WS_EX_NOACTIVATE
-                        | WS_EX_TRANSPARENT
-                        | WS_EX_TOOLWINDOW,
+            if b.hwnd.is_null() {
+                // "Çalışıyor" balonu tıklamayı alttaki pencereye geçirir (ADR-0056)
+                let pass = if working { WS_EX_TRANSPARENT } else { 0 };
+                b.hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | pass,
                     wide(CLASS).as_ptr(),
                     null(),
                     WS_POPUP,
@@ -925,36 +1019,38 @@ impl Bar {
                     GetModuleHandleW(null()),
                     null(),
                 );
-                if self.bubble_hwnd.is_null() {
+                if b.hwnd.is_null() {
                     return;
                 }
-                SetWindowLongPtrW(self.bubble_hwnd, GWLP_USERDATA, BUBBLE_DATA);
-                self.apply_bubble_click();
+                SetWindowLongPtrW(b.hwnd, GWLP_USERDATA, BUBBLE_DATA);
             }
-            let min_w = self.bubble_min_w.unwrap_or(0);
-            let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg, min_w) else {
+            let min_w = b.min_w.unwrap_or(0);
+            let bg = bubble_bg_alpha(self.cfg.ai.bubble_transparency, working);
+            let Some(img) = draw_bubble(&line, edge, dpi, &self.cfg, min_w, bg, badge) else {
                 return;
             };
-            if let Some(m) = &mut self.bubble_min_w {
+            if let Some(m) = &mut b.min_w {
                 *m = img.w;
             }
             let size = SIZE {
                 cx: img.w,
                 cy: img.h,
             };
+            (b.w, b.h, b.lift) = (img.w, img.h + scale(2, dpi), up(b.lift, img.w));
+            let anchor = (r.right, r.top - b.lift);
             let dst = POINT {
                 x: anchor.0 - img.w,
-                y: anchor.1 - img.h - scale(2, dpi),
+                y: anchor.1 - b.h,
             };
             let src = POINT { x: 0, y: 0 };
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: self.bubble_alpha,
+                SourceConstantAlpha: b.alpha.min(b.hover_alpha),
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             UpdateLayeredWindow(
-                self.bubble_hwnd,
+                b.hwnd,
                 null_mut(),
                 &dst,
                 &size,
@@ -964,8 +1060,8 @@ impl Bar {
                 &blend,
                 ULW_ALPHA,
             );
-            ShowWindow(self.bubble_hwnd, SW_SHOWNOACTIVATE);
-            (self.bubble_anchor, self.bubble_dirty) = (anchor, false);
+            ShowWindow(b.hwnd, SW_SHOWNOACTIVATE);
+            (b.anchor, b.dirty) = (anchor, false);
         }
     }
 
@@ -983,10 +1079,8 @@ impl Bar {
     pub fn pause(&mut self) {
         self.paused = true;
         self.detach();
-        if !self.bubble_hwnd.is_null() {
-            // SAFETY: kendi penceremiz.
-            unsafe { ShowWindow(self.bubble_hwnd, SW_HIDE) };
-            self.bubble_dirty = true;
+        for b in &mut self.bubbles {
+            b.hide();
         }
     }
 
@@ -1003,7 +1097,7 @@ impl Bar {
             return; // içerik saklandı; `reset` hepsini çizer
         }
         if self.blocks.iter().all(|b| b.grid.is_none()) {
-            self.place_bubble(); // blok gizlendi → balon da
+            self.place_bubbles(); // blok gizlendi → balon da
             return;
         }
         let _dpi = Pmv2::enter();
@@ -1081,7 +1175,7 @@ impl Bar {
                 dock.right -= b.w + dock.gap;
             }
         }
-        self.place_bubble(); // blok yer değiştirdiyse / gizlendiyse balon izler
+        self.place_bubbles(); // blok yer değiştirdiyse / gizlendiyse balon izler
     }
 
     /// Taskbar'daki widget düğmesinin sol kenarı (istemci x'i); bloklamaz, önbellekten gelir.
@@ -1229,9 +1323,11 @@ impl Bar {
 impl Drop for Bar {
     fn drop(&mut self) {
         self.detach();
-        if !self.bubble_hwnd.is_null() {
-            // SAFETY: kendi penceremiz, bir kez.
-            unsafe { DestroyWindow(self.bubble_hwnd) };
+        for b in &self.bubbles {
+            if !b.hwnd.is_null() {
+                // SAFETY: kendi penceremiz, bir kez.
+                unsafe { DestroyWindow(b.hwnd) };
+            }
         }
         if self.gdip != 0 {
             // SAFETY: GdiplusStartup'tan alınan jeton, tüm GDI+ nesneleri silindi.
