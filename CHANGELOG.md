@@ -10,6 +10,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - `lowmon-hook` plan adımlarını (`plan`, `step`) ve Antigravity `arg_keys` alanını iletir; tray hook iletisi sınırı 2048 → 4096 bayt
 
 ### Düzeltildi
+- Claude masaüstü Microsoft Store (MSIX) paketiyle kuruluyken balona tıklama, ek profilin (`Claude-<ad>`) oturumunu bulamayıp varsayılan profili açıyordu
 - Aynı Claude hesabının iki girişinden biri geçersizleşince (`OAuth yenileme: HTTP 400`) hesap bloğu, diğer giriş çalışsa da hatada kalıyordu; veri artık çalışan girişten gelir
 
 ## [1.6.1] - 2026-12-15
