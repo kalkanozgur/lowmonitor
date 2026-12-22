@@ -4,6 +4,10 @@
 ## Devir (2026-12-20) — AI balonu: ADR-0068 Faz 1 + `update_focus` tamam
 **Durum:** `docs/spesifikasyon.md` `v1.6.1` + aktif worktree'lerle hizalandı (`ded2d70`). Aşama A probu (`b986fe5`) canlı `deck.log`'da `toolCall.args` (`update_focus [focus]`, `manage_task`, `schedule`) ve `tool_use_id` doğruladı. ADR-0068 Faz 1 (`tool_use_id`, `Agent` modeli, `Ai.bubble_agents`, `lowmon-ui` "AI balonu" grubu, Antigravity `update_focus` detayı) yazıldı; fmt / clippy 0 uyarı / 137 test geçti (`lowmon-ai` 75, `lowmon-hook` 20, `lowmon-taskbar` 8, `lowmon-ui` 34).
 
+## Devir (2026-12-22) — kod incelemesi (dal `fix/svc-log-durability`)
+**Durum:** servis kayıt/pipe hatalarından 4'ü düzeltildi, testler geçti; push ve PR yapılmadı.
+- Sonra: `docs/referans/2026-12-22-kod-incelemesi.md` "Ayrı oturuma kalanlar" A–E; bakılmayan crate'ler aynı dosyada.
+
 ## Devir (2026-12-20) — widget-sync (dal `feat/widget-sync`)
 **Durum:** `scripts/widget-sync/widget_sync.py` tüm `E:\Documents\Projects` HANDOFF'larının açık maddelerini (proje başına ≤ 3) Todoist `HANDOFF` projesine yazar (repo başına bir görev); Claude Android widget'ı Todoist'i connector'dan okur → Claude tokenı yok. Görev Zamanlayıcı `LowMonitor widget-sync` (30 dk) + global hook (`PostToolUse` HANDOFF.md düzenlemesi, `SessionEnd`).
 - Hook ve görev betiği ana checkout yolundan çağırır: dal merge edilmeden ana checkout başka dala geçerse betik bulunamaz (hook sessiz, görev hata).

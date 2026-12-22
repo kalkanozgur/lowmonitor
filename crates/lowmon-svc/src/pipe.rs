@@ -527,9 +527,11 @@ fn client(pipe: Arc<Handle>, srv: &Server, id: u64) {
     if writer.is_err() {
         return;
     }
+    // Beklemeli: try_send dolu kuyrukta yanıtı düşürür, istemci sonsuza dek beklerdi. Okumayan istemcide
+    // yazıcı WRITE_TIMEOUT_MS sonra biter, send hata döner.
     let reply = |m: &ServerMsg| {
         if let Ok(f) = proto::encode(m) {
-            let _ = tx.try_send(f.into());
+            let _ = tx.send(f.into());
         }
     };
     reply(&ServerMsg::Ack);
@@ -672,6 +674,55 @@ mod tests {
             [ServerMsg::Alarms(vec!["cpu_high".into()]), ServerMsg::Ack]
         );
         assert!(rx2.try_recv().is_err(), "Sample abonesi olay almamalı");
+    }
+
+    #[test]
+    fn reply_survives_full_queue() {
+        let name = format!(r"\\.\pipe\LowMonitor-test-full-{}", std::process::id());
+        let publ = Publisher::default();
+        let srv = Arc::new(Server {
+            publ: publ.clone(),
+            root: std::env::temp_dir(),
+            key: [0; 32],
+            cmd: sync_channel(1).0,
+        });
+        spawn(&name, srv).unwrap();
+        let mut c = open(&name);
+        let hello = ClientMsg::Hello {
+            proto: PROTO,
+            role: Role::Tray,
+        };
+        let sub = ClientMsg::Subscribe {
+            channels: CH_SAMPLE,
+            rate_ms: 1000,
+        };
+        proto::write(&mut c, &hello).unwrap();
+        proto::write(&mut c, &sub).unwrap();
+        for _ in 0..2 {
+            assert_eq!(proto::read::<ServerMsg>(&mut c).unwrap(), ServerMsg::Ack);
+        }
+        // İstemci okumuyor: pipe tamponu ve kuyruk dolar
+        for _ in 0..2 * QUEUE {
+            publ.publish(CH_SAMPLE, || ServerMsg::RangeChunk(vec![0; CHUNK]));
+            thread::sleep(Duration::from_millis(5));
+        }
+        // İkinci Hello → Error (reply); QueryEvents → Ack (finish) bitiş işareti
+        proto::write(&mut c, &hello).unwrap();
+        let end = ClientMsg::QueryEvents {
+            from_ms: 1,
+            to_ms: 1,
+        };
+        proto::write(&mut c, &end).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let mut replied = false;
+        loop {
+            match proto::read::<ServerMsg>(&mut c).unwrap() {
+                ServerMsg::Error { .. } => replied = true,
+                ServerMsg::Ack => break,
+                _ => {}
+            }
+        }
+        assert!(replied, "dolu kuyrukta yanıt düştü");
     }
 
     #[test]
