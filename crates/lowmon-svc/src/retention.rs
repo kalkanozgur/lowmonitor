@@ -8,7 +8,11 @@ use lowmon_core::{
     metrics::{Sample, TopEntry},
     time::parse_day,
 };
-use std::{fs, io, path::Path};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
 
 /// Özet segmentte bir blok = 1 saat.
 const MINUTES_PER_BLOCK: u64 = 60;
@@ -83,7 +87,10 @@ fn downsample(path: &Path, master: &MasterKey) -> io::Result<Option<bool>> {
     }
     let out = build(&header, master, &records).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let tmp = path.with_extension("lwm.tmp");
-    fs::write(&tmp, &out)?;
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(&out)?;
+    f.sync_all()?; // ham dosya silinmeden diske insin (elektrik kesintisi)
+    drop(f);
     // Silmeden önce yeni dosyayı baştan doğrula
     let check = fs::read(&tmp)?;
     let (_, o) = Opener::new(master, &check).map_err(|e| io::Error::other(format!("{e:?}")))?;

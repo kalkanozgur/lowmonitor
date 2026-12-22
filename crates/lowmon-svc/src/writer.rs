@@ -4,7 +4,7 @@
 //! Açılışta bugünün segmenti baştan doğrulanır; zincir + isim sözlüğü geri kurulur ve sona eklenir.
 use lowmon_core::{
     codec::{BlockDecoder, BlockEncoder, Dict, EventKind, GapReason, Record, SCHEMA},
-    crypto::{CryptoError, Header, MasterKey, Opener, Sealer},
+    crypto::{CryptoError, HEADER_LEN, Header, MasterKey, Opener, Sealer},
     metrics::{Sample, TopEntry},
     time::{day_of, segment_name},
 };
@@ -23,6 +23,7 @@ pub struct Writer {
     master: MasterKey,
     interval_ms: u32,
     seg: Segment,
+    /// Mühürlenmiş ama henüz diske yazılamamış bloklar.
     out: Vec<u8>,
     /// Control::Pause sonrası: sonraki örnekten önce Gap(Paused) yazılır.
     paused: bool,
@@ -34,6 +35,8 @@ struct Segment {
     day: u64,
     id: u64,
     file: File,
+    /// Dosyanın tam yazılmış bloklarla biten uzunluğu.
+    len: u64,
     sealer: Sealer,
     enc: BlockEncoder,
     dict: Dict,
@@ -184,6 +187,7 @@ impl Writer {
                         day,
                         id: r.header.segment_id,
                         file: OpenOptions::new().append(true).open(&path)?,
+                        len: r.torn_at.unwrap_or(bytes.len()) as u64,
                         sealer: r.sealer,
                         enc: BlockEncoder::default(),
                         dict: Dict::from_names(r.names),
@@ -234,6 +238,7 @@ impl Writer {
             day,
             id,
             file,
+            len: HEADER_LEN as u64,
             sealer: Sealer::new(master, &header),
             enc: BlockEncoder::default(),
             dict: Dict::default(),
@@ -251,22 +256,27 @@ impl Writer {
         // Saat geri giderse mevcut segmentte kalınır; yalnızca ileri gün dönümü döndürür.
         if day > self.seg.day {
             self.close()?;
-            self.seg = Self::create(
+            let (last_ts, paused) = (self.seg.last_ts, self.paused);
+            // create değil open: dosya önceden kalmış olabilir (yarım oluşturma, saat düzeltmesi)
+            *self = Self::open(
                 &self.root,
-                &self.master,
+                self.master,
                 self.interval_ms,
-                day,
-                self.seg.id + 1,
                 s.ts_unix_ms,
+                u64::MAX,
             )?;
+            // Boşluk gün dönümünü aşabilir (uyku, duraklama, dolu disk): yeni segmente yazılır
+            (self.seg.last_ts, self.paused) = (last_ts, paused);
         }
         // Lazy flush: dolu blok bir sonraki örnekte yazılır → aynı tick'in TopN'i örneğiyle aynı blokta kalır.
-        if self.seg.in_block >= SAMPLES_PER_BLOCK {
-            self.flush()?;
-        }
+        // Hata sonda döner: bu örnek tampona girsin, blok sonraki flush'ta yeniden denenir.
+        let flushed = if self.seg.in_block >= SAMPLES_PER_BLOCK {
+            self.flush()
+        } else {
+            Ok(())
+        };
         let seg = &mut self.seg;
         let paused = std::mem::take(&mut self.paused);
-        // shortcut: duraklama gün dönümünü aşarsa yeni segmentte last_ts yok → Gap(Paused) yazılmaz
         let gap = seg
             .last_ts
             .filter(|&last| paused || s.ts_unix_ms > last + 5 * self.interval_ms as u64);
@@ -282,7 +292,7 @@ impl Writer {
         seg.in_block += 1;
         seg.samples += 1;
         seg.last_ts = Some(s.ts_unix_ms);
-        Ok(gap.is_some())
+        flushed.map(|()| gap.is_some())
     }
 
     pub fn top(&mut self, top: &[TopEntry]) {
@@ -294,17 +304,30 @@ impl Writer {
         self.seg.enc.event(kind, name, value, &mut self.seg.dict);
     }
 
-    /// Tamponu tek blok olarak yazar (tek WriteFile) ve zincir başını state.bin'e kaydeder.
+    /// Tamponu tek blok olarak yazar ve zincir başını state.bin'e kaydeder.
+    /// Hata: mühürlü blok `out`'ta kalır (zincir ilerledi, atılırsa sonraki bloklar okunamaz), sonraki flush yazar.
+    // shortcut: `out` sınırsız büyür (disk doluyken ~bir günlük segment kadar), sorun olursa üst sınır + yeni segment
     pub fn flush(&mut self) -> io::Result<()> {
         let seg = &mut self.seg;
-        if seg.enc.is_empty() {
+        if !seg.enc.is_empty() {
+            let plain = seg.enc.take();
+            seg.in_block = 0;
+            seg.sealer.seal(&plain, &mut self.out).map_err(crypto_err)?;
+        }
+        if self.out.is_empty() {
             return Ok(());
         }
-        let plain = seg.enc.take();
-        self.out.clear();
-        seg.sealer.seal(&plain, &mut self.out).map_err(crypto_err)?;
+        // Önceki denemeden kalan yarım yazma
+        if seg.file.metadata()?.len() > seg.len {
+            let path = self.root.join("logs").join(segment_name(seg.day));
+            OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_len(seg.len)?;
+        }
         seg.file.write_all(&self.out)?;
-        seg.in_block = 0;
+        seg.len += self.out.len() as u64;
+        self.out.clear();
         save_state(&self.root, seg)
     }
 
@@ -346,7 +369,7 @@ fn save_state(root: &Path, seg: &Segment) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lowmon_core::{crypto::HEADER_LEN, time::DAY_MS};
+    use lowmon_core::time::DAY_MS;
 
     const KEY: MasterKey = [3; 32];
     const T0: u64 = 20_000 * DAY_MS + 1_000; // gün başı + 1 s
@@ -586,6 +609,95 @@ mod tests {
                 .segment_id
         };
         assert_eq!(id(start + 60_000), id(start) + 1);
+    }
+
+    /// Diske yazılamayan blok zinciri koparmamalı; araya giren yarım yazma kırpılmalı.
+    #[test]
+    fn failed_write_is_retried_without_breaking_chain() {
+        let r = root("diskfull");
+        let p = seg_path(&r, T0);
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        let t = write_n(&mut w, T0, 60);
+        let good = std::mem::replace(&mut w.seg.file, File::open(&p).unwrap()); // salt okunur: yazma hatası
+        assert!(w.flush().is_err());
+        (&good).write_all(&[100, 0, 0, 0, 1, 2]).unwrap(); // yarım yazma
+        w.seg.file = good;
+        write_n(&mut w, t, 60);
+        w.close().unwrap();
+        assert_eq!(samples(&records(&p)), 120);
+    }
+
+    /// Gün dönümünde disk doluysa boş dosya kalabilir; sonraki örnek onu aşıp yazmaya devam etmeli.
+    #[test]
+    fn rollover_recovers_from_leftover_segment() {
+        let r = root("leftover");
+        let start = T0 + DAY_MS - 3_000;
+        let next = start + 5_000;
+        let mut w = Writer::open(&r, KEY, 1000, start, LONG_UP).unwrap();
+        fs::write(seg_path(&r, next), b"").unwrap();
+        write_n(&mut w, start, 1);
+        write_n(&mut w, next, 5);
+        w.close().unwrap();
+        assert_eq!(samples(&records(&seg_path(&r, next))), 5);
+    }
+
+    /// Uyku / duraklama UTC gün dönümünü (TSİ 03:00) aşsa da boşluk yeni segmente yazılır.
+    #[test]
+    fn gap_across_midnight_is_recorded() {
+        let r = root("midnightgap");
+        let start = T0 + DAY_MS - 3_600_000;
+        let wake = start + 8 * 3_600_000;
+        let mut w = Writer::open(&r, KEY, 1000, start, LONG_UP).unwrap();
+        write_n(&mut w, start, 5);
+        assert!(w.sample(&smp(wake)).unwrap());
+        write_n(&mut w, wake + 1000, 5);
+        w.pause().unwrap();
+        assert!(w.sample(&smp(wake + DAY_MS)).unwrap());
+        w.close().unwrap();
+        let recs = records(&seg_path(&r, wake));
+        assert!(matches!(
+            recs[0],
+            Record::Gap { from_ms, to_ms, reason: GapReason::Sleep }
+                if from_ms == start + 4_000 && to_ms == wake
+        ));
+        assert_eq!(
+            gaps(&records(&seg_path(&r, wake + DAY_MS))),
+            [GapReason::Paused]
+        );
+    }
+
+    /// Yazma hatası veren örnek de tamponda kalır; hata yine bildirilir.
+    #[test]
+    fn failing_flush_keeps_its_sample() {
+        let r = root("keepsample");
+        let p = seg_path(&r, T0);
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        let t = write_n(&mut w, T0, 60);
+        let good = std::mem::replace(&mut w.seg.file, File::open(&p).unwrap()); // salt okunur
+        let errs = (0..180)
+            .filter(|i| w.sample(&smp(t + i * 1000)).is_err())
+            .count();
+        assert_eq!(errs, 3);
+        w.seg.file = good;
+        w.close().unwrap();
+        assert_eq!(samples(&records(&p)), 240);
+    }
+
+    /// Gün dönümünde disk dolu: yazılamayan süre, disk açılınca boşluk olarak işaretlenir.
+    #[test]
+    fn full_disk_over_midnight_leaves_gap() {
+        let r = root("fullmidnight");
+        let next = T0 - 1_000 + DAY_MS;
+        let start = next - 5_000;
+        let mut w = Writer::open(&r, KEY, 1000, start, LONG_UP).unwrap();
+        write_n(&mut w, start, 5);
+        let good = std::mem::replace(&mut w.seg.file, File::open(seg_path(&r, start)).unwrap());
+        assert!((0..100).all(|i| w.sample(&smp(next + i * 1000)).is_err()));
+        w.seg.file = good;
+        assert!(w.sample(&smp(next + 100_000)).unwrap());
+        w.close().unwrap();
+        assert_eq!(samples(&records(&seg_path(&r, start))), 5);
+        assert_eq!(gaps(&records(&seg_path(&r, next))), [GapReason::Sleep]);
     }
 
     #[test]
