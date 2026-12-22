@@ -1112,18 +1112,45 @@ fn open_host_session() {
     // orada yok, yeni oturum açılıyordu. Bağlantı o profilin çalışan örneğine argümanla verilir (kullanıcı
     // elle doğruladı, 2026-12-13). shortcut: yalnız MSIX kurulumunun `claude-desktop.exe` takma adı.
     let env = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
-    let (file, params) = match env("APPDATA").and_then(|d| other_profile(&d, &host)) {
-        Some(dir) => {
+    let appdata = env("APPDATA");
+    // MSIX kurulumu: paket klasörü `Claude_<id>` sabitlenmez, `Claude_` önekiyle taranır;
+    // oturumlar `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude-<ad>` altında.
+    let mut msix_roots = env("LOCALAPPDATA").into_iter().flat_map(|d| {
+        std::fs::read_dir(d.join(r"Packages"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("Claude_"))
+            })
+            .map(|p| p.join(r"LocalCache\Roaming"))
+    });
+    let found = appdata
+        .as_deref()
+        .and_then(|d| other_profile(d, &host))
+        .or_else(|| msix_roots.find_map(|d| other_profile(&d, &host)));
+    let (file, params) = match (appdata.as_deref(), found) {
+        (Some(appdata), Some(dir)) => {
             let Some(exe) = env("LOCALAPPDATA")
                 .map(|d| d.join(r"Microsoft\WindowsApps\claude-desktop.exe"))
                 .filter(|p| p.is_file())
             else {
                 return; // yalnız pencere öne gelir
             };
-            let params = format!("--user-data-dir=\"{}\" {url}", dir.display());
+            // Yalnız klasör adı: çalışan Claude örneği `%APPDATA%\<ad>` ile başlatıldı;
+            // MSIX bu yolu LocalCache'e yönlendirir.
+            let Some(profile) = dir.file_name() else {
+                return;
+            };
+            let params = format!(
+                "--user-data-dir=\"{}\" {url}",
+                appdata.join(profile).display()
+            );
             (exe.to_string_lossy().into_owned(), Some(params))
         }
-        None => (url, None),
+        _ => (url, None),
     };
     let params = params.map(|p| crate::wide(&p));
     // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.
@@ -1883,6 +1910,28 @@ mod tests {
         );
         assert_eq!(other_profile(&root, "local_b"), None); // varsayılan profil
         assert_eq!(other_profile(&root, "local_c"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn session_in_msix_package_profile() {
+        let root = std::env::temp_dir().join(format!("lowmon-test-msix-{}", std::process::id()));
+        let appdata = root.join("AppData/Roaming");
+        let msix = root.join("LocalAppData/Packages/Claude_x/LocalCache/Roaming");
+        let d = msix.join("Claude-personal/claude-code-sessions/a/b");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("local_msix.json"), "{}").unwrap();
+        assert_eq!(
+            other_profile(&msix, "local_msix"),
+            Some(msix.join("Claude-personal"))
+        );
+        // `--user-data-dir` yalnız klasör adını kullanır: %APPDATA%\Claude-personal
+        let found = other_profile(&msix, "local_msix").unwrap();
+        assert_eq!(
+            appdata.join(found.file_name().unwrap()),
+            appdata.join("Claude-personal")
+        );
+        assert_eq!(other_profile(&msix, "local_yok"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
