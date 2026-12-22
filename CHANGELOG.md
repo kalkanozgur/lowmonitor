@@ -9,6 +9,9 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ### Değişti
 - `lowmon-hook` plan adımlarını (`plan`, `step`) ve Antigravity `arg_keys` alanını iletir; tray hook iletisi sınırı 2048 → 4096 bayt
 
+### Düzeltildi
+- Aynı Claude hesabının iki girişinden biri geçersizleşince (`OAuth yenileme: HTTP 400`) hesap bloğu, diğer giriş çalışsa da hatada kalıyordu; veri artık çalışan girişten gelir
+
 ## [1.6.1] - 2026-12-15
 ### Eklendi
 - Gemini (Antigravity) kotası (ADR-0064): Antigravity açıkken yerel `127.0.0.1` RPC'den model havuzları (`Gemini`, `Claude / GPT` …) taskbar'da ayrı blok (birden çoksa harf rozeti) ve AI sekmesinde "Antigravity" kartı. Dış ağ isteği yok; Gemini CLI (`cloudcode-pa`) okunmaz
