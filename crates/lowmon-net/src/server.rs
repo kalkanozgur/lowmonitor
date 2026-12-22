@@ -16,17 +16,16 @@ use std::{
     fs::File,
     io::{self, ErrorKind, Read, Write},
     net::{IpAddr, TcpListener, TcpStream},
-    os::windows::io::{AsRawSocket, FromRawHandle},
-    ptr,
+    os::windows::{fs::OpenOptionsExt, io::AsRawSocket},
     sync::{Condvar, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket, protocol::WebSocketConfig};
 use windows_sys::Win32::{
-    Foundation::{GENERIC_READ, INVALID_HANDLE_VALUE},
+    Foundation::GENERIC_READ,
     Networking::WinSock::{POLLRDNORM, SOCKET, SOCKET_ERROR, WSAPOLLFD, WSAPoll},
-    Storage::FileSystem::{CreateFileW, FILE_WRITE_DATA, OPEN_EXISTING},
+    Storage::FileSystem::FILE_WRITE_DATA,
 };
 
 /// Ping aralığı; 2 kayıp pong → bağlantı kapanır (spek §16.3). Token iptali de bu aralıkta uygulanır.
@@ -344,24 +343,11 @@ fn sock_l(l: &TcpListener) -> SOCKET {
 }
 
 fn connect_pipe() -> io::Result<File> {
-    let name: Vec<u16> = PIPE_NAME.encode_utf16().chain([0]).collect();
     // GENERIC_WRITE değil: pipe DACL'ı IU'ya FILE_CREATE_PIPE_INSTANCE vermiyor (ADR-0018)
-    // SAFETY: name NUL sonlu; dönen handle File'a devredilir.
-    unsafe {
-        let h = CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ | FILE_WRITE_DATA,
-            0,
-            ptr::null(),
-            OPEN_EXISTING,
-            0,
-            ptr::null_mut(),
-        );
-        if h == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(File::from_raw_handle(h))
-    }
+    File::options()
+        .access_mode(GENERIC_READ | FILE_WRITE_DATA)
+        .share_mode(0)
+        .open(PIPE_NAME)
 }
 
 fn hello(f: &mut File, channels: u8) -> io::Result<()> {

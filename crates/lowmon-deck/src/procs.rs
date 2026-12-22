@@ -99,11 +99,14 @@ impl Tracker {
     }
 }
 
-pub fn sort_rows(rows: &mut [Row], sort: SortBy) {
-    match sort {
-        SortBy::Cpu => rows.sort_by(|a, b| b.cpu.cmp(&a.cpu).then(b.ws_mb.cmp(&a.ws_mb))),
-        SortBy::Ram => rows.sort_by(|a, b| b.ws_mb.cmp(&a.ws_mb).then(b.cpu.cmp(&a.cpu))),
-    }
+pub fn sort_rows<R: std::borrow::Borrow<Row>>(rows: &mut [R], sort: SortBy) {
+    rows.sort_by(|a, b| {
+        let (a, b) = (a.borrow(), b.borrow());
+        match sort {
+            SortBy::Cpu => b.cpu.cmp(&a.cpu).then(b.ws_mb.cmp(&a.ws_mb)),
+            SortBy::Ram => b.ws_mb.cmp(&a.ws_mb).then(b.cpu.cmp(&a.cpu)),
+        }
+    });
 }
 
 /// Arama: `f` küçük harf; boş → hepsi. Ad içerir ya da PID içerir.

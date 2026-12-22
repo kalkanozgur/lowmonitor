@@ -13,10 +13,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const DAY: i64 = 86_400;
 /// Bir hafta + pay
 const LOOKBACK: Duration = Duration::from_secs(8 * 86_400);
-/// Daha uzun boşluk (sorgu kapalı) çizgiyi koparır.
-pub const GAP_SEC: i64 = 20 * 60;
-/// Grafik viewbox genişliği
-pub const CHART_W: f64 = 1000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -316,34 +312,6 @@ pub fn format_tokens(v: f64, lang: crate::text::Lang) -> String {
     }
 }
 
-/// Limit çizgisi → SVG path, viewbox `CHART_W`×100: x zamana oranlı, yok / uzun boşluk çizgiyi koparır.
-pub fn chart_path(
-    samples: &[Sample],
-    from: i64,
-    to: i64,
-    pick: impl Fn(&Sample) -> Option<f64>,
-) -> String {
-    let span = (to - from).max(1) as f64;
-    let mut out = String::new();
-    let mut prev: Option<i64> = None;
-    for s in samples.iter().filter(|s| s.ts >= from && s.ts <= to) {
-        let Some(v) = pick(s) else {
-            prev = None;
-            continue;
-        };
-        let cmd = if prev.is_some_and(|p| s.ts - p <= GAP_SEC) {
-            'L'
-        } else {
-            'M'
-        };
-        let x = CHART_W * (s.ts - from) as f64 / span;
-        let y = 100.0 - v.clamp(0.0, 100.0);
-        let _ = write!(out, "{cmd}{x:.1} {y:.1}");
-        prev = Some(s.ts);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,25 +385,6 @@ mod tests {
         assert_eq!(format_tokens(81_200.0, Lang::Tr), "81,2 K");
         assert_eq!(format_tokens(3_040_000.0, Lang::Tr), "3,04 M");
         assert_eq!(format_tokens(81_200.0, Lang::En), "81.2 K");
-    }
-
-    #[test]
-    fn chart_breaks_on_gap_and_missing() {
-        let s = |ts, v| Sample {
-            ts,
-            session_pct: v,
-            week_pct: None,
-        };
-        let pts = [
-            s(0, Some(10.0)),
-            s(500, Some(20.0)),
-            s(600, None),
-            s(700, Some(30.0)),
-            s(700 + GAP_SEC + 1, Some(150.0)),
-        ];
-        let p = chart_path(&pts, 0, 2000, |s| s.session_pct);
-        assert_eq!(p, "M0.0 90.0L250.0 80.0M350.0 70.0M950.5 0.0");
-        assert_eq!(chart_path(&pts, 0, 2000, |s| s.week_pct), "");
     }
 
     #[test]

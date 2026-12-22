@@ -1,6 +1,10 @@
 # HANDOFF — LowMonitor
 **Güncelleme:** 2026-12-20 · **Güncelleyen:** Antigravity (Gemini Helium) + Hermes Agent · **Kaynak durumu:** dal `agy/workspace` (`main` `5ec436b` üstü; spek güncellemesi + ADR-0068 Faz 0 eki + Aşama A probu + Faz 1)
 
+## Devir (2026-12-22) — performans serileri (dal `claude/sharp-goodall-7bfa3e`)
+**Durum:** üç seri bitti (ADR-0072), PR açık. Canlı 12,94 → ~3,0 ms/s, sonra ana thread 3,2 → 2,2. 334 test geçti. Yeni tray bu worktree'nin `target\r3\release`'inden çalışıyor.
+- Sonra: elle deneme (explorer yeniden başlatma, Başlat menüsü, taskbar gizleme, tam ekran, iki monitör); `lowvolume` fare kancası (ayrı depo). Ölçümde `TotalProcessorTime` değil `QueryProcessCycleTime`.
+
 ## Devir (2026-12-20) — AI balonu: ADR-0068 Faz 1 + `update_focus` tamam
 **Durum:** `docs/spesifikasyon.md` `v1.6.1` + aktif worktree'lerle hizalandı (`ded2d70`). Aşama A probu (`b986fe5`) canlı `deck.log`'da `toolCall.args` (`update_focus [focus]`, `manage_task`, `schedule`) ve `tool_use_id` doğruladı. ADR-0068 Faz 1 (`tool_use_id`, `Agent` modeli, `Ai.bubble_agents`, `lowmon-ui` "AI balonu" grubu, Antigravity `update_focus` detayı) yazıldı; fmt / clippy 0 uyarı / 137 test geçti (`lowmon-ai` 75, `lowmon-hook` 20, `lowmon-taskbar` 8, `lowmon-ui` 34).
 

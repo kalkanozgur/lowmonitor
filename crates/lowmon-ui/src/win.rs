@@ -253,7 +253,7 @@ fn runas(args: &str, show: SHOW_WINDOW_CMD, wait: bool) -> i32 {
 /// Servise `Control::ReloadConfig` (yalnız yükseltilmiş kopyada geçer: Admin token, spek §6.1).
 /// Yanıt toplayıcı döngüsünün bir tick'i kadar sürebilir: çağıran ayrı thread'de çalıştırır.
 pub fn reload_service() -> Result<(), String> {
-    use lowmon_core::proto::{self, ClientMsg, Control, PIPE_NAME, PROTO, Role, ServerMsg};
+    use lowmon_core::proto::{self, ClientMsg, Control, PIPE_NAME, PROTO, Role};
     use std::os::windows::fs::OpenOptionsExt;
     // GENERIC_READ | FILE_WRITE_DATA: GENERIC_WRITE pipe DACL'ında yok (ADR-0018, tray ile aynı)
     let mut f = std::fs::OpenOptions::new()
@@ -265,9 +265,15 @@ pub fn reload_service() -> Result<(), String> {
         role: Role::Viewer,
     };
     proto::write(&mut f, &hello).map_err(|e| e.to_string())?;
-    // Başarılı Hello yanıtsız; ilk çerçeve Control'ün sonucu (ya da BadHello)
+    // Servis Hello'yu da Ack'ler (`lowmon-svc` `pipe.rs`): önce o, sonra Control'ün sonucu
+    ack(&mut f)?;
     proto::write(&mut f, &ClientMsg::Control(Control::ReloadConfig)).map_err(|e| e.to_string())?;
-    match proto::read::<ServerMsg>(&mut f).map_err(|e| e.to_string())? {
+    ack(&mut f)
+}
+
+fn ack(r: &mut impl std::io::Read) -> Result<(), String> {
+    use lowmon_core::proto::{self, ServerMsg};
+    match proto::read::<ServerMsg>(r).map_err(|e| e.to_string())? {
         ServerMsg::Ack => Ok(()),
         ServerMsg::Error { code } => Err(format!("{code:?}")),
         _ => Err("?".into()),
@@ -276,6 +282,17 @@ pub fn reload_service() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn control_result_is_the_second_reply() {
+        use lowmon_core::proto::{ErrorCode, ServerMsg, encode};
+        let code = ErrorCode::Forbidden;
+        let mut b = encode(&ServerMsg::Ack).unwrap();
+        b.extend(encode(&ServerMsg::Error { code }).unwrap());
+        let mut r = b.as_slice();
+        assert_eq!(super::ack(&mut r), Ok(())); // Hello
+        assert!(super::ack(&mut r).is_err()); // ReloadConfig reddedildi
+    }
+
     #[test]
     fn own_details() {
         let (path, cmd) = super::proc_details(std::process::id());

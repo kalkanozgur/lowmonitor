@@ -3,8 +3,10 @@ use crate::{
     Bubble, Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor,
     bubble_bg_alpha, columns, ease, lift, pick, scale, widget,
 };
+use std::cell::OnceCell;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::{
@@ -710,10 +712,20 @@ struct Block {
     grid: Option<Grid>,
     /// Yapışkan sütun genişlikleri (`columns`); DPI değişince sıfırlanır
     cols: Vec<i32>,
+    /// Aynı metnin çizilmiş simge durumları (yanıp sönme / dalga): kare başına yeniden çizim yok
+    cache: Vec<(Grid, Image)>,
     dpi: u32,
     /// Son çizilen genişlik (px)
     w: i32,
+    /// Son konum (taskbar istemci x'i)
+    x: i32,
 }
+
+/// Blok başına saklanan en çok resim (dalga fazı sayısı kadar)
+const CACHE_MAX: usize = 8;
+
+/// Sahibin 125 ms'lik tikiyle birlikte balon tam ekranın üstünde en çok ~1 s kalır
+const FULLSCREEN_POLL: Duration = Duration::from_millis(875);
 
 /// `place` sırasında bir taskbar'ın ölçüleri ve sıradaki bloğun sağ kenarı.
 struct Dock {
@@ -734,6 +746,8 @@ struct Balloon {
     /// Son çapa (sağ-alt köşe)
     anchor: (i32, i32),
     dirty: bool,
+    /// Yalnız opaklık değişti (solma, üzerine gelme): resim yeniden çizilmez
+    alpha_dirty: bool,
     /// Alttaki boşlukla birlikte yükseklik (px); gizliyken 0
     h: i32,
     /// Genişlik (px)
@@ -756,6 +770,7 @@ impl Balloon {
             hwnd: null_mut(),
             anchor: (0, 0),
             dirty: false,
+            alpha_dirty: false,
             h: 0,
             w: 0,
             lift: 0,
@@ -783,11 +798,42 @@ pub struct Bar {
     blocks: Vec<Block>,
     /// Konuşma balonları, `Bubble` sırasıyla
     bubbles: [Balloon; 2],
+    /// Son `place_bubbles` (tam ekran yoklaması, `bubble_track`)
+    polled: Instant,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
     paused: bool,
+}
+
+/// Resmi blok penceresine basar (konum değişmez).
+fn blit(hwnd: HWND, img: &Image) -> bool {
+    let size = SIZE {
+        cx: img.w,
+        cy: img.h,
+    };
+    let src = POINT { x: 0, y: 0 };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    // SAFETY: kendi penceremiz; `img.dc` resim yaşadıkça geçerli, yapılar yerel.
+    unsafe {
+        UpdateLayeredWindow(
+            hwnd,
+            null_mut(),
+            null(),
+            &size,
+            img.dc,
+            &src,
+            0,
+            &blend,
+            ULW_ALPHA,
+        ) != 0
+    }
 }
 
 /// Tam ekran uygulama / sunum var mı (balon oyunun, videonun üstüne çıkmasın).
@@ -834,6 +880,7 @@ impl Bar {
             gdip,
             hooks: Vec::new(),
             bubbles: [Balloon::new(), Balloon::new()],
+            polled: Instant::now(),
             paused: false,
             widget: None,
             blocks: monitors
@@ -845,8 +892,10 @@ impl Bar {
                     notify: null_mut(),
                     grid: None,
                     cols: Vec::new(),
+                    cache: Vec::new(),
                     dpi: 0,
                     w: 0,
+                    x: 0,
                 })
                 .collect(),
         }
@@ -860,8 +909,55 @@ impl Bar {
         if b.grid.as_ref() == Some(&grid) && self.alive() {
             return;
         }
+        let swapped = self.swap_icon(block, &grid);
         self.blocks[block].grid = Some(grid);
-        self.place(Some(block));
+        if !swapped {
+            self.place(Some(block));
+        }
+    }
+
+    /// Bloğun yalnız simge rengini / dalga fazını değiştirir; `false`: sahip tam `show` yapmalı.
+    pub fn recolor(&mut self, block: usize, rgb: u32, wave: Option<u8>) -> bool {
+        let Some(mut grid) = self.blocks.get(block).and_then(|b| b.grid.clone()) else {
+            return false;
+        };
+        let Some(icon) = &mut grid.icon else {
+            return false;
+        };
+        (icon.rgb, icon.wave) = (rgb, wave);
+        if self.blocks[block].grid.as_ref() == Some(&grid) {
+            return true;
+        }
+        let done = self.swap_icon(block, &grid);
+        if done {
+            self.blocks[block].grid = Some(grid);
+        }
+        done
+    }
+
+    /// Yalnız simge değiştiyse (yanıp sönme / dalga) hazır resmi basar: yerleşim, widget ve balon sorgusu
+    /// yok. Taskbar kayınca `EV_MOVED` → `layout`. `false`: tam `place` gerekir.
+    fn swap_icon(&self, block: usize, grid: &Grid) -> bool {
+        let b = &self.blocks[block];
+        let same = |o: &Grid| o.rows == grid.rows && o.right == grid.right;
+        if !b.grid.as_ref().is_some_and(same) || !self.alive() || !self.on_top() {
+            return false;
+        }
+        let Some((_, img)) = b.cache.iter().find(|(g, i)| g == grid && i.w == b.w) else {
+            return false;
+        };
+        let _dpi = Pmv2::enter();
+        // SAFETY: alive() ile doğrulanan kendi penceremiz.
+        unsafe { IsWindowVisible(b.hwnd) != 0 && blit(b.hwnd, img) }
+    }
+
+    /// Gösterilen blokların üstünde taskbar'ın XAML penceresi yok (içeriksiz blok öne alınmaz, sayılmaz).
+    fn on_top(&self) -> bool {
+        self.blocks.iter().filter(|b| b.grid.is_some()).all(|b| {
+            // SAFETY: geçersiz tutamaçta null döner.
+            let above = unsafe { GetWindow(b.hwnd, GW_HWNDPREV) };
+            above.is_null() || self.blocks.iter().any(|o| o.hwnd == above)
+        })
     }
 
     pub fn hide(&mut self, block: usize) {
@@ -911,7 +1007,11 @@ impl Bar {
 
     /// İmleç "çalışıyor" balonuna girdi / çıktıysa `true`: sahip `hover_step` zamanlayıcısını kurar. Bu
     /// balon fareyi geçirir, fare olayı gelmez; sahip kendi tikinde çağırır.
+    /// Tam ekran uygulama da burada, saniyede bir yoklanır (yanıp sönme karesi balona bakmaz).
     pub fn bubble_track(&mut self) -> bool {
+        if self.bubble_visible() && self.polled.elapsed() >= FULLSCREEN_POLL {
+            self.place_bubbles();
+        }
         let b = &mut self.bubbles[Bubble::Working as usize];
         if b.content.is_none() {
             return false;
@@ -939,7 +1039,7 @@ impl Bar {
             return false;
         }
         b.hover_alpha = ease(b.hover_alpha, target);
-        b.dirty = true;
+        b.alpha_dirty = true;
         let more = b.hover_alpha != target;
         self.place_bubbles();
         more
@@ -959,7 +1059,7 @@ impl Bar {
             return false;
         }
         b.alpha = b.alpha.saturating_sub(step);
-        b.dirty = true;
+        b.alpha_dirty = true;
         let more = b.alpha > 0;
         self.place_bubbles();
         more
@@ -968,14 +1068,16 @@ impl Bar {
     /// İki balonu yerleştirir: "çalışıyor" bloğun üstünde, dikkat balonu kendi
     /// bloğunun üstünde, "çalışıyor"la çakışırsa onun da üstünde (ADR-0070).
     fn place_bubbles(&mut self) {
-        self.place_bubble(Bubble::Working, (0, 0, 0));
+        self.polled = Instant::now();
+        let full = OnceCell::new(); // ~0,1 ms: iki balon için en çok bir sorgu
+        self.place_bubble(Bubble::Working, (0, 0, 0), &full);
         let w = &self.bubbles[Bubble::Working as usize];
         let below = (w.anchor.0 - w.w, w.anchor.0, w.h);
-        self.place_bubble(Bubble::Alert, below);
+        self.place_bubble(Bubble::Alert, below, &full);
     }
 
     /// Balonu bloğun üstüne yerleştirir / gizler. `below`: kaçınılacak balon (sol, sağ, yükseklik). İçerik ve konum değişmediyse iş yapmaz.
-    fn place_bubble(&mut self, which: Bubble, below: (i32, i32, i32)) {
+    fn place_bubble(&mut self, which: Bubble, below: (i32, i32, i32), full: &OnceCell<bool>) {
         let working = which == Bubble::Working;
         let b = &mut self.bubbles[which as usize];
         let target = b.content.as_ref().and_then(|(i, line, edge, badge)| {
@@ -983,7 +1085,7 @@ impl Bar {
             // SAFETY: IsWindowVisible geçersiz tutamaçta 0 döner.
             let shown =
                 k.grid.is_some() && !k.hwnd.is_null() && unsafe { IsWindowVisible(k.hwnd) } != 0;
-            (shown && b.alpha > 0 && !fullscreen())
+            (shown && b.alpha > 0 && !full.get_or_init(fullscreen))
                 .then(|| (k.hwnd, k.dpi.max(96), line.clone(), *edge, *badge))
         });
         let Some((block, dpi, line, edge, badge)) = target else {
@@ -999,8 +1101,29 @@ impl Bar {
                 let overlap = r.right - w < below.1 && below.0 < r.right;
                 lift(prev, below.2, overlap)
             };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: b.alpha.min(b.hover_alpha),
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
             if !b.dirty && b.anchor == (r.right, r.top - up(b.lift, b.w)) {
-                return;
+                // Kaynak DC'siz çağrı yalnız opaklığı değiştirir; başarısızsa aşağıda tam çizim
+                if !std::mem::take(&mut b.alpha_dirty)
+                    || UpdateLayeredWindow(
+                        b.hwnd,
+                        null_mut(),
+                        null(),
+                        null(),
+                        null_mut(),
+                        null(),
+                        0,
+                        &blend,
+                        ULW_ALPHA,
+                    ) != 0
+                {
+                    return;
+                }
             }
             if b.hwnd.is_null() {
                 // "Çalışıyor" balonu tıklamayı alttaki pencereye geçirir (ADR-0056)
@@ -1043,12 +1166,6 @@ impl Bar {
                 y: anchor.1 - b.h,
             };
             let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: b.alpha.min(b.hover_alpha),
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
             UpdateLayeredWindow(
                 b.hwnd,
                 null_mut(),
@@ -1061,7 +1178,7 @@ impl Bar {
                 ULW_ALPHA,
             );
             ShowWindow(b.hwnd, SW_SHOWNOACTIVATE);
-            (b.anchor, b.dirty) = (anchor, false);
+            (b.anchor, b.dirty, b.alpha_dirty) = (anchor, false, false);
         }
     }
 
@@ -1109,6 +1226,9 @@ impl Bar {
             }
             only = None; // yeni pencereler: hepsi çizilir
         }
+        // Tek blok değiştiyse yeri aynı kalanlara dokunulmaz (her `SetWindowPos` ~0,3 ms, explorer'ı da
+        // çalıştırır). Üstümüze taskbar'ın XAML penceresi çıktıysa hepsi yeniden öne alınır.
+        let keep = only.is_some() && self.on_top();
         let mut docks: Vec<Dock> = Vec::new();
         for i in 0..self.blocks.len() {
             let (tb, notify) = (self.blocks[i].taskbar, self.blocks[i].notify);
@@ -1132,46 +1252,42 @@ impl Bar {
                 if only.is_none_or(|o| o == i) || b.dpi != dock.dpi || b.w == 0 {
                     if b.dpi != dock.dpi {
                         b.cols.clear();
+                        b.cache.clear();
                         b.dpi = dock.dpi;
                     }
-                    let Some(img) = draw(grid, dock.ch, dock.dpi, &self.cfg, &mut b.cols) else {
-                        continue;
+                    let hit = b
+                        .cache
+                        .iter()
+                        .position(|(g, i)| g == grid && i.h == dock.ch);
+                    let k = match hit {
+                        Some(k) => k,
+                        None => {
+                            // Metin ya da yükseklik değişti: eski resimler (ve eski `cols`) geçersiz
+                            b.cache
+                                .retain(|(g, i)| g.rows == grid.rows && i.h == dock.ch);
+                            if b.cache.len() >= CACHE_MAX {
+                                b.cache.remove(0);
+                            }
+                            let Some(img) = draw(grid, dock.ch, dock.dpi, &self.cfg, &mut b.cols)
+                            else {
+                                continue;
+                            };
+                            b.cache.push((grid.clone(), img));
+                            b.cache.len() - 1
+                        }
                     };
-                    let size = SIZE {
-                        cx: img.w,
-                        cy: img.h,
-                    };
-                    let src = POINT { x: 0, y: 0 };
-                    let blend = BLENDFUNCTION {
-                        BlendOp: AC_SRC_OVER as u8,
-                        BlendFlags: 0,
-                        SourceConstantAlpha: 255,
-                        AlphaFormat: AC_SRC_ALPHA as u8,
-                    };
-                    UpdateLayeredWindow(
-                        b.hwnd,
-                        null_mut(),
-                        null(),
-                        &size,
-                        img.dc,
-                        &src,
-                        0,
-                        &blend,
-                        ULW_ALPHA,
-                    );
+                    let img = &b.cache[k].1;
+                    blit(b.hwnd, img);
                     b.w = img.w;
                 }
-                // HWND_TOP: taskbar'ın XAML içerik penceresinin üstünde kal
-                SetWindowPos(
-                    b.hwnd,
-                    HWND_TOP,
-                    dock.right - b.w,
-                    0,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                ShowWindow(b.hwnd, SW_SHOWNA);
+                let x = dock.right - b.w;
+                // Gizlenen / yeni kurulan pencere görünmez olduğundan eski `x`'e güvenilmez
+                if !keep || b.x != x || IsWindowVisible(b.hwnd) == 0 {
+                    // HWND_TOP: taskbar'ın XAML içerik penceresinin üstünde kal
+                    SetWindowPos(b.hwnd, HWND_TOP, x, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                    ShowWindow(b.hwnd, SW_SHOWNA);
+                    b.x = x;
+                }
                 dock.right -= b.w + dock.gap;
             }
         }
@@ -1312,6 +1428,7 @@ impl Bar {
                     DestroyWindow(b.hwnd);
                 }
                 (b.hwnd, b.taskbar, b.notify) = (null_mut(), null_mut(), null_mut());
+                b.cache.clear();
             }
         }
         for w in &WATCH {
@@ -1333,5 +1450,174 @@ impl Drop for Bar {
             // SAFETY: GdiplusStartup'tan alınan jeton, tüm GDI+ nesneleri silindi.
             unsafe { GdiplusShutdown(self.gdip) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Provider;
+
+    /// Çizim yolunun parça maliyetleri (µs / çağrı); pencere göstermez.
+    /// `cargo test --release -p lowmon-taskbar cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "ölçüm"]
+    fn cost() {
+        /// Sürecin CPU süresi (15,6 ms çözünürlük; "taskbar" thread'i dahil).
+        fn cpu_us() -> f64 {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetProcessTimes(
+                    h: isize,
+                    t: *mut [u64; 4],
+                    e: *mut u64,
+                    k: *mut u64,
+                    u: *mut u64,
+                ) -> i32;
+            }
+            let (mut t, mut k, mut u) = ([0u64; 4], 0, 0);
+            let e = unsafe { (&raw mut t).cast::<u64>().add(1) };
+            // SAFETY: -1 = kendi sürecimiz; çıktılar yerel.
+            unsafe { GetProcessTimes(-1, &mut t, e, &mut k, &mut u) };
+            (k + u) as f64 / 10.0
+        }
+        fn t(name: &str, n: u32, mut f: impl FnMut()) {
+            f(); // ısınma: font önbelleği, DLL yüklemesi
+            let (s, c) = (std::time::Instant::now(), cpu_us());
+            for _ in 0..n {
+                f();
+            }
+            let (wall, cpu) = (s.elapsed().as_secs_f64() * 1e6, cpu_us() - c);
+            let n = f64::from(n);
+            println!("{name:<30}{:>8.1} µs   CPU {:>7.1} µs", wall / n, cpu / n);
+        }
+        let mut gdip = 0;
+        let input = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            ..Default::default()
+        };
+        // SAFETY: jeton test sonunda kapatılır.
+        unsafe { GdiplusStartup(&mut gdip, &input, null_mut()) };
+        let cfg = Config::default();
+        let line = |s: &str| Line {
+            text: s.into(),
+            rgb: 0xFFFFFF,
+        };
+        let ai = Grid::lines([line("S 33% 2h 10m"), line("W 68% 3d 4h")])
+            .with_icon(Provider::Claude, 0xFFB74D);
+        let mut cols = Vec::new();
+        t("draw (AI bloğu)", 500, || {
+            assert!(draw(&ai, 48, 96, &cfg, &mut cols).is_some());
+        });
+        let text = line("lowmonitor · 3/7\nplan adımı metni burada\nBash: cargo test");
+        t("draw_bubble", 500, || {
+            assert!(draw_bubble(&text, None, 96, &cfg, 0, 140, Some('w')).is_some());
+        });
+        t("font ailesi + font", 500, || unsafe {
+            let (mut fam, mut font) = (null_mut(), null_mut());
+            GdipCreateFontFamilyFromName(wide(&cfg.font).as_ptr(), null_mut(), &mut fam);
+            GdipCreateFont(fam, 12.0, FontStyleRegular, UnitPixel, &mut font);
+            GdipDeleteFont(font);
+            GdipDeleteFontFamily(fam);
+        });
+        t("fullscreen()", 500, || {
+            fullscreen();
+        });
+        t("light_theme()", 2000, || {
+            light_theme();
+        });
+        t("widget_possible()", 2000, || {
+            widget_possible();
+        });
+        // SAFETY: test başındaki jeton; GDI+ nesneleri silindi.
+        unsafe { GdiplusShutdown(gdip) };
+
+        // Uçtan uca: ekran dışında, başka thread'in penceresi taskbar yerine geçer (explorer gibi)
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let h = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                wide("Static").as_ptr(),
+                null(),
+                WS_POPUP | WS_VISIBLE,
+                -9000,
+                -9000,
+                1920,
+                48,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            tx.send(h as usize).unwrap();
+            let mut m: MSG = std::mem::zeroed();
+            while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&m);
+            }
+        });
+        let tb = rx.recv().unwrap() as HWND;
+        let mut bar = Bar::new(null_mut(), WM_NULL, Config::default(), &[None; 4]);
+        for b in &mut bar.blocks {
+            b.taskbar = tb;
+            // SAFETY: üst pencere yukarıda oluşturuldu; Bar düşünce yok edilir.
+            b.hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
+                    wide(CLASS).as_ptr(),
+                    null(),
+                    WS_CHILD | WS_CLIPSIBLINGS,
+                    0,
+                    0,
+                    1,
+                    1,
+                    tb,
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                )
+            };
+            assert!(!b.hwnd.is_null());
+        }
+        for i in 0..4 {
+            bar.show(i, ai.clone());
+        }
+        bar.bubble(Bubble::Working, 1, Some(text.clone()), None, Some('w'));
+        assert!(
+            bar.bubbles[0].h > 0,
+            "balon çizilmedi (tam ekran uygulama: {}, blok: {:?})",
+            fullscreen(),
+            (bar.blocks[1].w, bar.alive())
+        );
+        let h = bar.blocks[1].hwnd;
+        t("SetWindowPos(HWND_TOP)", 400, || unsafe {
+            let f = SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(bar.blocks[1].hwnd, HWND_TOP, 500, 0, 0, 0, f);
+            SetWindowPos(bar.blocks[2].hwnd, HWND_TOP, 700, 0, 0, 0, f);
+        });
+        t("ShowWindow (görünür)", 400, || unsafe {
+            ShowWindow(h, SW_SHOWNA);
+        });
+        let mut n = 0u32;
+        t("yanıp sönme karesi (2 blok)", 400, || {
+            n += 1;
+            for i in 1..3 {
+                let rgb = 0xFFFFFF - 0x10 * (n % 5);
+                bar.show(
+                    i,
+                    ai.clone().with_icon(Provider::Claude, rgb).with_badge('w'),
+                );
+            }
+        });
+        t("kayan yazı karesi", 400, || {
+            n += 1;
+            let l = line(&format!("{} {n}", text.text));
+            bar.bubble(Bubble::Working, 1, Some(l), None, Some('w'));
+        });
+        t("üzerine gelme karesi", 400, || {
+            if !bar.hover_step() {
+                bar.bubbles[0].hover ^= true;
+                bar.hover_step();
+            }
+        });
     }
 }

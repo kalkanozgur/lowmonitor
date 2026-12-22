@@ -27,7 +27,7 @@ use std::{
     cell::{Cell, RefCell},
     fs::File,
     io,
-    os::windows::io::FromRawHandle,
+    os::windows::fs::OpenOptionsExt,
     ptr,
     sync::{
         Mutex,
@@ -38,14 +38,13 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ALREADY_EXISTS, GENERIC_READ, GetLastError, HWND, INVALID_HANDLE_VALUE, LPARAM,
-        LRESULT, POINT, WPARAM,
+        ERROR_ALREADY_EXISTS, GENERIC_READ, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
     },
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
         DeleteObject, GetDC, ReleaseDC,
     },
-    Storage::FileSystem::{CreateFileW, FILE_WRITE_DATA, OPEN_EXISTING},
+    Storage::FileSystem::FILE_WRITE_DATA,
     System::{
         LibraryLoader::GetModuleHandleW,
         SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
@@ -89,7 +88,7 @@ pub(crate) const WM_REBUILD: u32 = WM_APP + 12;
 const RESUME_MS: u32 = 5_000;
 const DISPLAY_MS: u32 = 3_000;
 /// Açılıştan 60 sn sonra ilk denetim, sonra 24 saatte bir
-const TIMER_UPDATE: usize = 0xA4;
+const TIMER_UPDATE: usize = 0xA7;
 const UPDATE_FIRST_MS: u32 = 60_000;
 const UPDATE_EVERY_MS: u32 = 86_400_000;
 /// Monitör değişiminden sonra taskbar bloklarını bir kez daha kuran tek seferlik zamanlayıcı
@@ -147,6 +146,8 @@ static MUTE_UNTIL: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static ICON: Cell<HICON> = const { Cell::new(ptr::null_mut()) };
+    /// `ICON`'un pikselleri; kabuk simgeyi almadıysa `None`
+    static ICON_PX: Cell<Option<[u32; N * N]>> = const { Cell::new(None) };
     /// Toplam RAM, açılışta bir kez (simge + sistem ızgarası).
     pub(crate) static TOTAL_KB: Cell<u64> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
@@ -280,8 +281,7 @@ fn pixels(bars: Option<(f32, f32)>, light: bool) -> [u32; N * N] {
     px
 }
 
-fn make_icon(bars: Option<(f32, f32)>) -> HICON {
-    let px = pixels(bars, lowmon_taskbar::light_theme());
+fn make_icon(px: &[u32; N * N]) -> HICON {
     // SAFETY: bits DIB'in N*N*4 B'lık tamponunu gösterir; GDI nesneleri ikon oluşunca silinir.
     unsafe {
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -321,7 +321,13 @@ fn make_icon(bars: Option<(f32, f32)>) -> HICON {
 fn notify(hwnd: HWND, msg: u32) {
     let live = *LATEST.lock().unwrap_or_else(|e| e.into_inner());
     let total = TOTAL_KB.get();
-    let icon = make_icon(live.map(|l| (l.cpu as f32 / 100.0, pct(l.ram_kb, total))));
+    let px = pixels(
+        live.map(|l| (l.cpu as f32 / 100.0, pct(l.ram_kb, total))),
+        lowmon_taskbar::light_theme(),
+    );
+    // Çubuklar aynıysa simge yeniden üretilmez, yalnız ipucu gider
+    let same = msg == NIM_MODIFY && ICON_PX.get() == Some(px) && lock(&BALLOON).is_none();
+    let icon = if same { ICON.get() } else { make_icon(&px) };
     // SAFETY: nid tam doldurulmuş; eski ikon kabuk yeni ikonu aldıktan sonra yok edilir.
     unsafe {
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
@@ -356,9 +362,13 @@ fn notify(hwnd: HWND, msg: u32) {
                 dst[..n].copy_from_slice(&w[..n]);
             }
         }
-        Shell_NotifyIconW(msg, &nid);
+        if same {
+            nid.uFlags &= !NIF_ICON;
+        }
+        let ok = Shell_NotifyIconW(msg, &nid) != 0;
+        ICON_PX.set((ok && !icon.is_null()).then_some(px));
         let old = ICON.replace(icon);
-        if !old.is_null() {
+        if !old.is_null() && old != icon {
             DestroyIcon(old);
         }
     }
@@ -1321,24 +1331,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 fn connect() -> io::Result<File> {
-    let name = wide(PIPE_NAME);
     // GENERIC_WRITE değil: pipe DACL'ı IU'ya FILE_CREATE_PIPE_INSTANCE vermiyor (ADR-0018)
-    // SAFETY: name NUL sonlu; dönen handle File'a devredilir.
-    unsafe {
-        let h = CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ | FILE_WRITE_DATA,
-            0,
-            ptr::null(),
-            OPEN_EXISTING,
-            0,
-            ptr::null_mut(),
-        );
-        if h == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(File::from_raw_handle(h))
-    }
+    std::fs::OpenOptions::new()
+        .access_mode(GENERIC_READ | FILE_WRITE_DATA)
+        .share_mode(0)
+        .open(PIPE_NAME)
 }
 
 fn post(live: Option<Live>) {
@@ -1618,6 +1615,22 @@ mod tests {
         );
         assert_eq!(ID_CELL_LAST, 67);
         assert_eq!(ID_SIZE_LAST, 73);
+    }
+
+    /// Aynı pencerede iki zamanlayıcı aynı kimliği alırsa ilk `match` kolu ikisini de yutar.
+    #[test]
+    fn timer_ids_are_distinct() {
+        let mut ids = [
+            ai::TIMER,
+            ai::TIMER_BLINK,
+            ai::TIMER_FADE,
+            ai::TIMER_ROT,
+            ai::TIMER_HOVER,
+            TIMER_UPDATE,
+            TIMER_DISPLAY,
+        ];
+        ids.sort_unstable();
+        assert!(ids.windows(2).all(|w| w[0] != w[1]), "{ids:x?}");
     }
 
     #[test]
