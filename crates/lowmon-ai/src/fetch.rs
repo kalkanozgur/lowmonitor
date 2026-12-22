@@ -104,6 +104,7 @@ impl Fetcher {
     pub fn fetch_others(&mut self, skip: &str) -> Vec<(String, Option<Result<Snapshot, String>>)> {
         let mut out = Vec::new();
         let default = claude_dir().join(".credentials.json");
+        let orgs = crate::label_orgs();
         for (i, path) in crate::account_files().iter().enumerate() {
             let label = account_label(path);
             // İlk blok gösterilen: varsayılan giriş ya da (kopya düştüyse) aynı hesabın adlandırılmışı
@@ -113,6 +114,8 @@ impl Fetcher {
             }
             match self.fetch_oauth(path, *path == default, "", skip) {
                 Err(e) if e.is_empty() => out.push((label, None)),
+                // Gösterilen hesabın kopya girişi ölmüş (yenileme 400): veri çalışan girişten gelir
+                Err(_) if orgs.get(&label).is_some_and(|o| o == skip) => out.push((label, None)),
                 r => out.push((label, Some(r))),
             }
         }
