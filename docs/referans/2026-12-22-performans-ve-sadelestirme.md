@@ -66,7 +66,18 @@ Mikro-ölçüm, release, 2 koşu, ekran dışı sahte taskbar:
 | Üzerine gelme | 1113–1136 / 898–977 | 278–305 / 0–78 | ~3,9× hızlı |
 | Kayan yazı | 1010–1043 / 859–938 | 1119–1204 / 938–1055 | kazanç yok (~%13 yavaş; gürültü mü, bilinmiyor) |
 
-CPU sayacı 15,6 ms adımlıdır, küçük değerler kabadır. Canlı tray'de ölçülmedi: 8,33 ms/s'nin kaça indiği bilinmiyor.
+CPU sayacı 15,6 ms adımlıdır, küçük değerler kabadır.
+
+**Canlı tray** (aynı makine ve ayarlar, Claude çalışıyor, tek blok yanıp sönüyor, arayüz kapalı, koşu başına 30 s; sıra yeni → eski → yeni):
+
+| Derleme | CPU | Private | Ekrandaki değişim |
+|---|---|---|---|
+| Yeni | 3,09 ms/s | 11,1 MB | 4,0 / s |
+| Eski (`f55aa9e`) | **12,94 ms/s** | 11,1 MB | 4,0 / s |
+| Yeni (tekrar) | 2,98 ms/s | 11,2 MB | 4,0 / s |
+
+CPU ~%77 az (~4,3×), görünen animasyon aynı, bellek aynı. Eski derleme tek koşuyla ölçüldü. explorer farkı gürültü içinde (1,20–1,30 ms/s).
+Ölçü: `QueryProcessCycleTime` / 3194 MHz (nominal frekans varsayımı; oranı etkilemez). Süreç süresi sayacı (`TotalProcessorTime`) kısa zamanlayıcı işlerini kaçırıyor: aynı koşularda 0,52 / 1,56 ms/s gösterdi. §1'deki 8,33 ms/s bu sayaçla ve arayüz açıkken alındı, bu tabloyla karşılaştırılmaz.
 
 Yineleme: test exe'sine `crates/lowmon-taskbar/app.manifest` `mt.exe -outputresource:<exe>;1` ile gömülür (yoksa katmanlı alt pencere açılmaz), sonra `<exe> cost --ignored --nocapture`.
 
