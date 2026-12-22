@@ -256,6 +256,7 @@ impl Writer {
         // Saat geri giderse mevcut segmentte kalınır; yalnızca ileri gün dönümü döndürür.
         if day > self.seg.day {
             self.close()?;
+            let (last_ts, paused) = (self.seg.last_ts, self.paused);
             // create değil open: dosya önceden kalmış olabilir (yarım oluşturma, saat düzeltmesi)
             *self = Self::open(
                 &self.root,
@@ -264,14 +265,18 @@ impl Writer {
                 s.ts_unix_ms,
                 u64::MAX,
             )?;
+            // Boşluk gün dönümünü aşabilir (uyku, duraklama, dolu disk): yeni segmente yazılır
+            (self.seg.last_ts, self.paused) = (last_ts, paused);
         }
         // Lazy flush: dolu blok bir sonraki örnekte yazılır → aynı tick'in TopN'i örneğiyle aynı blokta kalır.
-        if self.seg.in_block >= SAMPLES_PER_BLOCK {
-            self.flush()?;
-        }
+        // Hata sonda döner: bu örnek tampona girsin, blok sonraki flush'ta yeniden denenir.
+        let flushed = if self.seg.in_block >= SAMPLES_PER_BLOCK {
+            self.flush()
+        } else {
+            Ok(())
+        };
         let seg = &mut self.seg;
         let paused = std::mem::take(&mut self.paused);
-        // shortcut: duraklama gün dönümünü aşarsa yeni segmentte last_ts yok → Gap(Paused) yazılmaz
         let gap = seg
             .last_ts
             .filter(|&last| paused || s.ts_unix_ms > last + 5 * self.interval_ms as u64);
@@ -287,7 +292,7 @@ impl Writer {
         seg.in_block += 1;
         seg.samples += 1;
         seg.last_ts = Some(s.ts_unix_ms);
-        Ok(gap.is_some())
+        flushed.map(|()| gap.is_some())
     }
 
     pub fn top(&mut self, top: &[TopEntry]) {
@@ -634,6 +639,65 @@ mod tests {
         write_n(&mut w, next, 5);
         w.close().unwrap();
         assert_eq!(samples(&records(&seg_path(&r, next))), 5);
+    }
+
+    /// Uyku / duraklama UTC gün dönümünü (TSİ 03:00) aşsa da boşluk yeni segmente yazılır.
+    #[test]
+    fn gap_across_midnight_is_recorded() {
+        let r = root("midnightgap");
+        let start = T0 + DAY_MS - 3_600_000;
+        let wake = start + 8 * 3_600_000;
+        let mut w = Writer::open(&r, KEY, 1000, start, LONG_UP).unwrap();
+        write_n(&mut w, start, 5);
+        assert!(w.sample(&smp(wake)).unwrap());
+        write_n(&mut w, wake + 1000, 5);
+        w.pause().unwrap();
+        assert!(w.sample(&smp(wake + DAY_MS)).unwrap());
+        w.close().unwrap();
+        let recs = records(&seg_path(&r, wake));
+        assert!(matches!(
+            recs[0],
+            Record::Gap { from_ms, to_ms, reason: GapReason::Sleep }
+                if from_ms == start + 4_000 && to_ms == wake
+        ));
+        assert_eq!(
+            gaps(&records(&seg_path(&r, wake + DAY_MS))),
+            [GapReason::Paused]
+        );
+    }
+
+    /// Yazma hatası veren örnek de tamponda kalır; hata yine bildirilir.
+    #[test]
+    fn failing_flush_keeps_its_sample() {
+        let r = root("keepsample");
+        let p = seg_path(&r, T0);
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        let t = write_n(&mut w, T0, 60);
+        let good = std::mem::replace(&mut w.seg.file, File::open(&p).unwrap()); // salt okunur
+        let errs = (0..180)
+            .filter(|i| w.sample(&smp(t + i * 1000)).is_err())
+            .count();
+        assert_eq!(errs, 3);
+        w.seg.file = good;
+        w.close().unwrap();
+        assert_eq!(samples(&records(&p)), 240);
+    }
+
+    /// Gün dönümünde disk dolu: yazılamayan süre, disk açılınca boşluk olarak işaretlenir.
+    #[test]
+    fn full_disk_over_midnight_leaves_gap() {
+        let r = root("fullmidnight");
+        let next = T0 - 1_000 + DAY_MS;
+        let start = next - 5_000;
+        let mut w = Writer::open(&r, KEY, 1000, start, LONG_UP).unwrap();
+        write_n(&mut w, start, 5);
+        let good = std::mem::replace(&mut w.seg.file, File::open(seg_path(&r, start)).unwrap());
+        assert!((0..100).all(|i| w.sample(&smp(next + i * 1000)).is_err()));
+        w.seg.file = good;
+        assert!(w.sample(&smp(next + 100_000)).unwrap());
+        w.close().unwrap();
+        assert_eq!(samples(&records(&seg_path(&r, start))), 5);
+        assert_eq!(gaps(&records(&seg_path(&r, next))), [GapReason::Sleep]);
     }
 
     #[test]

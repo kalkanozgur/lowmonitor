@@ -12,6 +12,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ### Düzeltildi
 - Disk dolunca yazılamayan blok atılıyor, o günün sonraki kayıtları okunamaz oluyordu; blok artık bekletilip yeniden yazılır
 - Gün dönümünde yeni günün dosyası önceden varsa (yarım oluşturma, saat düzeltmesi) servis yeniden başlayana kadar kayıt duruyordu
+- Uyku, duraklama ya da dolu disk UTC gün dönümünü (TSİ 03:00) aşınca boşluk kaydı yazılmıyor, alarm süreleri sıfırlanmıyordu
+- Disk yazma hatasında dakikada bir örnek kayboluyordu
 - İstemci kuyruğu doluyken servis yanıtı düşüyor, istemci süresiz bekliyordu
 - Saklama: özet dosyası diske inmeden ham dosya silinmez
 - Claude masaüstü Microsoft Store (MSIX) paketiyle kuruluyken balona tıklama, ek profilin (`Claude-<ad>`) oturumunu bulamayıp varsayılan profili açıyordu

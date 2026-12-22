@@ -10,13 +10,14 @@ Yöntem: OpenCode ajanları salt okunur inceledi; Claude aynı dosyaları (testl
 | 2 | orta | `writer.rs` `sample`: gün dönümünde dosya zaten varsa (yarım oluşturma, saat düzeltmesi) `create_new` her örnekte hata veriyordu | Servis yeniden başlayana kadar kayıt yok | Claude | test önce `AlreadyExists`, sonra 5/5 örnek |
 | 3 | orta | `pipe.rs` `reply`: kuyruk doluyken yanıt `try_send` ile düşüyordu | İstemci yanıtı süresiz bekler | OpenCode (Super VL) | test önce kaldı, sonra 3/3 geçti |
 | 4 | düşük | `retention.rs` `downsample`: özet diske inmeden ham dosya siliniyordu | Elektrik kesintisinde o gün kaybolabilir | Claude | `sync_all` eklendi; kesinti denenmedi |
+| 5 | orta | `writer.rs` `sample`: uyku ya da duraklama UTC gün dönümünü (TSİ 03:00) aşınca `Gap` yazılmıyor, alarm süreleri sıfırlanmıyordu (eski A maddesi); gün dönümünde dolu disk de iz bırakmıyordu | Geceyi uykuda geçiren PC'de her gece boşluk görünmez, uyanınca yanlış alarm olabilir | Claude; önemi ikinci denetimde yükseltildi | iki test önce kaldı, sonra geçti |
+| 6 | düşük | `writer.rs` `sample`: yazma hatası veren örnek tampona girmeden dönülüyordu | Disk doluyken dakikada 1 örnek kaybı | Claude (ikinci denetim) | test önce 237/240, sonra 240/240 |
 
-Doğrulama: `cargo fmt --check` ve `clippy --workspace --all-targets -D warnings` temiz; `cargo test --workspace` 324 geçti, 0 kaldı, 6 yok sayıldı. Gerçek dolu diskle ve kurulu serviste denenmedi.
+Doğrulama: `cargo fmt --check` ve `clippy --workspace --all-targets -D warnings` temiz; `cargo test --workspace` 327 geçti, 0 kaldı, 6 yok sayıldı. Gerçek dolu diskle ve kurulu serviste denenmedi.
 
 ### Ayrı oturuma kalanlar (düzeltilmedi)
 | # | Önem | Konu | Not |
 |---|---|---|---|
-| A | orta | Uyku ya da duraklama gece yarısını aşarsa `Gap` yazılmıyor, alarm süreleri de sıfırlanmıyor (`writer.rs` `sample`) | Duraklama kısmı kodda bilinen `shortcut:`; uyku için de geçerli |
 | B | düşük | `retention.rs` `run`: tek dosyadaki G/Ç hatası (ör. kilitli dosya) turu keser, sıradaki dosyalar işlenmez | Hatayı say, devam et |
 | C | düşük | `server.rs` `one_sample`: pipe okumasında zaman aşımı yok; yorumdaki "≤ 1 s" garanti değil | Servis takılırsa ağ thread'i de takılır |
 | D | düşük | `server.rs` `serve`: `tokens.bin` bir an okunamazsa `unwrap_or_default` bütün istemcileri düşürür | Hata hâlinde listeye dokunma |
