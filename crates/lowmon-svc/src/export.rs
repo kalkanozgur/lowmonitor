@@ -26,6 +26,14 @@ pub fn segments(root: &Path, from: u64, to: u64) -> io::Result<Vec<(u64, PathBuf
     Ok(segs)
 }
 
+/// Segmentin baytları; `None`: listelendikten sonra gece bakımı sildi, o gün atlanır.
+pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        r => r.map(Some),
+    }
+}
+
 /// shortcut: yazıcının bellekteki son bloğu (≤ 60 örnek) dahil değil; flush Export'tan önce M4'te
 pub fn export(
     root: &Path,
@@ -40,7 +48,7 @@ pub fn export(
     }
     for (_, p) in segments(root, from, to)? {
         // Açık segment yazılırken okunabilir; yarım son blok bütünlük hatası satırı olarak görünür
-        let bytes = fs::read(&p)?;
+        let Some(bytes) = read(&p)? else { continue };
         let o = csv::segment(master, &bytes, from, to, out)?;
         if let Some(e) = o.error {
             let name = p

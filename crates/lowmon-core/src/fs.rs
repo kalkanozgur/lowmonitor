@@ -1,6 +1,6 @@
 //! Atomik dosya yazımı; tray, ağ (`tokens.bin`) ve servis (`state.bin`) paylaşır.
 use std::{
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
     ptr,
 };
@@ -14,11 +14,15 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Geçici dosya + `ReplaceFileW` (hedefin ACL'i korunur), hedef yoksa / olmazsa `MoveFileExW`.
+/// İçerik yer değiştirmeden önce diske iner (~1 ms): elektrik kesintisinde sıfır dolu dosya kalmaz.
 pub fn write_atomic(target: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp = target.as_os_str().to_owned();
     tmp.push(".lowmon-tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, data)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    drop(f); // açık tutamaçla yer değiştirme başarısız olur
     let (t, n) = (
         wide(&target.to_string_lossy()),
         wide(&tmp.to_string_lossy()),

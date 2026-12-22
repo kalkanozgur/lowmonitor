@@ -4,6 +4,7 @@
 ## Devir (2026-12-22) — performans serileri (dal `claude/sharp-goodall-7bfa3e`)
 **Durum:** üç seri bitti (ADR-0072), PR #135 birleşti. Canlı 12,94 → ~3,0 ms/s, sonra ana thread 3,2 → 2,2. 334 test geçti. Yeni tray bu worktree'nin `target\r4\release`'inden çalışıyor. Büyük dosyalar (`tray/ai.rs`, `tray/main.rs`, `ui/main.rs`, `deck/lib.rs`, `taskbar/bar.rs`) alt modüllere bölündü.
 - 4. seri (hata avı, dal `perf/round-4`, ADR-0073): 22 düzeltme, 342 test. Servis düzeltmeleri **kurulumla gelir** (kurulu servis eski). Yeni tray `target\r5\release`'ten çalışıyor.
+- 5. seri (dal `perf/round-5`, ADR-0074): 19 düzeltme, 348 test. Hook artık kabuk açmıyor (araç çağrısı başına ~70 ms CPU). Yeni tray **başlatılmadı**: ilk açılışta `~/.claude/settings.json`'daki hook girdilerini yeniler, kullanıcı başındayken yapılacak.
 - Elle denenecek: tray sağ tık menüsü (artık kuyruktan açılır), arayüzden port değiştirme, kurulum sihirbazını iptal, USB belleği "Güvenle kaldır" (servis disk tutamacını açık tutuyor olabilir; doğrulanmadı).
 - Sonra: elle deneme (explorer yeniden başlatma, Başlat menüsü, taskbar gizleme, tam ekran, iki monitör); `lowvolume` fare kancası (ayrı depo). Ölçümde `TotalProcessorTime` değil `QueryProcessCycleTime`.
 

@@ -14,8 +14,9 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Claude çalışırken tray CPU kullanımı dörtte üçten fazla azaldı: yanıp sönmede yalnız simge güncellenir, yeri değişmeyen bloklara dokunulmaz (ADR-0072)
 - "Çalışıyor" balonu tam ekran uygulamanın üstünden ≤ ~1 s'de kalkar (ADR-0072)
 - `lowmon-hook` plan adımlarını (`plan`, `step`) ve Antigravity `arg_keys` alanını iletir; tray hook iletisi sınırı 2048 → 4096 bayt
-
 - Canlı sekmesindeki token raporu yalnız eklenen satırları okur: 42 MB'lık etkin oturumda 129 → ~9 ms
+- Claude Code hook'u kabuk açmadan çalışır: araç çağrısı başına ~70 ms daha az işlemci (Claude Code ≥ 2.1.139; kurulu olanlar kendiliğinden yenilenir, ADR-0074)
+- Claude Code hook'ları ek girişlere de kurulur (`~/.claude-<ad>`, menüden "yeniden kur"); LowMonitor kaldırılınca hook girdileri silinir (ADR-0074)
 
 ### Düzeltildi
 - "Çalışıyor" balonu solmuyor, solma zamanı güncelleme denetimini tetikliyor ya da iptal ediyordu (aynı zamanlayıcı kimliği)
@@ -42,6 +43,15 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Saat geri alınınca AI kotaları yenilenmiyordu; `agy` hatası menüde "0 dk önce" diye gizleniyordu
 - 3 s'den uzun örnekleme aralığında servis ayarı uygulansa da "servis yeniden yüklemedi" deniyordu
 - İzleme duraklatılmışken `/v1/info` isteği LAN sunucusunu kilitliyordu; artık 1,5 s sonra 503 döner
+- Esc ile kesilen Claude turu 10 dk "çalışıyor", izin istemindeyse 60 dk "girdi bekliyor" kalıyordu (Claude Code ≥ 2.1.335, ADR-0074)
+- Claude soru sormuşken arka plandaki alt ajan "bekliyor" durumunu ve telefon alarmını siliyordu
+- Süren sıcaklık / "girdi bekliyor" alarmı arayüz ya da telefon bağlanınca listeden siliniyordu
+- Kilitli tek dosya gece bakımını yarıda kesiyordu; bakım sırasında yapılan geçmiş sorgusu tümden hata veriyordu
+- Token dosyası bir an okunamayınca bütün LAN istemcileri düşüyordu
+- Elektrik kesintisinde ayar, token ve anahtar dosyaları sıfır dolu kalabiliyordu (yazılan artık önce diske iner)
+- Disk tutamacı sürekli açık kaldığından Windows USB belleği "Güvenle kaldır"ı reddedebiliyordu (USB ile denenmedi)
+- Bozuk `deck.toml` ilgisiz ayarların kaydını engelliyordu; başka programın kullandığı port artık kaydedilmez
+- `taskbar.toml`'da elle çok satıra bölünmüş liste menüden değiştirilince dosya bozuluyordu
 
 ### Güvenlik
 - Telefon portu: kimliğini doğrulamamış bağlantı sayısı sınırlı (toplam 16, IP başına 4) ve Hello için toplam 5 s; önceden sınırsızdı

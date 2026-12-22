@@ -48,8 +48,8 @@ def clip(s: str) -> str:
 
 def find_handoffs(root: Path, depth: int = 4):
     out = []
-    if not root.is_dir():
-        return out
+    if not root.is_dir():  # an empty result would make push() delete every task
+        raise RuntimeError(f"projects root not found: {root}")
     for dirpath, dirnames, filenames in os.walk(root):
         rel = Path(dirpath).relative_to(root)
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]

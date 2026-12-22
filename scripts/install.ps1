@@ -59,8 +59,11 @@ New-Item -ItemType Directory -Force $dst | Out-Null
 foreach ($e in $exes) { Copy-Item (Join-Path $Src $e) $dst -Force }
 Copy-Item $ui $dst -Force
 
+# Setup'ta kapatılan ağ izni (HKLM Lan = 0, ADR-0041) korunur
+$lan = (Get-ItemProperty 'HKLM:\Software\LowMonitor' -ErrorAction SilentlyContinue).Lan -ne 0
 $svc = Join-Path $dst 'lowmon-svc.exe'
-& $svc install; if ($LASTEXITCODE -ne 0) { throw "install başarısız ($LASTEXITCODE)" }
+$svcArgs = @('install'); if (-not $lan) { $svcArgs += '--no-lan' }
+& $svc @svcArgs; if ($LASTEXITCODE -ne 0) { throw "install başarısız ($LASTEXITCODE)" }
 & $svc start; if ($LASTEXITCODE -ne 0) { throw "start başarısız ($LASTEXITCODE)" }
 
 # Tray kullanıcı yetkisiyle çalışmalı: explorer üzerinden başlatınca yükseltilmemiş açılır.
@@ -73,8 +76,10 @@ $port = 47810
 $deckToml = Join-Path $env:APPDATA 'LowMonitor\deck.toml'
 if ((Test-Path $deckToml) -and ((Get-Content $deckToml -Raw) -match '(?m)^\s*port\s*=\s*(\d+)')) { $port = [int]$Matches[1] }
 netsh advfirewall firewall delete rule name="LowMonitor deck" | Out-Null
-netsh advfirewall firewall add rule name="LowMonitor deck" dir=in action=allow protocol=TCP localport=$port profile=private remoteip=localsubnet program="$tray" | Out-Null
-netsh advfirewall firewall add rule name="LowMonitor deck" dir=in action=allow protocol=UDP localport=47811 profile=private remoteip=localsubnet program="$tray" | Out-Null
+if ($lan) {
+    netsh advfirewall firewall add rule name="LowMonitor deck" dir=in action=allow protocol=TCP localport=$port profile=private remoteip=localsubnet program="$tray" | Out-Null
+    netsh advfirewall firewall add rule name="LowMonitor deck" dir=in action=allow protocol=UDP localport=47811 profile=private remoteip=localsubnet program="$tray" | Out-Null
+}
 
 & $tray --autostart on | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Warning "tray autostart kaydı başarısız ($LASTEXITCODE)" }

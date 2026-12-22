@@ -290,9 +290,13 @@ impl Hub {
         }
     }
 
-    /// Pipe `Alarms`: önbellek + olay abonelerine.
+    /// Pipe `Alarms`: önbellek + olay abonelerine. Tray'in kendi alarmları servis listesinde olmaz, korunur.
     pub fn set_alarms(&self, mut alarms: Vec<String>) {
+        // `lowmon-tray` `sys.rs` `TEMP_NAMES`, `ai/bubble.rs` `input_alarm`
+        let local = |a: &String| a.starts_with("Temp.") || a == "Claude.Input";
         let mut g = self.lock();
+        alarms.retain(|a| !local(a));
+        alarms.extend(g.alarms.iter().filter(|a| local(a)).cloned());
         g.dismissed.retain(|d| alarms.contains(d));
         alarms.retain(|a| !g.dismissed.contains(a));
         g.alarms = alarms.clone();

@@ -138,6 +138,8 @@ Filename: "{app}\lowmon-tray.exe"; Description: "{cm:CRunTray}"; Flags: runasori
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM lowmon-tray.exe /IM lowmon-ui.exe /IM lowmon-net.exe"; Flags: runhidden waituntilterminated; RunOnceId: "kill"
 Filename: "{app}\lowmon-tray.exe"; Parameters: "--autostart off"; Flags: runhidden waituntilterminated; RunOnceId: "autostart"
+; Claude Code / Antigravity hook girdileri silinen exe'yi çağırmasın. shortcut: başka yönetici hesabıyla kaldırılırsa o hesabın dosyalarına bakar (autostart gibi).
+Filename: "{app}\lowmon-tray.exe"; Parameters: "--hooks off"; Flags: runhidden waituntilterminated; RunOnceId: "hooks"
 Filename: "{app}\lowmon-svc.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "svc"
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""LowMonitor deck"""; Flags: runhidden waituntilterminated; RunOnceId: "fw"
 

@@ -241,7 +241,7 @@ Seal block (segment kapanırken, kayıt tipi 0xFF)
 | **Toplam** | | **~20 MB** |
 
 - Downsample her gün 03:00, `THREAD_PRIORITY_IDLE` thread'de; çıktı yeni zincirli segment, eski ham segment doğrulandıktan sonra silinir.
-- Silme ve özetleme yapılmaz (ADR-0073): `config.toml` okunamıyor / hatalıyken; bugünden önceki en yeni segment bile saklama süresinden eskiyken (saat ileri kaçmış).
+- Silme ve özetleme yapılmaz (ADR-0073): `config.toml` okunamıyor / hatalı / boşken; bugünden önceki en yeni segment bile saklama süresinden (en az 30 gün, ADR-0074) eskiyken (saat ileri kaçmış).
 
 ### 5.6 Dayanıklılık ve bilinen sınırlar
 - `SERVICE_CONTROL_PRESHUTDOWN` ve `STOP`'ta tampon flush + Seal → kayıp yok.
@@ -406,7 +406,7 @@ clear    = { below = 85.0, for_s = 30 }
 8. Failure actions: 3 kez yeniden başlat (5 s / 30 s / 5 dk).
 
 Tam kurulum/güncelleme `scripts\install.ps1` (yönetici, repo kökünden, release build sonrası):
-1. Exe'leri kilitleyen süreçler durur: `lowmon-tray/ui/net/hook` + eski `lowdeck-agent/desktop`. (`lowmon-hook.exe` de kopyalanır; Claude Code ayarına dokunulmaz.)
+1. Exe'leri kilitleyen süreçler durur: `lowmon-tray/ui/net/hook` + eski `lowdeck-agent/desktop`. (`lowmon-hook.exe` de kopyalanır; Claude Code ayarına dokunulmaz. Kaldırma kendi hook girdilerini siler, ADR-0074.)
 2. Eski LowDeck PC izleri silinir (ADR-0031): HKCU Run `LowDeckAgent`, `HKCU\Software\LowMonitor` `UiExe`, firewall `LowDeck agent`. `agent.cfg` kalır (deck.toml göçü).
    Eski C++ ai-usage-bar (ADR-0032 Faz 4): `claude-usage-bar` süreci durur, HKCU Run `ClaudeUsageBar` silinir; `%LOCALAPPDATA%\ClaudeUsageBar\usage-*.csv` → `%LOCALAPPDATA%\LowMonitor\ai\` (ts'e göre birleşir), `session.bin` hedefte yoksa kopyalanır, eski klasör silinir (`config.ini` taşınmaz).
 3. Servis kaldır → exe'ler `%ProgramFiles%\LowMonitor` → servis kur + başlat.

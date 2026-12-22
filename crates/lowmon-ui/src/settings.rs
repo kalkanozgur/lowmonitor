@@ -9,6 +9,7 @@ pub use lowmon_deck::tomlw::{Val, apply, write};
 use crate::SettingsForm;
 use lowmon_ai::{Auth, text::Lang};
 use lowmon_taskbar::{BubbleAgents, Monitor};
+use std::io::Write;
 
 const AGENTS: [BubbleAgents; 3] = [BubbleAgents::List, BubbleAgents::Steps, BubbleAgents::Count];
 
@@ -237,9 +238,21 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         }
         deck.push((&["bind"], Val::Str(b.into())));
     }
-    let port = int("port", &new.port, 1024, 65_535)?;
-    ch!(deck, port, &["port"], Val::Int(port));
+    if old.port != new.port {
+        let port = int("port", &new.port, 1024, 65_535)?;
+        deck.push((&["port"], Val::Int(port)));
+    }
     Ok([ai, tb, deck])
+}
+
+/// Portu başka bir program dinliyor mu: tray açamayıp eskisinde kalır, arayüz ise token'ını o programa yollardı.
+/// Yalnız 127.0.0.1'e bakılır (LAN adresini dinlemek güvenlik duvarı penceresi açtırır); `connect` 0.0.0.0'daki
+/// dinleyiciyi de yakalar.
+pub fn port_busy(port: u16) -> bool {
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    let addr = (Ipv4Addr::LOCALHOST, port).into();
+    TcpListener::bind(addr).is_err()
+        || TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok()
 }
 
 /// Değişen dosyaları yazar; hangi dosyaların yazıldığını döner (tray'e yeniden yükleme için).
@@ -323,13 +336,39 @@ pub fn svc_save(path: &std::path::Path, old: &SvcForm, new: &SvcForm) -> Result<
     })?;
     // Yerinde yaz (tmp + rename değil): klasörde BA'nın dosya oluşturma hakkı yok ve
     // config.toml'un korumalı DACL'ı (svc install) korunmalı. Doğrulama yazmadan önce.
-    std::fs::write(path, out).map_err(|e| format!("config.toml: {e}"))?;
+    std::fs::File::create(path)
+        .and_then(|mut f| f.write_all(out.as_bytes()).and_then(|()| f.sync_all()))
+        .map_err(|e| format!("config.toml: {e}"))?;
     Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_port_is_detected() {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(port_busy(port));
+        drop(l);
+        assert!(!port_busy(port));
+    }
+
+    /// Bozuk `deck.toml` (port boş) ilgisiz ayarın kaydını engellemez.
+    #[test]
+    fn unchanged_port_is_not_validated() {
+        let old = SettingsForm {
+            port: "".into(),
+            ..base()
+        };
+        let new = SettingsForm {
+            font_pt: "10".into(),
+            ..old.clone()
+        };
+        let [_, tb, deck] = diff(&old, &new).unwrap();
+        assert!(!tb.is_empty() && deck.is_empty());
+    }
 
     fn base() -> SettingsForm {
         SettingsForm {

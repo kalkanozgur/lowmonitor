@@ -448,11 +448,13 @@ fn setup(opts: &[String]) -> i32 {
     i32::from(lan_r.and(prefs::create(&p)).is_err())
 }
 
-/// `--autostart on|off`: kurulum betiği için; pencere açmaz. Çıkış kodu 0 başarı, 1 kayıt hatası, 2 kullanım.
+/// `--autostart on|off`, `--hooks off`: kurulum / kaldırma için; pencere açmaz. Çıkış kodu 0 başarı, 1 yazma
+/// hatası, 2 kullanım.
 fn cli(args: &[String]) -> Option<i32> {
     let on = match args {
         [] => return None,
         [a, rest @ ..] if a == "--setup" => return Some(setup(rest)),
+        [a, v] if a == "--hooks" && v == "off" => return Some(i32::from(!ai::remove_hooks())),
         [a, v] if a == "--autostart" && v == "on" => true,
         [a, v] if a == "--autostart" && v == "off" => false,
         _ => return Some(2),
