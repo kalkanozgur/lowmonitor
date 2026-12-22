@@ -1,7 +1,7 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns, pick,
-    scale, widget,
+    Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, bubble_bg_alpha,
+    columns, pick, scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -40,6 +40,8 @@ static WATCH: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
 static MOVED: AtomicBool = AtomicBool::new(false);
 
 const CLASS: &str = "LowMonitorTaskbar";
+/// İmleç "çalışıyor" balonunun üstündeyken balonun tamamının opaklığı (~%20, ADR-0069)
+const HOVER_ALPHA: u8 = 51;
 /// PixelFormat32bppPARGB (gdipluspixelformats.h; windows-sys'te yok)
 const PARGB: i32 = 0x000E_200B;
 
@@ -504,14 +506,16 @@ fn draw(grid: &Grid, h: i32, dpi: u32, cfg: &Config, cols: &mut Vec<i32>) -> Opt
     }
 }
 
-/// Konuşma balonu (ADR-0034, ADR-0053, ADR-0056): ~%55 opak yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, `\n` ile çok satır.
+/// Konuşma balonu (ADR-0034, ADR-0056, ADR-0069): yarı saydam yuvarlatılmış kutu + sağ altta bloğa bakan kuyruk, `\n` ile çok satır.
 /// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı. `min_w`: en az genişlik (px, ADR-0067).
+/// `bg_alpha`: zemin alfası.
 fn draw_bubble(
     line: &Line,
     edge: Option<u32>,
     dpi: u32,
     cfg: &Config,
     min_w: i32,
+    bg_alpha: u8,
 ) -> Option<Image> {
     let text: Vec<u16> = line.text.encode_utf16().collect();
     // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
@@ -618,14 +622,14 @@ fn draw_bubble(
         );
         GdipAddPathArc(path.0, 0.0, bt - d, d, d, 90.0, 90.0);
         GdipClosePathFigure(path.0);
-        // ~%55 opak (ADR-0053: arkası görünsün); koyu temada koyu, açık temada açık zemin
+        // yarı saydam (arkası görünsün); koyu temada koyu, açık temada açık zemin
         let (bg, thin) = if light_theme() {
-            (0x8CF3_F3F3, 0x4000_0000)
+            (0x00F3_F3F3, 0x4000_0000)
         } else {
-            (0x8C2B_2B2B, 0x50FF_FFFF)
+            (0x002B_2B2B, 0x50FF_FFFF)
         };
         let mut fill: *mut GpSolidFill = null_mut();
-        GdipCreateSolidFill(bg, &mut fill);
+        GdipCreateSolidFill(u32::from(bg_alpha) << 24 | bg, &mut fill);
         let fill = Gp(fill.cast::<GpBrush>(), GdipDeleteBrush);
         GdipFillPath(g.0, fill.0, path.0);
         // ince kenar: koyu masaüstünde / koyu pencere üstünde balon seçilsin; durum vurgusu 2 px
@@ -708,6 +712,10 @@ pub struct Bar {
     widget: Option<widget::Finder>,
     /// Balon tıklanabilir (sol tık `EV_BUBBLE`); değilse fareyi geçirir
     bubble_click: bool,
+    /// "Çalışıyor" balonu: şeffaflık ayarı tam uygulanır, üzerine gelince saydamlaşır (ADR-0069)
+    bubble_working: bool,
+    /// İmleç "çalışıyor" balonunun üstünde
+    bubble_hover: bool,
     /// Balon genişliği daralmaz (kayan yazı, ADR-0067): `Some(şimdiye dek en geniş)`; `None` = serbest
     bubble_min_w: Option<i32>,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
@@ -763,6 +771,8 @@ impl Bar {
             bubble_anchor: (0, 0),
             bubble_dirty: false,
             bubble_click: false,
+            bubble_working: false,
+            bubble_hover: false,
             bubble_min_w: None,
             paused: false,
             bubble_edge: None,
@@ -836,6 +846,42 @@ impl Bar {
     pub fn bubble_hold(&mut self, on: bool) {
         if on != self.bubble_min_w.is_some() {
             self.bubble_min_w = on.then_some(0);
+        }
+    }
+
+    /// "Çalışıyor" balonu mu (ADR-0069); değilse (bekliyor / hata / bitti) üzerine gelince saydamlaşmaz.
+    pub fn bubble_working(&mut self, on: bool) {
+        if self.bubble_working == on {
+            return;
+        }
+        self.bubble_working = on;
+        self.bubble_hover = false;
+        self.bubble_dirty = true;
+        self.place_bubble();
+    }
+
+    /// İmleç "çalışıyor" balonuna girdi / çıktıysa saydamlığı günceller. Balon bu durumda fareyi geçirir,
+    /// fare olayı gelmez; sahip kendi tikinde çağırır.
+    pub fn bubble_track(&mut self) {
+        if !self.bubble_working {
+            return;
+        }
+        let over = {
+            let _dpi = Pmv2::enter();
+            // SAFETY: yerel çıktılar; geçersiz tutamaçta IsWindowVisible 0 döner.
+            unsafe {
+                let (mut p, mut r): (POINT, RECT) = std::mem::zeroed();
+                IsWindowVisible(self.bubble_hwnd) != 0
+                    && GetCursorPos(&mut p) != 0
+                    && GetWindowRect(self.bubble_hwnd, &mut r) != 0
+                    && (r.left..r.right).contains(&p.x)
+                    && (r.top..r.bottom).contains(&p.y)
+            }
+        };
+        if over != self.bubble_hover {
+            self.bubble_hover = over;
+            self.bubble_dirty = true;
+            self.place_bubble();
         }
     }
 
@@ -932,7 +978,8 @@ impl Bar {
                 self.apply_bubble_click();
             }
             let min_w = self.bubble_min_w.unwrap_or(0);
-            let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg, min_w) else {
+            let bg = bubble_bg_alpha(self.cfg.ai.bubble_transparency, self.bubble_working);
+            let Some(img) = draw_bubble(&line, self.bubble_edge, dpi, &self.cfg, min_w, bg) else {
                 return;
             };
             if let Some(m) = &mut self.bubble_min_w {
@@ -950,7 +997,11 @@ impl Bar {
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: self.bubble_alpha,
+                SourceConstantAlpha: if self.bubble_hover {
+                    self.bubble_alpha.min(HOVER_ALPHA)
+                } else {
+                    self.bubble_alpha
+                },
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             UpdateLayeredWindow(

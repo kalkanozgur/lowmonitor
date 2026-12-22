@@ -42,6 +42,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); clicks pass through while it is working
 - The bubble is hidden while a full-screen app runs (games, presentations)
 - **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in and scrolls when long
+- **Bubble transparency** (Settings ▸ Taskbar meters): adjustable background; hovering the bubble while Claude works makes it see-through so you can read what is under it. Waiting, error and done bubbles stay solid
 
 ### Alarms and events
 - Alarm rules → events, tray balloons, phone alarm band

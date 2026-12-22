@@ -188,6 +188,15 @@ impl BubbleAgents {
     }
 }
 
+/// `bubble_transparency` varsayılanı
+const BUBBLE_TRANSPARENCY: u8 = 45;
+
+/// Balon zemininin alfası. `working` değilse (bekliyor / hata / bitti) varsayılandan daha şeffaf olmaz (ADR-0069).
+pub fn bubble_bg_alpha(transparency: u8, working: bool) -> u8 {
+    let t = transparency.min(if working { 90 } else { BUBBLE_TRANSPARENCY });
+    (255 * (100 - u32::from(t)) / 100) as u8
+}
+
 /// `[ai]`: AI kullanım bloğu.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -203,6 +212,8 @@ pub struct Ai {
     pub bubble_verbose: bool,
     /// Alt ajan ayrıntı düzeyi (ADR-0068 Faz 1): `list` / `steps` / `count`
     pub bubble_agents: BubbleAgents,
+    /// Balon zemininin şeffaflığı, % (0–90; ADR-0069)
+    pub bubble_transparency: u8,
     /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
     pub providers: Vec<Provider>,
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
@@ -223,6 +234,7 @@ impl Default for Ai {
             bubble_pt: None,
             bubble_verbose: false,
             bubble_agents: BubbleAgents::List,
+            bubble_transparency: BUBBLE_TRANSPARENCY,
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,
@@ -491,6 +503,19 @@ pub fn anchor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bubble_transparency() {
+        let t = |s: &str| Config::parse(s).unwrap().ai.bubble_transparency;
+        assert_eq!(t(""), 45);
+        assert_eq!(t("[ai]\nbubble_transparency = 70"), 70);
+        assert_eq!(bubble_bg_alpha(45, true), 0x8C); // eski sabit zemin
+        assert_eq!(bubble_bg_alpha(0, true), 255);
+        assert_eq!(bubble_bg_alpha(255, true), bubble_bg_alpha(90, true));
+        // bekliyor / bitti: daha şeffaf olmaz, daha opak olabilir
+        assert_eq!(bubble_bg_alpha(80, false), 0x8C);
+        assert_eq!(bubble_bg_alpha(0, false), 255);
+    }
+
     #[test]
     fn ai_providers_config() {
         assert!(Provider::Gemini.mask().is_some());

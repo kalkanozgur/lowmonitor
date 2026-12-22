@@ -571,6 +571,12 @@ pub fn blink_tick() {
     if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
         render();
     }
+    // Balonun üzerine gelince saydamlaşma (ADR-0069)
+    BAR.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            b.bubble_track();
+        }
+    });
     // Ayrıntılı balon karesi (ADR-0067): kare değiştiyse balon yeniden yazılır (metin aynıysa çizim yok)
     let (t0, frame, more) = ANIM.get();
     if VERBOSE.get() && more && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame {
@@ -642,6 +648,7 @@ fn show_activity() {
     let edge =
         matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
     // Bekliyor / bitti / hata tıklanabilir; çalışırken fare alttaki pencereye geçer (ADR-0056)
+    let working = matches!(shown, Some((Kind::Working, _)));
     let click = matches!(shown, Some((k, _)) if k != Kind::Working)
         && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
     let line = shown.map(|(kind, text)| Line {
@@ -659,6 +666,7 @@ fn show_activity() {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(edge);
+            b.bubble_working(working);
             b.bubble_clickable(click);
             b.bubble_hold(hold);
             b.bubble(bubble_block(), line);
@@ -696,6 +704,7 @@ fn test_bubble() -> bool {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
             b.bubble_border(None);
+            b.bubble_working(false);
             b.bubble_clickable(false);
             b.bubble(bubble_block(), Some(line));
         }
