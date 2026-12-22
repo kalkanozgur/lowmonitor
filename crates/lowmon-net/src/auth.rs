@@ -94,13 +94,10 @@ impl Store {
         Ok(raw.as_chunks::<32>().0.to_vec())
     }
 
-    pub fn check(&self, token: &str) -> Option<Hash> {
+    /// `Err`: dosya o anda okunamıyor; yanlış token sayılmaz.
+    pub fn check(&self, token: &str) -> io::Result<Option<Hash>> {
         let h = sha(token.as_bytes());
-        self.hashes()
-            .ok()?
-            .iter()
-            .any(|k| ct_eq(k, &h))
-            .then_some(h)
+        Ok(self.hashes()?.iter().any(|k| ct_eq(k, &h)).then_some(h))
     }
 
     pub fn clear(&self) -> io::Result<()> {
@@ -174,8 +171,8 @@ mod tests {
         let tok = s.redeem(&code, 2_000).unwrap().expect("doğru kod");
         assert_eq!(tok.len(), 64);
         assert_eq!(s.redeem(&code, 2_000).unwrap(), None, "tek kullanımlık");
-        assert!(s.check(&tok).is_some());
-        assert!(s.check("yanlis").is_none());
+        assert!(s.check(&tok).unwrap().is_some());
+        assert!(s.check("yanlis").unwrap().is_none());
         // Düz token diskte yok
         let raw = fs::read(s.dir.join("tokens.bin")).unwrap();
         assert!(!raw.windows(8).any(|w| w == &tok.as_bytes()[..8]));
@@ -184,7 +181,10 @@ mod tests {
         assert_eq!(s.redeem(&code, PAIR_TTL_MS).unwrap(), None, "süre doldu");
 
         s.clear().unwrap();
-        assert!(s.check(&tok).is_none(), "unpair --all");
+        assert!(s.check(&tok).unwrap().is_none(), "unpair --all");
+        // okunamayan / bozuk dosya "token yok" değil hatadır: istemci düşmez, ceza almaz
+        fs::write(s.dir.join("tokens.bin"), b"bozuk").unwrap();
+        assert!(s.check(&tok).is_err());
         let _ = fs::remove_dir_all(&s.dir);
     }
 

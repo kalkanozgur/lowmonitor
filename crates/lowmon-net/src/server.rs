@@ -19,7 +19,7 @@ use std::{
     os::windows::{fs::OpenOptionsExt, io::AsRawSocket},
     sync::{
         Condvar, Mutex, MutexGuard,
-        mpsc::{Receiver, RecvTimeoutError, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -100,9 +100,11 @@ impl Shared {
     /// sonraki isteğe kalır (yalnız disk / ağ kimlikleri kullanılır, eskimesi zararsız).
     fn probe(&self, read: fn() -> io::Result<Sample>) -> Option<Sample> {
         let mut g = self.probing.lock().unwrap_or_else(|e| e.into_inner());
-        let rx = match g.take() {
-            Some(rx) => rx,
-            None => {
+        let rx = match g.take().map(|rx| (rx.try_recv(), rx)) {
+            Some((Ok(Some(s)), _)) => return Some(s),
+            Some((Err(TryRecvError::Empty), rx)) => rx, // hâlâ okunuyor
+            // İlk istek ya da önceki okuma sonradan hata vermiş
+            _ => {
                 let (tx, rx) = sync_channel(1);
                 thread::Builder::new()
                     .name("info".into())
@@ -188,11 +190,16 @@ fn step(p: &mut Pending, ctx: &Ctx, guard: &mut Guard, shared: &Shared, now: Ins
         return send(&mut p.s, &http::reply("403 Forbidden", ""));
     }
     let needs_token = matches!(r.path.as_str(), "/v1/live" | "/v1/info");
-    let token = r
+    let token = match r
         .token
         .as_deref()
         .filter(|_| needs_token)
-        .and_then(|t| ctx.store.check(t));
+        .map(|t| ctx.store.check(t))
+        .transpose()
+    {
+        Ok(t) => t.flatten(),
+        Err(_) => return send(&mut p.s, &http::reply("500 Internal Server Error", "")),
+    };
     if needs_token && r.method == "GET" {
         if token.is_none() {
             guard.fail(p.ip, now);
@@ -363,7 +370,10 @@ pub fn serve(listener: &TcpListener, shared: &Shared, ctx: &Ctx) -> io::Result<(
         }
         if last_ping.elapsed() >= PING {
             last_ping = Instant::now();
-            shared.revalidate(&ctx.store.hashes().unwrap_or_default());
+            // Dosya o anda okunamıyorsa kimse düşmez; silinmişse liste boştur (`unpair --all`)
+            if let Ok(valid) = ctx.store.hashes() {
+                shared.revalidate(&valid);
+            }
             shared.lock().retain_mut(ping);
         }
     }
@@ -496,6 +506,14 @@ mod tests {
         assert!(s.probe(slow).is_some());
         assert_eq!(CALLS.load(SeqCst), 1);
         assert!(s.probe(|| Err(ErrorKind::NotFound.into())).is_none());
+        // Zaman aşımından sonra gelen hata sonraki isteğe kalmaz
+        fn late_error() -> io::Result<Sample> {
+            thread::sleep(INFO_WAIT * 5 / 4);
+            Err(ErrorKind::NotFound.into())
+        }
+        assert!(s.probe(late_error).is_none());
+        thread::sleep(INFO_WAIT / 2);
+        assert!(s.probe(|| Ok(Sample::default())).is_some());
     }
 
     #[test]

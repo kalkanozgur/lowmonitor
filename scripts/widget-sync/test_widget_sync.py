@@ -3,7 +3,7 @@ import sys, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from widget_sync import parse_handoff  # noqa: E402
+from widget_sync import find_handoffs, parse_handoff  # noqa: E402
 
 DOC = """# HANDOFF
 ## Devir
@@ -32,6 +32,10 @@ DOC = """# HANDOFF
 class ParseTest(unittest.TestCase):
     def test_open_sections_only(self):
         self.assertEqual(parse_handoff(DOC), ["bold label", "bold bullet stays", "bir iki", "open box", "partial", "step one"])
+
+    def test_missing_root_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            find_handoffs(Path(__file__).parent / "no-such-dir")
 
 
 if __name__ == "__main__":

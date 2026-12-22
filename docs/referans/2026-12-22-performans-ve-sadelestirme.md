@@ -126,3 +126,14 @@ Oylama (Opus 5.6 × 2, Sonnet 5.6, Gemini Helium; ŞART = şartla evet):
 
 Tray exe 1.949.696 → 1.991.680 bayt (+41.984). Canlı tray 2,58 → 1,60 ms/s, bellek 13,0 → 11,2 MB; tek koşu, etkinlik eşit değildi, kazanç sayılmaz.
 Doğrulanmadı: menünün `BAR` ödünçteyken açılıp tray'i düşürdüğü (ucuz önlem olarak uygulandı).
+
+## 9. Beşinci seri: 4. serinin denetimi ve hook yükü (ADR-0074)
+| Yol | Önce | Sonra | Yöntem |
+|---|---|---|---|
+| Hook olayı, CPU (alt süreçler dahil) | 52–53 ms | 17–18 ms | iş nesnesi, boş exe, 2 × 40 |
+| Hook olayı, süre | 66 ms | 24 ms | aynı koşu |
+| Disk okuması | 1,3 µs (açık tutamaç) | 6,9 µs (aç-oku-kapat) | 500 deneme; saniyede bir, önemsiz |
+
+Oylama (20 madde): 19 kabul. Ret: `uac` alarmının PID yeniden kullanımıyla takılması (3–1; aynı saniyede iki olay gerekir, sonraki istemde temizlenir).
+Kabul edilenler: gece bakımı hatada sürer, sorgu silinen günü atlar, token okuma hatası kimseyi düşürmez, `write_atomic` ve `key.bin` diske iner, disk tutamacı saklanmaz, boş `config.toml` hatalı, saat koruması ≥ 30 gün, `/v1/info` bayat hatası, tray alarmları servis listesinden korunur, meşgul port reddi, değişmemiş port doğrulanmaz, `taskbar.toml` yazmadan ayrıştırılır, `Interrupt`, soru korunur, `args`, ek girişler, `--hooks off`, `install.ps1` `Lan`, `widget_sync.py` kök denetimi.
+HTTP 400 (OAuth yenileme) incelemesi: günlükte tray'in `.claude` ve `.claude-personal` için başarılı yenilemesi yok; token'lar tray dışında geçersizleşmiş.

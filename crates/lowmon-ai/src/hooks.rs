@@ -4,7 +4,8 @@
 use serde_json::{Map, Value, json};
 
 /// Kurulan olaylar; `Notification` yalnız izin / boşta / soru istemleri (`auth_success` vb. değil).
-const EVENTS: [(&str, Option<&str>); 8] = [
+/// `Interrupt` (Esc, izin reddi) Claude Code ≥ 2.1.335; eskisi yalnız o girdiyi atlar (ADR-0074).
+const EVENTS: [(&str, Option<&str>); 9] = [
     ("UserPromptSubmit", None),
     ("PreToolUse", None),
     ("PostToolUse", None),
@@ -15,14 +16,16 @@ const EVENTS: [(&str, Option<&str>); 8] = [
     ),
     ("Stop", None),
     ("StopFailure", None),
+    ("Interrupt", None),
     ("SessionEnd", None),
 ];
 
 const EXE: &str = "lowmon-hook.exe";
 
-/// Hook komutu: tırnaklı, ileri eğik çizgili yol (Claude Code Windows'ta Git Bash ile de çalıştırır).
+/// Hook komutu: ileri eğik çizgili, tırnaksız yol. `args` ile birlikte exe doğrudan başlar; kabuk biçiminde
+/// Claude Code olay başına iki `bash.exe` açıyordu (~35 ms CPU, ADR-0074).
 pub fn command(exe: &std::path::Path) -> String {
-    format!("\"{}\"", exe.to_string_lossy().replace('\\', "/"))
+    exe.to_string_lossy().replace('\\', "/")
 }
 
 fn ours(h: &Value) -> bool {
@@ -84,7 +87,7 @@ pub fn installed(text: &str) -> bool {
     strip(&mut root)
 }
 
-/// Kurulu ama olay listesi eski mi (ADR-0051): bizim işleyici bir yerde var, `EVENTS`'ten birinde yok.
+/// Kurulu ama eski mi (ADR-0051, ADR-0074): bizim işleyici bir yerde var, `EVENTS`'ten birinde `args`'lı hâli yok.
 /// Tray açılışta buna bakıp kendi girdilerini yeniler; kurulmamışsa `false` (dokunulmaz).
 pub fn outdated(text: &str) -> bool {
     let Ok(root) = parse(text) else {
@@ -98,7 +101,7 @@ pub fn outdated(text: &str) -> bool {
                 gs.iter().any(|g| {
                     g.get("hooks")
                         .and_then(Value::as_array)
-                        .is_some_and(|hs| hs.iter().any(ours))
+                        .is_some_and(|hs| hs.iter().any(|h| ours(h) && h.get("args").is_some()))
                 })
             })
     };
@@ -120,7 +123,7 @@ pub fn install(text: &str, cmd: &str) -> Result<String, String> {
         let Value::Array(groups) = groups else {
             return Err(format!("\"hooks.{ev}\" dizi değil"));
         };
-        let h = json!({ "type": "command", "command": cmd, "async": true });
+        let h = json!({ "type": "command", "command": cmd, "args": [], "async": true });
         groups.push(match matcher {
             Some(m) => json!({ "matcher": m, "hooks": [h] }),
             None => json!({ "hooks": [h] }),
@@ -259,10 +262,10 @@ pub fn ag_uninstall(text: &str) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
 
-    const CMD: &str = "\"C:/Program Files/LowMonitor/lowmon-hook.exe\"";
+    const CMD: &str = "C:/Program Files/LowMonitor/lowmon-hook.exe";
 
     #[test]
-    fn command_quotes_and_slashes() {
+    fn command_uses_forward_slashes() {
         let p = std::path::Path::new(r"C:\Program Files\LowMonitor\lowmon-hook.exe");
         assert_eq!(command(p), CMD);
     }
@@ -286,11 +289,12 @@ mod tests {
         assert_eq!(stop.len(), 2);
         assert_eq!(stop[0]["hooks"][0]["command"], "say done");
         assert_eq!(stop[1]["hooks"][0]["async"], true);
+        assert_eq!(stop[1]["hooks"][0]["args"], json!([]));
         assert_eq!(
             v["hooks"]["Notification"][0]["matcher"],
             "permission_prompt|idle_prompt|elicitation_dialog"
         );
-        assert_eq!(v["hooks"].as_object().unwrap().len(), 8);
+        assert_eq!(v["hooks"].as_object().unwrap().len(), 9);
         assert!(!outdated(&out));
     }
 
@@ -306,7 +310,17 @@ mod tests {
             serde_json::to_string(CMD).unwrap()
         );
         assert!(outdated(&old));
-        assert!(!outdated(&install(&old, CMD).unwrap()));
+        let new = install(&old, CMD).unwrap();
+        assert!(!outdated(&new));
+        // bütün olaylar var ama kabuk biçiminde (`args` yok)
+        let mut shell: Value = serde_json::from_str(&new).unwrap();
+        for groups in shell["hooks"].as_object_mut().unwrap().values_mut() {
+            let h = groups[0]["hooks"][0].as_object_mut().unwrap();
+            h.remove("args");
+            h["command"] = format!("\"{CMD}\"").into();
+        }
+        assert!(outdated(&shell.to_string()));
+        assert_eq!(install(&shell.to_string(), CMD).unwrap(), new);
     }
 
     #[test]

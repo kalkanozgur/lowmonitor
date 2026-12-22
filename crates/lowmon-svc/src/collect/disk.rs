@@ -15,9 +15,9 @@ use windows_sys::Win32::{
 
 const MAX_DRIVES: u32 = 32; // numaralar boşluklu olabilir, hepsi denenir
 
+/// Tutamaç saklanmaz: açık kalırsa Windows "Güvenle kaldır"ı reddeder. Açıp kapatmak okuma başına ~6 µs.
 struct Drive {
     no: u32,
-    handle: OwnedHandle,
     prev: Option<(u64, u64)>,
 }
 
@@ -30,14 +30,8 @@ impl Disks {
     /// Yeni takılan diskleri ekler; mevcutların delta durumu korunur.
     pub fn rediscover(&mut self) {
         for no in 0..MAX_DRIVES {
-            if !self.drives.iter().any(|d| d.no == no)
-                && let Some(handle) = open(no)
-            {
-                self.drives.push(Drive {
-                    no,
-                    handle,
-                    prev: None,
-                });
+            if !self.drives.iter().any(|d| d.no == no) && open(no).is_some() {
+                self.drives.push(Drive { no, prev: None });
             }
         }
     }
@@ -46,7 +40,7 @@ impl Disks {
     pub fn read(&mut self, dt_ms: u64, out: &mut Vec<DiskIo>) {
         out.clear();
         self.drives.retain_mut(|d| {
-            let Some(cur) = query(&d.handle) else {
+            let Some(cur) = open(d.no).and_then(|h| query(&h)) else {
                 return false;
             };
             if let Some(p) = d.prev {

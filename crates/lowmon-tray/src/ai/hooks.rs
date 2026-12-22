@@ -67,48 +67,76 @@ fn write_hooks(
     Ok(true)
 }
 
-/// Açılışta: hook'lar kuruluysa ama olay listesi eskiyse (ADR-0051 / ADR-0066) kendi girdilerimizi yeniler, sessiz.
+/// Hedefin ayar dosyaları; Claude'da ek girişler (`~/.claude-<ad>`) de.
+fn files(target: HookTarget, installing: bool) -> Vec<std::path::PathBuf> {
+    match target {
+        HookTarget::Claude => lowmon_ai::settings_files(installing),
+        HookTarget::Antigravity => vec![lowmon_ai::hooks::ag_config_path()],
+    }
+}
+
+/// Açılışta: hook'lar kuruluysa ama eskiyse (ADR-0051 / ADR-0066 / ADR-0074) kendi girdilerimizi yeniler, sessiz.
+/// Girdimiz olmayan dosyaya dokunulmaz.
 pub(super) fn upgrade_hooks() {
-    for (target, path, outdated) in [
+    for (target, outdated) in [
         (
             HookTarget::Claude,
-            claude_settings(),
             lowmon_ai::hooks::outdated as fn(&str) -> bool,
         ),
         (
             HookTarget::Antigravity,
-            lowmon_ai::hooks::ag_config_path(),
             lowmon_ai::hooks::ag_outdated as fn(&str) -> bool,
         ),
     ] {
-        match write_hooks(target, &path, true, outdated) {
-            Ok(true) => log(&format!(
-                "hook olay listesi güncellendi: {}",
-                path.display()
-            )),
-            Ok(false) => {}
-            Err(e) => log(&format!("hook güncellenemedi: {e}")),
+        for path in files(target, false) {
+            match write_hooks(target, &path, true, outdated) {
+                Ok(true) => log(&format!("hook güncellendi: {}", path.display())),
+                Ok(false) => {}
+                Err(e) => log(&format!("hook güncellenemedi: {}: {e}", path.display())),
+            }
         }
     }
 }
 
+/// Dosyaların hepsine yazar (biri olmazsa sıradakine geçer): değişen dosya var mı, ilk hata.
+fn write_all(target: HookTarget, install: bool) -> (bool, Option<(std::path::PathBuf, String)>) {
+    let (mut changed, mut err) = (false, None);
+    for path in files(target, install) {
+        match write_hooks(target, &path, install, |_| true) {
+            Ok(true) => {
+                changed = true;
+                log(&format!(
+                    "hook {}: {}",
+                    if install { "kuruldu" } else { "kaldırıldı" },
+                    path.display()
+                ));
+            }
+            Ok(false) => {}
+            Err(e) => {
+                log(&format!("hook ayarı yazılamadı: {}: {e}", path.display()));
+                err.get_or_insert((path, e));
+            }
+        }
+    }
+    (changed, err)
+}
+
+/// `--hooks off` (kaldırma programı): silinen exe'yi çağıran girdi kalmasın; pencere açmaz.
+pub fn remove_hooks() -> bool {
+    [HookTarget::Claude, HookTarget::Antigravity]
+        .map(|t| write_all(t, false).1.is_none())
+        .iter()
+        .all(|ok| *ok)
+}
+
 fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
-    let path = match target {
-        HookTarget::Claude => claude_settings(),
-        HookTarget::Antigravity => lowmon_ai::hooks::ag_config_path(),
-    };
-    let r = write_hooks(target, &path, install, |_| true);
+    let (changed, err) = write_all(target, install);
     let name = match target {
         HookTarget::Claude => "Claude Code",
         HookTarget::Antigravity => "Antigravity",
     };
-    match r {
-        Ok(changed) => {
-            log(&format!(
-                "{name} hook {}: {}",
-                if install { "kuruldu" } else { "kaldırıldı" },
-                path.display()
-            ));
+    match err {
+        None => {
             let off = install && !test_bubble();
             let m = match (target, install, changed) {
                 (HookTarget::Claude, true, _) if off => tr(
@@ -138,8 +166,7 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
             };
             message(hwnd, &m, MB_ICONINFORMATION);
         }
-        Err(e) => {
-            log(&format!("{name} hook ayarı yazılamadı: {e}"));
+        Some((path, e)) => {
             message(
                 hwnd,
                 &format!(

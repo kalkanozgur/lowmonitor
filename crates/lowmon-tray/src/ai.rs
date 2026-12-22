@@ -464,8 +464,10 @@ fn set_cfg(hwnd: HWND, key: &str, value: &str) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         old => {
             let new = lowmon_taskbar::set_ai_key(&old.unwrap_or_default(), key, value);
-            path.parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
+            // Satır tabanlı düzenleme elle çok satıra bölünmüş diziyi bozar: geçersiz dosya yazılmaz
+            lowmon_taskbar::Config::parse(&new)
+                .map_err(|e| std::io::Error::other(e.to_string()))
+                .and_then(|_| path.parent().map_or(Ok(()), std::fs::create_dir_all))
                 .and_then(|_| lowmon_ai::win::write_atomic(&path, new.as_bytes()))
         }
     };

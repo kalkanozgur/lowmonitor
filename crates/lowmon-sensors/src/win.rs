@@ -186,69 +186,48 @@ impl Drop for Gpu {
 /// Bakılan en çok fiziksel disk (`\\.\PhysicalDrive0..`).
 const MAX_DISKS: u32 = 8;
 
-/// Açılabilen diskler; tutamaçlar açılışta alınır (erişim 0: yükseltme gerekmez, diski uyandırmaz).
-struct Disks(Vec<HANDLE>);
-
-impl Disks {
-    fn open() -> Self {
-        let handles = (0..MAX_DISKS)
-            .filter_map(|n| {
-                // SAFETY: dizge NUL sonlu; dönen tutamaç `Drop`'ta kapatılır.
-                let h = unsafe {
-                    CreateFileW(
-                        wide(&format!(r"\\.\PhysicalDrive{n}")).as_ptr(),
-                        0,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        ptr::null(),
-                        OPEN_EXISTING,
-                        0,
-                        ptr::null_mut(),
-                    )
-                };
-                (h != INVALID_HANDLE_VALUE).then_some(h)
-            })
-            .collect();
-        Self(handles)
-    }
-
-    /// En sıcak disk; sıcaklık bildirmeyen diskler (USB, sanal) atlanır.
-    fn read(&self) -> Option<i32> {
-        let query = STORAGE_PROPERTY_QUERY {
-            PropertyId: StorageDeviceTemperatureProperty,
-            QueryType: PropertyStandardQuery,
-            AdditionalParameters: [0],
-        };
-        self.0
-            .iter()
-            .filter_map(|&h| {
-                let mut out = [0u8; 512];
-                let mut ret = 0u32;
-                // SAFETY: giriş / çıkış tamponları boyutlarıyla veriliyor; h açık tutamaç.
-                let ok = unsafe {
-                    DeviceIoControl(
-                        h,
-                        IOCTL_STORAGE_QUERY_PROPERTY,
-                        (&raw const query).cast(),
-                        size_of::<STORAGE_PROPERTY_QUERY>() as u32,
-                        out.as_mut_ptr().cast(),
-                        out.len() as u32,
-                        &mut ret,
-                        ptr::null_mut(),
-                    )
-                };
-                (ok != 0).then(|| parse_disk_temp(&out[..ret as usize]))?
-            })
-            .max()
-    }
-}
-
-impl Drop for Disks {
-    fn drop(&mut self) {
-        for &h in &self.0 {
-            // SAFETY: tutamaçlar `open`'da alındı, başka yerde kapatılmaz.
-            unsafe { CloseHandle(h) };
-        }
-    }
+/// En sıcak disk; sıcaklık bildirmeyen diskler (USB, sanal) atlanır. Tutamaç okuma süresince açık (erişim 0:
+/// yükseltme gerekmez, diski uyandırmaz): saklanırsa Windows "Güvenle kaldır"ı reddeder.
+fn disk_c() -> Option<i32> {
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceTemperatureProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    (0..MAX_DISKS)
+        .filter_map(|n| {
+            let mut out = [0u8; 512];
+            let mut ret = 0u32;
+            // SAFETY: dizge NUL sonlu; giriş / çıkış tamponları boyutlarıyla veriliyor; açılan tutamaç burada kapanır.
+            let ok = unsafe {
+                let h = CreateFileW(
+                    wide(&format!(r"\\.\PhysicalDrive{n}")).as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    ptr::null_mut(),
+                );
+                if h == INVALID_HANDLE_VALUE {
+                    return None;
+                }
+                let ok = DeviceIoControl(
+                    h,
+                    IOCTL_STORAGE_QUERY_PROPERTY,
+                    (&raw const query).cast(),
+                    size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+                    out.as_mut_ptr().cast(),
+                    out.len() as u32,
+                    &mut ret,
+                    ptr::null_mut(),
+                );
+                CloseHandle(h);
+                ok
+            };
+            (ok != 0).then(|| parse_disk_temp(&out[..ret as usize]))?
+        })
+        .max()
 }
 
 // ---------------- CPU sıcaklığı: ACPI termal bölge (PDH; ADR-0033 istisnası) ----------------
@@ -423,7 +402,7 @@ const DISK_EVERY: u32 = 15;
 /// Açık kaynaklar; `Send` değil (tek iş parçacığında kurulup okunur).
 pub struct Sensors {
     gpu: Option<Gpu>,
-    disks: Option<Disks>,
+    disk_temp: bool,
     thermal: Option<Thermal>,
     /// CPU °C okunsun mu (ACPI termal bölge değer vermezse servisin PawnIO okuması)
     cpu_temp: bool,
@@ -439,7 +418,7 @@ impl Sensors {
     pub fn open(s: Sources) -> Self {
         Self {
             gpu: s.gpu.then(Gpu::open).flatten(),
-            disks: s.disk_temp.then(Disks::open),
+            disk_temp: s.disk_temp,
             thermal: s.cpu_temp.then(Thermal::open).flatten(),
             cpu_temp: s.cpu_temp,
             hwinfo: s.cpu_temp.then_some(Hwinfo { found: None }),
@@ -451,7 +430,7 @@ impl Sensors {
     /// Bir okuma (~1 ms; disk yenilenen okumada ~5 ms daha bekler): arayüz iş parçacığında çağrılmaz.
     pub fn read(&mut self) -> Reading {
         if self.reads.is_multiple_of(DISK_EVERY) {
-            self.disk_c = self.disks.as_ref().and_then(Disks::read);
+            self.disk_c = self.disk_temp.then(disk_c).flatten();
         }
         self.reads = self.reads.wrapping_add(1);
         let (gpu_pct, gpu_c) = self.gpu.as_mut().map_or((None, None), Gpu::read);

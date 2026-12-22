@@ -34,6 +34,8 @@ pub fn run(
 ) -> io::Result<Report> {
     let logs = root.join("logs");
     let mut report = Report::default();
+    // Tek dosyanın hatası (kilitli, izin) turu kesmez; ilk hata sonda döner
+    let mut first_err = None;
     let mut found = Vec::new();
     for entry in fs::read_dir(&logs)? {
         let path = entry?.path();
@@ -46,10 +48,13 @@ pub fn run(
         if let Some(orig) = name.strip_suffix(".tmp") {
             // Önceki çalışma silme ile yeniden adlandırma arasında kesildi
             let orig = logs.join(orig);
-            if orig.exists() {
-                fs::remove_file(&path)?;
+            let r = if orig.exists() {
+                fs::remove_file(&path)
             } else {
-                fs::rename(&path, orig)?;
+                fs::rename(&path, orig)
+            };
+            if let Err(e) = r {
+                first_err.get_or_insert(e);
             }
             continue;
         }
@@ -62,23 +67,28 @@ pub fn run(
         .filter(|f| f.2 && f.1 < today)
         .map(|f| f.1)
         .max();
-    if newest.is_some_and(|d| today - d > total_days as u64) {
+    // En az 30 gün: kısa saklamalı, seyrek açılan PC'de her tur atlanıp geçmiş sınırsız birikmesin
+    if newest.is_some_and(|d| today - d > total_days.max(30) as u64) {
         return Ok(report);
     }
     for (path, day, segment) in found {
         let age = today.saturating_sub(day);
-        if age > total_days as u64 {
-            fs::remove_file(&path)?;
-            report.deleted += 1;
+        let r = if age > total_days as u64 {
+            fs::remove_file(&path).map(|()| report.deleted += 1)
         } else if age > raw_days as u64 && segment {
-            match downsample(&path, master)? {
+            downsample(&path, master).map(|done| match done {
                 Some(true) => report.downsampled += 1,
                 Some(false) => {}
                 None => report.skipped += 1,
-            }
+            })
+        } else {
+            Ok(())
+        };
+        if let Err(e) = r {
+            first_err.get_or_insert(e);
         }
     }
-    Ok(report)
+    first_err.map_or(Ok(report), Err)
 }
 
 /// `Some(true)` = indirildi, `Some(false)` = zaten özet, `None` = doğrulanamadı (dokunulmadı).
@@ -112,8 +122,7 @@ fn downsample(path: &Path, master: &MasterKey) -> io::Result<Option<bool>> {
         fs::remove_file(&tmp)?;
         return Err(io::Error::other("özet segment doğrulanamadı"));
     }
-    fs::remove_file(path)?;
-    fs::rename(&tmp, path)?;
+    fs::rename(&tmp, path)?; // üzerine yazar: dosya bir an bile yok olmaz (`query` / `Export` okuyor olabilir)
     Ok(Some(true))
 }
 
@@ -509,6 +518,33 @@ mod tests {
         assert_eq!(count(), 4);
         assert_eq!(run(&r, &KEY, 7, 30, TODAY).unwrap().deleted, 1);
         assert_eq!(count(), 3);
+    }
+
+    /// Kilitli dosya turu kesmez: hata döner, diğerleri yine silinir.
+    #[test]
+    fn locked_file_does_not_stop_the_rest() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let r = root("locked");
+        for age in [1, 40, 41] {
+            raw_segment(&r, TODAY - age, 1);
+        }
+        let path = |age| r.join("logs").join(segment_name(TODAY - age));
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path(41)); // ilk sıradaki
+        assert!(run(&r, &KEY, 7, 30, TODAY).is_err());
+        assert!(path(41).exists() && !path(40).exists());
+        drop(lock);
+        assert_eq!(run(&r, &KEY, 7, 30, TODAY).unwrap().deleted, 1);
+    }
+
+    /// Haftada bir açılan PC, 5 günlük saklama: saat koruması silmeyi sonsuza dek erteletmez.
+    #[test]
+    fn short_retention_works_on_rarely_used_pc() {
+        let r = root("rare");
+        raw_segment(&r, TODAY - 7, 1);
+        assert_eq!(run(&r, &KEY, 2, 5, TODAY).unwrap().deleted, 1);
     }
 
     #[test]

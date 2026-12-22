@@ -91,11 +91,19 @@ fn uptime_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
+/// Boş dosya hatalıdır: ayar yerinde yazılırken elektrik kesilince kalır, varsayılan sayılmaz.
+fn parse_config(text: &str) -> Result<Config, String> {
+    if text.trim().is_empty() {
+        return Err("dosya boş".into());
+    }
+    Config::parse(text)
+}
+
 /// config.toml yoksa varsayılan; okunamaz ya da hatalıysa varsayılan + hata metni, ama geçmiş silinmez:
 /// kullanıcının saklama süresi bilinmiyor, varsayılan 7/30 günle silmek geri alınamaz.
 fn load_config(root: &Path) -> (Config, Option<String>) {
     let err = match fs::read_to_string(root.join("config.toml")) {
-        Ok(text) => match Config::parse(&text) {
+        Ok(text) => match parse_config(&text) {
             Ok(c) => return (c, None),
             Err(e) => e,
         },
@@ -372,7 +380,7 @@ fn server(
 /// ReloadConfig: hatalı/okunamayan dosya reddedilir (`Io`, mevcut ayar kalır).
 fn reload_config(root: &Path) -> Result<Config, ErrorCode> {
     let text = fs::read_to_string(root.join("config.toml")).map_err(|_| ErrorCode::Io)?;
-    Config::parse(&text).map_err(|_| ErrorCode::Io)
+    parse_config(&text).map_err(|_| ErrorCode::Io)
 }
 
 /// Açılışta bilinen sistem olayları (ilk örnekten sonra yazılır).
@@ -702,6 +710,8 @@ mod tests {
         );
         write("[retention]\nraw_days = 40\n");
         assert_eq!(reload_config(&dir), Err(ErrorCode::Io)); // doğrulama hatası
+        write(" \n");
+        assert_eq!(reload_config(&dir), Err(ErrorCode::Io)); // boş dosya
         write("[sampling]\ninterval_ms = 2000\n");
         assert_eq!(reload_config(&dir).unwrap().sampling.interval_ms, 2000); // ADR-0027: kabul
         let _ = fs::remove_dir_all(&dir);

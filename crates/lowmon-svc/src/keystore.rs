@@ -19,11 +19,9 @@ pub fn load_or_create(path: &Path, owner_sid: Option<&str>) -> io::Result<Master
     getrandom::fill(&mut key).map_err(|e| io::Error::other(e.to_string()))?;
     let blob = dpapi(&key, true)?;
     // create_new: iki süreç aynı anda üretirse biri kaybeder, mevcut anahtar ezilmez
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?
-        .write_all(&blob)?;
+    let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
+    f.write_all(&blob)?;
+    f.sync_all()?; // elektrik kesintisinde kaybolursa bütün kayıtlar okunamaz
     if let Some(sid) = owner_sid {
         security::set_dacl(path, &format!("D:P(A;;FA;;;{sid})"))?;
     }

@@ -298,6 +298,16 @@ fn events_subscription() {
         ..Default::default()
     });
     assert_eq!(hub.lock().alarms, ["disk", "ram"]);
+    // Tray'in kendi alarmı servis listesiyle silinmez; kapatılmışsa geri gelmez
+    hub.push_event(EventItem {
+        name: "Temp.CPU".into(),
+        ..Default::default()
+    });
+    hub.set_alarms(vec!["disk".into()]);
+    assert_eq!(hub.lock().alarms, ["disk", "Temp.CPU"]);
+    hub.dismiss_alarms();
+    hub.set_alarms(Vec::new());
+    assert!(hub.lock().alarms.is_empty());
 }
 
 /// Süreçler (ADR-0009): abonelik tarayıcıyı açar, görünüm sunucuda süzülür/sıralanır, Kill yanıtlanır.

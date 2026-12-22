@@ -109,16 +109,34 @@ pub fn data_dir() -> PathBuf {
 /// Claude Code kimlik dosyaları (ADR-0052): önce varsayılan (`claude_dir`), sonra ek girişler
 /// `%USERPROFILE%\.claude-<ad>\.credentials.json` (ör. `CLAUDE_CONFIG_DIR=...\.claude-work claude` ile).
 pub fn credential_files() -> Vec<PathBuf> {
-    let first = claude_dir().join(".credentials.json");
-    let mut extra: Vec<PathBuf> =
-        std::fs::read_dir(std::env::var_os("USERPROFILE").unwrap_or_default())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
-            .map(|e| e.path().join(".credentials.json"))
-            .filter(|p| p.is_file() && *p != first)
-            .collect();
+    in_claude_dirs(&home(), claude_dir().join(".credentials.json"))
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").unwrap_or_default().into()
+}
+
+/// Claude Code ayar dosyaları. `installing`: yalnız giriş yapılmış klasörler (başka araçların `.claude-*`
+/// klasörüne hook yazılmaz); değilse hepsi (çıkış yapılmış hesapta da eski girdi silinsin).
+pub fn settings_files(installing: bool) -> Vec<PathBuf> {
+    if installing {
+        let logins = credential_files().into_iter();
+        logins.map(|p| p.with_file_name("settings.json")).collect()
+    } else {
+        in_claude_dirs(&home(), claude_dir().join("settings.json"))
+    }
+}
+
+/// `first` (olmasa da) ve `home\.claude-*` klasörlerinde var olan aynı adlı dosyalar.
+fn in_claude_dirs(home: &std::path::Path, first: PathBuf) -> Vec<PathBuf> {
+    let mut extra: Vec<PathBuf> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
+        .map(|e| e.path().join(first.file_name().unwrap_or_default()))
+        .filter(|p| p.is_file() && *p != first)
+        .collect();
     extra.sort();
     extra.insert(0, first);
     extra
@@ -561,6 +579,33 @@ mod worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Yalnız `.claude-*` klasörlerinde gerçekten var olan dosya; giriş dosyası olmayan klasör (başka araç,
+    /// ör. `.claude-mem`) kimlik listesine, dolayısıyla hook kurulumuna girmez.
+    #[test]
+    fn claude_dirs_need_the_file() {
+        let home = std::env::temp_dir().join(format!("lowmon-test-{}-home", std::process::id()));
+        for f in [
+            ".claude-work/.credentials.json",
+            ".claude-work/settings.json",
+            ".claude-mem/settings.json",
+            "other/settings.json",
+        ] {
+            let p = home.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "{}").unwrap();
+        }
+        let first = |name: &str| home.join(".claude").join(name);
+        let of = |name: &str| in_claude_dirs(&home, first(name));
+        let (cred, set) = (".credentials.json", "settings.json");
+        assert_eq!(
+            of(cred),
+            [first(cred), home.join(".claude-work").join(cred)]
+        );
+        let extra = [".claude-mem", ".claude-work"].map(|d| home.join(d).join(set));
+        assert_eq!(of(set), [&[first(set)], &extra[..]].concat());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn config() {

@@ -160,7 +160,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         "PostToolUseFailure" if field("interrupt").is_some() => Hook::Stop,
         "PostToolUseFailure" => Hook::PostToolUseFailure,
         "Notification" => Hook::Notification,
-        "Stop" => Hook::Stop,
+        "Stop" | "Interrupt" => Hook::Stop,
         "StopFailure" => Hook::StopFailure,
         "SubagentStop" => Hook::SubagentStop,
         "SessionEnd" => Hook::SessionEnd,
@@ -426,6 +426,19 @@ impl Activity {
     /// Olayı işler; gösterilecek durum değişmiş olabilir (`current`).
     pub fn apply(&mut self, ev: &Event, now: i64) {
         let pos = self.sessions.iter().position(|s| s.id == ev.session);
+        // Claude'un sorusu yanıt beklerken alt ajanın / paralel aracın olayları durumu silmez
+        if ev.source == Source::Claude
+            && matches!(
+                ev.hook,
+                Hook::PreToolUse | Hook::PostToolUse | Hook::PostToolUseFailure
+            )
+            && !is_question(&ev.tool)
+            && let Some(s) = pos.map(|i| &mut self.sessions[i])
+            && s.label == Label::Question
+        {
+            s.track(ev, now);
+            return;
+        }
         let (kind, label) = match ev.hook {
             Hook::SessionEnd => {
                 if let Some(i) = pos {
@@ -1105,6 +1118,34 @@ mod tests {
         a.apply(&ev("s", Hook::Stop, ""), 12);
         a.apply(&ev("s", Hook::Notification, ""), 13);
         assert_eq!(a.current(), Some((Kind::Done, &Label::Done)));
+    }
+
+    /// Soru, başka araçların olaylarıyla değil yanıtla (ya da Esc / yeni istemle) kapanır.
+    #[test]
+    fn question_survives_other_tools_until_answered() {
+        let mut a = Activity::default();
+        a.apply(&ev("s", Hook::UserPromptSubmit, ""), 1);
+        for end in [
+            "PostToolUse",
+            "PostToolUseFailure",
+            "Interrupt",
+            "UserPromptSubmit",
+        ] {
+            a.apply(&ev("s", Hook::PreToolUse, "AskUserQuestion"), 2);
+            for h in [
+                Hook::PreToolUse,
+                Hook::PostToolUse,
+                Hook::PostToolUseFailure,
+            ] {
+                a.apply(&ev("s", h, "Read"), 3);
+                assert_eq!(a.current(), Some((Kind::Waiting, &Label::Question)));
+            }
+            let json = format!(
+                r#"{{"hook_event_name":"{end}","session_id":"s","tool_name":"AskUserQuestion"}}"#
+            );
+            a.apply(&parse_hook(json.as_bytes()).unwrap(), 4);
+            assert!(!a.any_waiting(), "{end}");
+        }
     }
 
     #[test]

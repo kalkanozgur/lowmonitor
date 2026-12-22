@@ -1,6 +1,6 @@
 //! Pipe `QueryRange` (spek §6.3): `[from, to)` metrikleri, yetki "Herkes".
 //! Top-N dönmez: süreç geçmişi yalnızca admin `Export`'ta.
-use crate::export::segments;
+use crate::export::{read, segments};
 use lowmon_core::{
     codec::{AggKind, BlockDecoder, GapReason, Record, aggregate},
     crypto::{MasterKey, Opener},
@@ -8,7 +8,7 @@ use lowmon_core::{
     proto::{RangeItem, Resolution},
     time::DAY_MS,
 };
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 
 const MINUTE_MS: u64 = 60_000;
 
@@ -25,7 +25,7 @@ pub fn query(
         return Ok(());
     }
     for (day, p) in segments(root, from, to)? {
-        let bytes = fs::read(&p)?;
+        let Some(bytes) = read(&p)? else { continue };
         let mut last = day * DAY_MS;
         if !segment(master, &bytes, from, to, res, &mut last, emit)? {
             // Açık segmentte yarım son blok da buraya düşer; doğrulanmış kısım zaten gitti
@@ -161,6 +161,7 @@ mod tests {
     use super::*;
     use crate::writer::Writer;
     use lowmon_core::time::{day_of, segment_name};
+    use std::fs;
 
     #[test]
     fn raw_minute_and_corruption() {

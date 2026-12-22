@@ -249,7 +249,18 @@ pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
         let Some(ui) = w.upgrade() else { return };
         let old = ST_BASE.with(|b| b.borrow().clone());
         let new = ui.get_st();
-        match settings::save(&old, &new) {
+        // Şu an bağlı olunan portu tray'in kendisi dinler: ona dönüş engellenmez
+        let port = new.port.trim().parse().unwrap_or(0);
+        let saved =
+            if old.port != new.port && port != CLIENT_PORT.get() && settings::port_busy(port) {
+                Err(format!(
+                    "port {port}: {}",
+                    tr("başka bir program kullanıyor", "used by another program")
+                ))
+            } else {
+                settings::save(&old, &new)
+            };
+        match saved {
             Ok(written) if written == [false; 3] => {
                 ui.set_st_error(false);
                 ui.set_st_status(tr("Değişiklik yok", "No changes").into());
