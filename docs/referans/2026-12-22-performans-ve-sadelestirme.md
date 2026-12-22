@@ -84,3 +84,22 @@ Yineleme: test exe'sine `crates/lowmon-taskbar/app.manifest` `mt.exe -outputreso
 Taban release boyutları (bayt): LowMonitor 228.352 · hook 237.056 · net 678.912 · svc 947.712 · tray 1.934.848 · ui 11.886.080 · lwm-dump 347.648.
 Sonrası: tray 1.946.112 (+11.264) · net 677.888 (−1.024) · ui 11.881.984 (−4.096); diğerleri aynı. Boyutta kazanç yok.
 (`cargo build --release --locked --workspace --exclude lowmon-ui`; `cargo build --profile release-ui --locked -p lowmon-ui`)
+
+## 7. İkinci ve üçüncü seri (ADR-0072)
+Uygulanan: içeriksiz bloğun `keep` denetimini bozması düzeltildi (üç üye ve Helium ayrı ayrı buldu) · N1 hızlı simge yolu · N2 tam ekran yoklaması ~1 s · N3 kare için `recolor` · N4 zamanlayıcı 125 ms.
+Reddedilen: N5 kirli dikdörtgen (ölçüldü, kazanç yok) · N6 ipucu karşılaştırması · N7 widget önbelleği.
+
+Ana thread, canlı, 25 s'lik dönüşümlü koşular (bilgisayar kullanımdayken):
+
+| Derleme | Koşu 1 | Koşu 2 |
+|---|---|---|
+| Tur 1 | 3,06 ms/s | 3,38 ms/s |
+| Tur 2 | 2,28 ms/s | 2,13 ms/s |
+
+Yanıp sönme işi (`TIMER_BLINK`) 1,91 → 1,00 ms/s. Mikro-ölçüm, yanıp sönme karesi (2 blok): 4,5 ms → 0,76 → 0,18 ms.
+Baştan sona %80 tahmindir: ilk tur 12,94 → ~3,0 (%77, tüm süreç), ikinci tur ana thread'de ~%32 daha; üç derleme tek seride ölçülmedi.
+
+Kalan: simgeyi basma (`UpdateLayeredWindow`, ~145 µs × 4/s; sabit sistem çağrısı), 2 s'de bir sistem ızgarası çizimi (~0,6 ms/s).
+- `lowvolume-hook` (ayrı depo): 0,05–2,77 ms/s, kullanım sırasında yükseliyor. `WH_MOUSE_LL` her fare olayında uyanır; neden koddan çıkarıldı, fare hareketiyle ayrıca denenmedi.
+- `lowmon-ui` ~0,3 ms/s, eski / yeni farkı küçük (0,31–0,33 → 0,26–0,30).
+- Tray exe 1.949.696 bayt (tabana göre +14.848).

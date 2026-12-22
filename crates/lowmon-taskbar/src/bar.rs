@@ -6,6 +6,7 @@ use crate::{
 use std::cell::OnceCell;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::{
@@ -723,6 +724,9 @@ struct Block {
 /// Blok başına saklanan en çok resim (dalga fazı sayısı kadar)
 const CACHE_MAX: usize = 8;
 
+/// Sahibin 125 ms'lik tikiyle birlikte balon tam ekranın üstünde en çok ~1 s kalır
+const FULLSCREEN_POLL: Duration = Duration::from_millis(875);
+
 /// `place` sırasında bir taskbar'ın ölçüleri ve sıradaki bloğun sağ kenarı.
 struct Dock {
     taskbar: HWND,
@@ -794,11 +798,42 @@ pub struct Bar {
     blocks: Vec<Block>,
     /// Konuşma balonları, `Bubble` sırasıyla
     bubbles: [Balloon; 2],
+    /// Son `place_bubbles` (tam ekran yoklaması, `bubble_track`)
+    polled: Instant,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
     paused: bool,
+}
+
+/// Resmi blok penceresine basar (konum değişmez).
+fn blit(hwnd: HWND, img: &Image) -> bool {
+    let size = SIZE {
+        cx: img.w,
+        cy: img.h,
+    };
+    let src = POINT { x: 0, y: 0 };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    // SAFETY: kendi penceremiz; `img.dc` resim yaşadıkça geçerli, yapılar yerel.
+    unsafe {
+        UpdateLayeredWindow(
+            hwnd,
+            null_mut(),
+            null(),
+            &size,
+            img.dc,
+            &src,
+            0,
+            &blend,
+            ULW_ALPHA,
+        ) != 0
+    }
 }
 
 /// Tam ekran uygulama / sunum var mı (balon oyunun, videonun üstüne çıkmasın).
@@ -845,6 +880,7 @@ impl Bar {
             gdip,
             hooks: Vec::new(),
             bubbles: [Balloon::new(), Balloon::new()],
+            polled: Instant::now(),
             paused: false,
             widget: None,
             blocks: monitors
@@ -873,8 +909,55 @@ impl Bar {
         if b.grid.as_ref() == Some(&grid) && self.alive() {
             return;
         }
+        let swapped = self.swap_icon(block, &grid);
         self.blocks[block].grid = Some(grid);
-        self.place(Some(block));
+        if !swapped {
+            self.place(Some(block));
+        }
+    }
+
+    /// Bloğun yalnız simge rengini / dalga fazını değiştirir; `false`: sahip tam `show` yapmalı.
+    pub fn recolor(&mut self, block: usize, rgb: u32, wave: Option<u8>) -> bool {
+        let Some(mut grid) = self.blocks.get(block).and_then(|b| b.grid.clone()) else {
+            return false;
+        };
+        let Some(icon) = &mut grid.icon else {
+            return false;
+        };
+        (icon.rgb, icon.wave) = (rgb, wave);
+        if self.blocks[block].grid.as_ref() == Some(&grid) {
+            return true;
+        }
+        let done = self.swap_icon(block, &grid);
+        if done {
+            self.blocks[block].grid = Some(grid);
+        }
+        done
+    }
+
+    /// Yalnız simge değiştiyse (yanıp sönme / dalga) hazır resmi basar: yerleşim, widget ve balon sorgusu
+    /// yok. Taskbar kayınca `EV_MOVED` → `layout`. `false`: tam `place` gerekir.
+    fn swap_icon(&self, block: usize, grid: &Grid) -> bool {
+        let b = &self.blocks[block];
+        let same = |o: &Grid| o.rows == grid.rows && o.right == grid.right;
+        if !b.grid.as_ref().is_some_and(same) || !self.alive() || !self.on_top() {
+            return false;
+        }
+        let Some((_, img)) = b.cache.iter().find(|(g, i)| g == grid && i.w == b.w) else {
+            return false;
+        };
+        let _dpi = Pmv2::enter();
+        // SAFETY: alive() ile doğrulanan kendi penceremiz.
+        unsafe { IsWindowVisible(b.hwnd) != 0 && blit(b.hwnd, img) }
+    }
+
+    /// Gösterilen blokların üstünde taskbar'ın XAML penceresi yok (içeriksiz blok öne alınmaz, sayılmaz).
+    fn on_top(&self) -> bool {
+        self.blocks.iter().filter(|b| b.grid.is_some()).all(|b| {
+            // SAFETY: geçersiz tutamaçta null döner.
+            let above = unsafe { GetWindow(b.hwnd, GW_HWNDPREV) };
+            above.is_null() || self.blocks.iter().any(|o| o.hwnd == above)
+        })
     }
 
     pub fn hide(&mut self, block: usize) {
@@ -924,7 +1007,11 @@ impl Bar {
 
     /// İmleç "çalışıyor" balonuna girdi / çıktıysa `true`: sahip `hover_step` zamanlayıcısını kurar. Bu
     /// balon fareyi geçirir, fare olayı gelmez; sahip kendi tikinde çağırır.
+    /// Tam ekran uygulama da burada, saniyede bir yoklanır (yanıp sönme karesi balona bakmaz).
     pub fn bubble_track(&mut self) -> bool {
+        if self.bubble_visible() && self.polled.elapsed() >= FULLSCREEN_POLL {
+            self.place_bubbles();
+        }
         let b = &mut self.bubbles[Bubble::Working as usize];
         if b.content.is_none() {
             return false;
@@ -981,6 +1068,7 @@ impl Bar {
     /// İki balonu yerleştirir: "çalışıyor" bloğun üstünde, dikkat balonu kendi
     /// bloğunun üstünde, "çalışıyor"la çakışırsa onun da üstünde (ADR-0070).
     fn place_bubbles(&mut self) {
+        self.polled = Instant::now();
         let full = OnceCell::new(); // ~0,1 ms: iki balon için en çok bir sorgu
         self.place_bubble(Bubble::Working, (0, 0, 0), &full);
         let w = &self.bubbles[Bubble::Working as usize];
@@ -1140,13 +1228,7 @@ impl Bar {
         }
         // Tek blok değiştiyse yeri aynı kalanlara dokunulmaz (her `SetWindowPos` ~0,3 ms, explorer'ı da
         // çalıştırır). Üstümüze taskbar'ın XAML penceresi çıktıysa hepsi yeniden öne alınır.
-        let ours: Vec<HWND> = self.blocks.iter().map(|b| b.hwnd).collect();
-        let keep = only.is_some()
-            && ours.iter().all(|&h| {
-                // SAFETY: alive() ile doğrulanan kendi pencerelerimiz.
-                let above = unsafe { GetWindow(h, GW_HWNDPREV) };
-                above.is_null() || ours.contains(&above)
-            });
+        let keep = only.is_some() && self.on_top();
         let mut docks: Vec<Dock> = Vec::new();
         for i in 0..self.blocks.len() {
             let (tb, notify) = (self.blocks[i].taskbar, self.blocks[i].notify);
@@ -1184,7 +1266,7 @@ impl Bar {
                             b.cache
                                 .retain(|(g, i)| g.rows == grid.rows && i.h == dock.ch);
                             if b.cache.len() >= CACHE_MAX {
-                                b.cache.clear();
+                                b.cache.remove(0);
                             }
                             let Some(img) = draw(grid, dock.ch, dock.dpi, &self.cfg, &mut b.cols)
                             else {
@@ -1195,28 +1277,7 @@ impl Bar {
                         }
                     };
                     let img = &b.cache[k].1;
-                    let size = SIZE {
-                        cx: img.w,
-                        cy: img.h,
-                    };
-                    let src = POINT { x: 0, y: 0 };
-                    let blend = BLENDFUNCTION {
-                        BlendOp: AC_SRC_OVER as u8,
-                        BlendFlags: 0,
-                        SourceConstantAlpha: 255,
-                        AlphaFormat: AC_SRC_ALPHA as u8,
-                    };
-                    UpdateLayeredWindow(
-                        b.hwnd,
-                        null_mut(),
-                        null(),
-                        &size,
-                        img.dc,
-                        &src,
-                        0,
-                        &blend,
-                        ULW_ALPHA,
-                    );
+                    blit(b.hwnd, img);
                     b.w = img.w;
                 }
                 let x = dock.right - b.w;

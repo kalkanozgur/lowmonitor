@@ -28,8 +28,11 @@ pub const WM_HOOK: u32 = WM_APP + 10;
 pub const TIMER: usize = 0xA1;
 /// "Çalışıyor"da Claude simgesini yanıp söndürür (ADR-0051); yalnız o durumda kurulu
 pub const TIMER_BLINK: usize = 0xA3;
-const BLINK_STEP_MS: u32 = 66;
+/// En kısa renk kademesi ~160 ms, dalga / balon karesi 250 ms: 125 ms hiçbirini atlamaz (ADR-0072)
+const BLINK_STEP_MS: u32 = 125;
 const BLINK_PERIOD_MS: i64 = 2000;
+/// Yanıp sönerken tam `render` aralığı
+const RENDER_EVERY_MS: i64 = 2000;
 /// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur (2 s) başına 8 çizim (her tikte değil).
 const BLINK_LEVELS: f32 = 4.0;
 /// Antigravity 4-renk dalgası: tur (2 s) başına 8 faz = 4 çizim/s (Claude bütçesiyle aynı).
@@ -101,6 +104,8 @@ thread_local! {
     /// Mevcut `BAR` içindeki AI blok sayısı (`side` modunda dinamik Gemini havuzları değişince bar yenilenir)
     static BAR_SLOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Son çizilen yanıp sönme kademesi / dalga fazı: değişmeyen tikte çizim atlanır
+    /// Son tam `render`: (an ms, açık tema); arada kareler yalnız simgeyi boyar (`recolor`)
+    static RENDERED: std::cell::Cell<(i64, bool)> = const { std::cell::Cell::new((0, false)) };
     static BLINK_LAST: std::cell::Cell<Option<(Option<u32>, Option<u8>)>> = const { std::cell::Cell::new(None) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -572,6 +577,29 @@ fn sync_blink() {
     }
 }
 
+/// Etkinliği olan blokların yalnız simgesini boyar; biri hazır değilse `false` (tam `render` gerekir).
+fn recolor(light: bool) -> bool {
+    let slots = PROVIDERS.with_borrow(|p| slots_of(p));
+    let accounts = LABELS.with_borrow(|l| !l.is_empty());
+    let shown: Vec<_> = match MODE.get() {
+        AiMode::Side => slots.into_iter().enumerate().collect(),
+        AiMode::Rotate if slots.is_empty() => return true,
+        AiMode::Rotate => vec![(0, slots[ROT.get() % slots.len()])],
+    };
+    BAR.with_borrow_mut(|b| {
+        let Some(b) = b else { return true };
+        shown.into_iter().all(|(k, (p, i))| {
+            let (rgb, wave) = match p {
+                Provider::Claude if accounts => (account_rgb(i, light), None),
+                Provider::Claude => (activity_rgb(light), None),
+                Provider::Gemini => ag_activity(light),
+                Provider::Codex => (None, None),
+            };
+            rgb.is_none_or(|rgb| b.recolor(BLOCK + k, rgb, wave))
+        })
+    })
+}
+
 /// `TIMER_BLINK`: Claude rengi ya da Antigravity dalga fazı değiştiyse yeniden çizer (≤ 4 çizim/s, ADR-0051/0066).
 pub fn blink_tick() {
     use lowmon_ai::activity::Source;
@@ -586,7 +614,11 @@ pub fn blink_tick() {
     let c = c_work.then(|| blink(color(Level::Normal, false), now_ms));
     let w = ag_work.then(|| wave_phase(now_ms));
     if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
-        render();
+        let (at, light) = RENDERED.get();
+        // Tam tur sürer: Codex / Gemini okuması ve süre metinleri `render`'da
+        if !(0..RENDER_EVERY_MS).contains(&(now_ms - at)) || !recolor(light) {
+            render();
+        }
     }
     // Balonun üzerine gelince saydamlaşma (ADR-0069)
     if BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::bubble_track)) {
@@ -815,6 +847,7 @@ pub fn render() {
                 return;
             }
             let light = lowmon_taskbar::light_theme();
+            RENDERED.set((lowmon_ai::fetch::now_ms(), light));
             // Her Claude bloğu kendi hesabının oturumlarıyla yanar (balon gösterilenin bloğundan, `bubble_block`)
             let grid = |(p, i): (Provider, usize)| match p {
                 Provider::Claude if LABELS.with_borrow(|l| !l.is_empty()) => {
@@ -1888,14 +1921,17 @@ mod tests {
         assert_eq!(blink(0xFFFFFF, -1000), 0xFFB74D);
         let mid = blink(0xFFFFFF, 500); // yarı yolda
         assert!((0xB7..0xFF).contains(&((mid >> 8) & 0xFF)), "{mid:06X}");
-        // kademeli: 66 ms tikle 2 s'lik turda en çok 5 renk, 8 değişim (30 tik değil)
-        let tones: Vec<u32> = (0..2000).step_by(66).map(|t| blink(0xFFFFFF, t)).collect();
+        // kademeli: 2 s'lik turda en çok 5 renk, 8 değişim (30 tik değil)
+        let tones: Vec<u32> = (0..2000)
+            .step_by(BLINK_STEP_MS as usize)
+            .map(|t| blink(0xFFFFFF, t))
+            .collect();
         let changes = tones.windows(2).filter(|w| w[0] != w[1]).count();
         let mut distinct = tones.clone();
         distinct.sort_unstable();
         distinct.dedup();
         assert!(
-            distinct.len() <= 5 && changes <= 8,
+            distinct.len() == 5 && changes <= 8,
             "{distinct:06X?} {changes}"
         );
     }

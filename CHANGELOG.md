@@ -11,9 +11,13 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ### Değişti
 - AI balonu başlığı worktree'nin rastgele adı yerine gerçek proje adı; projesiz oturumda oturum başlığı (ADR-0071)
 - AI balonu ikiye ayrıldı (ADR-0070): "çalışıyor" ile bekliyor / hata / bitti ayrı balonlarda, ikincisi hep tıklanabilir; çakışırlarsa üst üste dizilir. Başka bir oturum çalışırken biten oturumun balonu artık gizlenmiyor
+- Claude çalışırken tray CPU kullanımı dörtte üçten fazla azaldı: yanıp sönmede yalnız simge güncellenir, yeri değişmeyen bloklara dokunulmaz (ADR-0072)
+- "Çalışıyor" balonu tam ekran uygulamanın üstünden ≤ ~1 s'de kalkar (ADR-0072)
 - `lowmon-hook` plan adımlarını (`plan`, `step`) ve Antigravity `arg_keys` alanını iletir; tray hook iletisi sınırı 2048 → 4096 bayt
 
 ### Düzeltildi
+- "Çalışıyor" balonu solmuyor, solma zamanı güncelleme denetimini tetikliyor ya da iptal ediyordu (aynı zamanlayıcı kimliği)
+- Arayüzde servis ayarını yeniden yükleme, servis reddetse de başarılı görünüyordu
 - Disk dolunca yazılamayan blok atılıyor, o günün sonraki kayıtları okunamaz oluyordu; blok artık bekletilip yeniden yazılır
 - Gün dönümünde yeni günün dosyası önceden varsa (yarım oluşturma, saat düzeltmesi) servis yeniden başlayana kadar kayıt duruyordu
 - Uyku, duraklama ya da dolu disk UTC gün dönümünü (TSİ 03:00) aşınca boşluk kaydı yazılmıyor, alarm süreleri sıfırlanmıyordu
