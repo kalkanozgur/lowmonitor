@@ -145,7 +145,13 @@ impl ModelUse {
 
 /// `add` ile ada göre toplar; büyükten küçüğe (toplam token).
 pub fn merge_models<'a>(parts: impl IntoIterator<Item = &'a ModelUse>) -> Vec<ModelUse> {
-    let mut out: Vec<ModelUse> = Vec::new();
+    let mut out = Vec::new();
+    add_models(&mut out, parts);
+    out
+}
+
+/// `merge_models`, var olan listeye (kopyasız: döküm okunurken istek başına çağrılır).
+fn add_models<'a>(out: &mut Vec<ModelUse>, parts: impl IntoIterator<Item = &'a ModelUse>) {
     for m in parts {
         match out.iter_mut().find(|o| o.model == m.model) {
             Some(o) => o.add(m),
@@ -153,7 +159,6 @@ pub fn merge_models<'a>(parts: impl IntoIterator<Item = &'a ModelUse>) -> Vec<Mo
         }
     }
     out.sort_by(|a, b| b.total().total_cmp(&a.total()));
-    out
 }
 
 /// Zaman kovası (`BUCKET_SEC`): model başına efektif token (grafik + hız).
@@ -169,7 +174,13 @@ pub const BUCKET_SEC: i64 = 600;
 
 /// (kova, model) toplar; zamana göre artan.
 pub fn merge_spend<'a>(parts: impl IntoIterator<Item = &'a Spend>) -> Vec<Spend> {
-    let mut out: Vec<Spend> = Vec::new();
+    let mut out = Vec::new();
+    add_spend(&mut out, parts);
+    out
+}
+
+/// `merge_spend`, var olan listeye (kopyasız).
+fn add_spend<'a>(out: &mut Vec<Spend>, parts: impl IntoIterator<Item = &'a Spend>) {
     for p in parts {
         match out.iter_mut().find(|o| o.at == p.at && o.model == p.model) {
             Some(o) => o.effective += p.effective,
@@ -177,7 +188,6 @@ pub fn merge_spend<'a>(parts: impl IntoIterator<Item = &'a Spend>) -> Vec<Spend>
         }
     }
     out.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.model.cmp(&b.model)));
-    out
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -451,21 +461,23 @@ impl Analyzer {
             && !p.model.is_empty()
             && !p.model.starts_with('<')
         {
-            self.meta.spend = merge_spend(self.meta.spend.iter().chain([&Spend {
+            let s = Spend {
                 at: ts - ts.rem_euclid(BUCKET_SEC),
                 model: p.model.clone(),
                 effective: eff_in + eff_out,
-            }]));
+            };
+            add_spend(&mut self.meta.spend, [&s]);
         }
         if !p.model.is_empty() && !p.model.starts_with('<') {
-            self.meta.models = merge_models(self.meta.models.iter().chain([&ModelUse {
+            let m = ModelUse {
                 model: p.model,
                 requests: 1,
                 input: p.input,
                 cache_read: p.cache_read,
                 cache_write: p.cache_write,
                 output: p.output,
-            }]));
+            };
+            add_models(&mut self.meta.models, [&m]);
         }
     }
 
@@ -474,8 +486,8 @@ impl Analyzer {
         let g = self.group_index(SUBAGENTS);
         self.cost[g] += sub.total_effective;
         self.meta.total_effective += sub.total_effective;
-        self.meta.models = merge_models(self.meta.models.iter().chain(&sub.models));
-        self.meta.spend = merge_spend(self.meta.spend.iter().chain(&sub.spend));
+        add_models(&mut self.meta.models, &sub.models);
+        add_spend(&mut self.meta.spend, &sub.spend);
     }
 
     pub fn finish(mut self) -> Session {

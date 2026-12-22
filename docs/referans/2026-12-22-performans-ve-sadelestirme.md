@@ -1,0 +1,74 @@
+# Performans, tekrar ve şişkinlik analizi — 2026-12-22
+
+Kapsam: tüm workspace (`f55aa9e`), 27.450 satır üretim + 8.191 satır test kodu (Rust).
+Yöntem: çalışan süreçlerin salt okunur ölçümü, mikro-ölçüm (`cargo test --release -p lowmon-taskbar cost -- --ignored --nocapture`), kopya blok taraması (≥ 7 aynı satır), elle okuma.
+
+## 1. Taban ölçüm (canlı, Claude "çalışıyor", arayüz açık)
+| Süreç | CPU | Private | Spek kaydı |
+|---|---|---|---|
+| `lowmon-tray` (geliştirme derlemesi, 23 thread) | **8,33 ms/s** (60 s) | **14,4 MB** | ~1,7 ms/s, ~9,3 MB |
+| `lowmon-ui` | 2,34 ms/s | 9,1 MB | ~2,3 ms/s, ~7 MB |
+| `lowmon-svc` | okunamadı (yetki) | 3,1 MB | < %0,05, < 3 MB |
+
+Tray'in toplam CPU'sunun ~%66'sı tek thread'de (20,05 / 30,2 s); UI thread'i olduğu koddan çıkarıldı. Rakam süreç ömrünün toplamıdır, 60 s'lik ölçümün değil.
+
+## 2. Darboğaz adayları
+Mikro-ölçüm (96 dpi, µs/çağrı): `draw` (AI bloğu) 295 · `draw_bubble` 654 · `fullscreen()` 107 · `widget_possible()` 31 · `light_theme()` 19 · font ailesi + font 11.
+
+| # | Yer | Bulgu |
+|---|---|---|
+| D1 | `lowmon-taskbar/bar.rs` `place` / `draw` | Yanıp sönmede yalnız simge rengi değişir, ama metin ölçümü ve bütün blok yeniden çizilir (≈ 4 / s × blok) |
+| D2 | `bar.rs` `place` | Tek blok değişince **bütün** bloklara `SetWindowPos` + `ShowWindow` (explorer'ın alt pencereleri: süreçler arası), genişlik aynı kalsa da |
+| D3 | `bar.rs` `place_bubble` | Her `place` sonunda görünen balon başına bir `fullscreen()` (≤ 2 × 107 µs), konum değişmese de |
+| D4 | `tray/ai.rs` `blink_tick` | 66 ms'de bir uyanma (15 / s); her birinde tema kayıt defterinden okunur (19 µs) |
+| D5 | `tray/ai.rs` `render` | Her karede `State` ve Gemini grupları kopyalanır, `slots_of` birkaç kez hesaplanır |
+| D6 | `tray/main.rs` `notify` | 2 s'de bir simge yeniden üretilir ve `Shell_NotifyIconW` çağrılır, simge ve ipucu aynı kalsa da |
+
+## 3. Tekrar eden kod
+| # | Yer | Not |
+|---|---|---|
+| T1 | `bar.rs` 343 ↔ 577, 279 ↔ 542, 367 ↔ 473, 495 ↔ 686 | `draw` ile `draw_bubble` arasında DIB / GDI+ kurulumu (~50 satır) |
+| T2 | `wide()` 6 kopya | `lowmon-ai`, `-core`, `-sensors`, `-svc`, `-taskbar`, `lowmon-launch` |
+| T3 | `deck/lowmon.rs` `session` / `query_events` / `query_history` | Hello + sorgu + Ack döngüsü |
+| T4 | `svc/main.rs` 275 ↔ 335 | `collect_loop` çağrısı |
+| T5 | `reg_dword` 2 kopya | `taskbar` / `tray/diag.rs` (`now_ms` tekrar değil, konsey düzeltti) |
+
+Kopya oranı düşük (> 10 satırlık yalnız 2 üretim çifti).
+
+## 4. Şişkinlik
+Büyük dosyalar: `ui/main.rs` 2541, `tray/ai.rs` 2136, `deck/lib.rs` 2058, `tray/main.rs` 1676, `taskbar/bar.rs` 1337 satır. Boyut tek başına bölme gerekçesi değildir.
+Exe (kurulu v1.6.1): `lowmon-ui` 11,68 MB, `lowmon-tray` 1,81 MB, `lowmon-svc` 851 KB (hedef < 500 KB), `lowmon-net` 583 KB.
+
+## 5. Konsey (Opus 5.6 × 2, Sonnet 5.6, Gemini Helium)
+25 madde oylandı; yalnız 4/4 evet alan 17'si uygulandı.
+
+**Asıl darboğaz:** çizim değil, D2. Yanıp sönme karesinde 8 `SetWindowPos` ≈ 2,6 ms (karenin ~%65'i).
+
+| Alan | Uygulanan |
+|---|---|
+| Taskbar | M3 blok resmi önbelleği (≤ 8) · M4 yeri değişmeyen bloğa `SetWindowPos` yok · M5 `fullscreen()` yerleşim başına ≤ 1 · M9 solma / üzerine gelmede yalnız saydamlık |
+| Tray | M1 zamanlayıcı kimliği çakışması · M7 yanıp sönmede tema okunmaz · M8 gereksiz ayıklama yok · M10 aynı simge yeniden üretilmez · M14 pipe açma `OpenOptions` |
+| AI / deck / net | M20 toplama yerinde · M16 ölü `chart_path` silindi · M11 telefon adı kopyası · M24 süreç satırı kopyası yok · M14 |
+| Arayüz | M2 servis yanıtı sırası · M17 Canlı grafikleri yalnız sekme açıkken · M18 Canlı turu kotaları yeniden kurmaz · M21 `ai.toml` bir kez okunur |
+
+**Bulunan gerçek hatalar**
+- H1: `TIMER_UPDATE` ile `TIMER_FADE` aynı kimlikteydi (0xA4): balon solmuyor, onun yerine güncelleme denetimi tetikleniyor ya da iptal oluyordu.
+- H2: `reload_service` selamlaşma yanıtını (Hello Ack) komut sonucu sanıyordu; reddedilen yeniden yükleme başarılı görünüyordu.
+
+Reddedilen: M6 tam ekran sonucunu 250 ms saklama, M12 DIB yardımcısı, M13 sorgu birleştirme, M15 kota tablosu, M19 Codex önbelleği, M22, M23, M25.
+
+## 6. Öncesi / sonrası
+Mikro-ölçüm, release, 2 koşu, ekran dışı sahte taskbar:
+
+| Kare | Önce duvar / CPU (µs) | Sonra duvar / CPU (µs) | Duvar |
+|---|---|---|---|
+| Yanıp sönme (2 blok) | 4450–4619 / 3906–3984 | 757 / 273–352 | ~6× hızlı |
+| Üzerine gelme | 1113–1136 / 898–977 | 278–305 / 0–78 | ~3,9× hızlı |
+| Kayan yazı | 1010–1043 / 859–938 | 1119–1204 / 938–1055 | kazanç yok (~%13 yavaş; gürültü mü, bilinmiyor) |
+
+CPU sayacı 15,6 ms adımlıdır, küçük değerler kabadır. Canlı tray'de ölçülmedi: 8,33 ms/s'nin kaça indiği bilinmiyor.
+
+Yineleme: test exe'sine `crates/lowmon-taskbar/app.manifest` `mt.exe -outputresource:<exe>;1` ile gömülür (yoksa katmanlı alt pencere açılmaz), sonra `<exe> cost --ignored --nocapture`.
+
+Taban release boyutları (bayt): LowMonitor 228.352 · hook 237.056 · net 678.912 · svc 947.712 · tray 1.934.848 · ui 11.886.080 · lwm-dump 347.648. Sonrası ölçülmedi.
+(`cargo build --release --locked --workspace --exclude lowmon-ui`; `cargo build --profile release-ui --locked -p lowmon-ui`)

@@ -321,7 +321,10 @@ fn procs_init(ui: &MainWindow, offset: i64) {
         procs_sync(&ui);
         drop_hidden(&ui, t);
         if t == 0 {
-            render_range(&ui, 0..LIVE_SLOTS); // Canlı gizliyken çizim atlanır
+            // Canlı gizliyken yalnız örnek biriktirilir
+            live_lines(now_ms() / 1000);
+            live_cards(&ui, offset);
+            render_range(&ui, 0..LIVE_SLOTS);
         }
         if t == 2 {
             hist_query(&ui, offset); // her açılışta güncel veri (hazır aralıkta bitiş = şimdi)
@@ -1595,7 +1598,9 @@ fn show_metrics(ui: &MainWindow, m: &Metrics, offset: i64) {
         });
     }
     graphs(ui, m, now_ms() / 1000);
-    live_cards(ui, offset);
+    if ui.get_tab() == 0 {
+        live_cards(ui, offset);
+    }
 }
 
 /// Canlı'nın 5 dakikasını servis kaydından ister (tek sorgu, 1 s'lik kovalar).
@@ -1643,11 +1648,10 @@ fn live_filled() {
 /// Canlı kartları: 0 CPU, 1 GPU, 2 RAM, 3 disk, 4 ağ (Geçmiş'in ilk 5 kartıyla aynı sıra).
 const LIVE_SLOTS: usize = 5;
 
-/// Örneği geçmişe ekler, 5 grafiği günceller (Metrics başına bir kez, ≈ 1 Hz).
+/// Örneği geçmişe ekler, Canlı görünürse 5 grafiği günceller (Metrics başına bir kez, ≈ 1 Hz).
 fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
     let sens = LAST_SENS.get().unwrap_or_default();
-    HIST.with(|h| {
-        let h = &mut h.borrow_mut().0;
+    HIST.with_borrow_mut(|(h, _)| {
         h.push(Sample {
             ts_s: now_s,
             cpu: m.cpu,
@@ -1660,7 +1664,18 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
             gpu_pct: sens.gpu_pct,
             gpu_c: sens.gpu_c,
             disk_c: sens.disk_c,
-        });
+        })
+    });
+    if ui.get_tab() == 0 {
+        live_lines(now_s);
+        render_range(ui, 0..LIVE_SLOTS);
+    }
+    bump_hover(ui);
+}
+
+/// Geçmişten 5 Canlı grafiğinin çizgileri.
+fn live_lines(now_s: u64) {
+    HIST.with_borrow(|(h, _)| {
         let (disk, net) = live_scales(h);
         type F = fn(&Sample, f32) -> Option<f32>;
         // (yuva, seri rengi, dolgu, değer); `f32` = yuvanın ölçeği. Renk 2 = sıcaklık, ekseni 0..100 °C
@@ -1689,10 +1704,6 @@ fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
             }
         });
     });
-    if ui.get_tab() == 0 {
-        render_range(ui, 0..LIVE_SLOTS);
-    }
-    bump_hover(ui);
 }
 
 /// Disk ve ağ ölçeği (KB/s): iki çizgi ortak ölçekte, penceredeki en büyük, 1-2-5 yuvarlama.

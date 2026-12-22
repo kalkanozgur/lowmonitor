@@ -53,6 +53,9 @@ const ERROR_NOT_SUPPORTED: i32 = 50;
 #[derive(Default)]
 pub struct Hub {
     inner: Mutex<HubInner>,
+    /// Bağlı telefonların adları (`phone_name`): tray UI thread'i, soket yazımı (≤ 2 s) süren `inner`'i
+    /// beklemesin. `changed` günceller; kilit sırası `inner` → `phones`.
+    phones: Mutex<Option<String>>,
     /// Bağlı telefon değişince çağrılır (tray ikonu). Kilit dışında çağrılır.
     pub on_client: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Bağlı telefon metriklere abone mi (lowmon thread bunu bekler).
@@ -147,11 +150,7 @@ struct HubInner {
 
 /// İstemcinin görünümüne göre ilk `PROCS_MAX` süreç.
 fn procs_frame(rows: &[procs::Row], sort: procs::SortBy, filter: &str) -> S2C {
-    let mut v: Vec<procs::Row> = rows
-        .iter()
-        .filter(|r| procs::matches(r, filter))
-        .cloned()
-        .collect();
+    let mut v: Vec<&procs::Row> = rows.iter().filter(|r| procs::matches(r, filter)).collect();
     let total = v.len().min(u16::MAX as usize) as u16;
     procs::sort_rows(&mut v, sort);
     S2C::Procs {
@@ -205,7 +204,10 @@ impl Hub {
         let g = self.lock();
         let want = g.clients.iter().any(|c| c.metrics || c.events);
         let want_procs = g.clients.iter().any(|c| c.procs);
-        drop(g);
+        let names: Vec<&str> = g.phones().map(|c| c.name.as_str()).collect();
+        *self.phones.lock().unwrap_or_else(|e| e.into_inner()) =
+            (!names.is_empty()).then(|| names.join(", "));
+        drop(g); // ad kilit altında yazılır: eşzamanlı iki `changed` eskisini bırakmasın
         self.want.set(want);
         self.want_procs.set(want_procs);
         if let Some(f) = self.on_client.get() {
@@ -383,8 +385,10 @@ impl Hub {
 
     /// Tray için: bağlı telefonların adları `", "` ile (LAN yuvası; PC arayüzü sayılmaz).
     pub fn phone_name(&self) -> Option<String> {
-        let names: Vec<String> = self.lock().phones().map(|c| c.name.clone()).collect();
-        (!names.is_empty()).then(|| names.join(", "))
+        self.phones
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn push(&self, msg: S2C) {

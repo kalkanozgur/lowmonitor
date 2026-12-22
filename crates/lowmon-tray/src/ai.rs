@@ -100,7 +100,7 @@ thread_local! {
     static CODEX: RefCell<(i64, State)> = RefCell::new((0, State::default()));
     /// Mevcut `BAR` içindeki AI blok sayısı (`side` modunda dinamik Gemini havuzları değişince bar yenilenir)
     static BAR_SLOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Son çizilen yanıp sönme rengi / dalga fazı: değişmeyen tikte çizim atlanır
+    /// Son çizilen yanıp sönme kademesi / dalga fazı: değişmeyen tikte çizim atlanır
     static BLINK_LAST: std::cell::Cell<Option<(Option<u32>, Option<u8>)>> = const { std::cell::Cell::new(None) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -582,7 +582,8 @@ pub fn blink_tick() {
         )
     });
     let now_ms = lowmon_ai::fetch::now_ms();
-    let c = c_work.then(|| blink(color(Level::Normal, lowmon_taskbar::light_theme()), now_ms));
+    // Kademe yeter: tema (kayıt defteri) her tikte okunmaz, değişimi `DEFER_THEME` çizer
+    let c = c_work.then(|| blink(color(Level::Normal, false), now_ms));
     let w = ag_work.then(|| wave_phase(now_ms));
     if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
         render();
@@ -779,7 +780,7 @@ fn recreate_bar(blocks: usize) {
 /// 30 s'lik turda da çağrılır: süresi dolan etkinlik kayıtları burada düşer (kayıt yoksa iş yok).
 pub fn render() {
     let now = now();
-    if ACTIVITY.with_borrow(|a| !a.is_empty()) {
+    if ACTIVITY.with_borrow(|a| a.has_stale(now)) {
         activity_changed(|a| {
             a.prune(now);
         });

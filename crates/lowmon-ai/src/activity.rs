@@ -339,7 +339,21 @@ struct Session {
     agents: Vec<Agent>,
 }
 
+impl Agent {
+    fn stale(&self, now: i64) -> bool {
+        now - self.since >= WORKING_STALE_SEC
+    }
+}
+
 impl Session {
+    fn stale(&self, now: i64) -> bool {
+        match self.kind {
+            Kind::Done | Kind::Error => false,
+            Kind::Working => now - self.at >= WORKING_STALE_SEC,
+            Kind::Waiting => now - self.at >= WAITING_STALE_SEC,
+        }
+    }
+
     /// Plan adımı, son araç (ADR-0067) ve alt ajan takibi (ADR-0068 Faz 1).
     /// `advance` metin taşımaz: liste burada tutulur.
     fn track(&mut self, ev: &Event, now: i64) {
@@ -499,20 +513,23 @@ impl Activity {
         }
     }
 
+    /// `prune` bir şey düşürür mü (kopyasız ön denetim: gösterge saniyede birkaç kez çizilir).
+    pub fn has_stale(&self, now: i64) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| s.stale(now) || s.agents.iter().any(|a| a.stale(now)))
+    }
+
     /// Bayatları düşürür ("çalışıyor" 10 dk, "bekliyor" 60 dk). "Bitti" / "hata" süreyle düşmez
     /// (ADR-0051): sonraki olay, `SessionEnd` ya da balona tık (`dismiss_shown`). Bir şey düştüyse `true`.
     pub fn prune(&mut self, now: i64) -> bool {
         let before = self.sessions.len();
         let mut changed = false;
         self.sessions.retain_mut(|s| {
-            let keep = match s.kind {
-                Kind::Done | Kind::Error => true,
-                Kind::Working => now - s.at < WORKING_STALE_SEC,
-                Kind::Waiting => now - s.at < WAITING_STALE_SEC,
-            };
+            let keep = !s.stale(now);
             if keep {
                 let n = s.agents.len();
-                s.agents.retain(|a| now - a.since < WORKING_STALE_SEC);
+                s.agents.retain(|a| !a.stale(now));
                 changed |= s.agents.len() != n;
             }
             keep
@@ -723,6 +740,7 @@ mod tests {
             &ev("s1", Hook::UserPromptSubmit, ""),
             200 + WORKING_STALE_SEC - 10,
         );
+        assert!(a.has_stale(200 + WORKING_STALE_SEC));
         assert!(a.prune(200 + WORKING_STALE_SEC));
         assert!(a.shown_agents().is_empty());
     }
@@ -1179,8 +1197,11 @@ mod tests {
         a.apply(&ev("q", Hook::UserPromptSubmit, ""), 0);
         a.apply(&ev("q", Hook::Notification, ""), 0);
         // çöken oturum: 10 dk sonra "çalışıyor" düşer, "bekliyor" 60 dk yaşar
+        assert!(!a.has_stale(WORKING_STALE_SEC - 1));
         assert!(!a.prune(WORKING_STALE_SEC - 1));
+        assert!(a.has_stale(WORKING_STALE_SEC));
         assert!(a.prune(WORKING_STALE_SEC));
+        assert!(!a.has_stale(WORKING_STALE_SEC));
         assert_eq!(a.current(), Some((Kind::Waiting, &Label::Input)));
         assert!(a.prune(WAITING_STALE_SEC));
         assert!(a.is_empty());

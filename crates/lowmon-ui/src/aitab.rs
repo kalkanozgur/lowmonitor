@@ -21,7 +21,10 @@ thread_local! {
     static COLORS: RefCell<lowmon_ai::usage::Colors> = RefCell::new(Default::default());
     /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
     static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
-    static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// Süren kurulum: `Some(kotalar dahil mi)`
+    static BUSY: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Kotasız kurulum sürerken istenen yenileme (yerel saat farkı); bitince çalışır
+    static AGAIN: Cell<Option<i64>> = const { Cell::new(None) };
     /// Canlı bandı için son rapor kurulumu (Unix s)
     static LIVE_AT: Cell<i64> = const { Cell::new(0) };
     /// Son çizilen grafik aralığı (unix s); hover bunu kullanır.
@@ -82,7 +85,10 @@ fn rename(label: &str, name: &str) -> Result<(), String> {
 pub fn refresh(ui: &MainWindow, offset: i64) {
     ui.global::<Ai>()
         .set_status(tr("Yükleniyor…", "Loading…").into());
-    build(ui, move |ui| render(ui, offset));
+    if BUSY.get() == Some(false) {
+        return AGAIN.set(Some(offset));
+    }
+    build(ui, true, move |ui| render(ui, offset));
 }
 
 /// Canlı sekmesi: en fazla 2 dakikada bir raporu arka planda yeniden kurar (önbellekli; yalnız değişen
@@ -94,37 +100,46 @@ pub fn poll_live(ui: &MainWindow, done: fn(&MainWindow)) {
         return;
     }
     LIVE_AT.set(now);
-    build(ui, done);
+    build(ui, false, done);
 }
 
-fn build(ui: &MainWindow, then: impl FnOnce(&MainWindow) + Send + 'static) {
-    if BUSY.replace(true) {
+/// `quotas`: Antigravity (RPC, yedekte `agy` süreci) ve Codex de okunsun; Canlı bandı ikisini de göstermez.
+fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 'static) {
+    if BUSY.get().is_some() {
         return;
     }
+    BUSY.set(Some(quotas));
     let w = ui.as_weak();
     std::thread::spawn(move || {
         // ai.toml bozuksa tray zaten hata gösterir; rapor varsayılanla çıkar.
         let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
         // Antigravity RPC rapora paralel (yerel sunucu yanıtsızsa süreler toplanmasın)
-        let quotas = {
+        let groups = quotas.then(|| {
             let r = cfg.refresh_sec;
             std::thread::spawn(move || lowmon_ai::antigravity::fetch_groups(r).unwrap_or_default())
-        };
+        });
         let d = report::build(
             &lowmon_ai::report_paths(&cfg),
             cfg.report_sessions,
             unix_now(),
         );
-        let codex =
-            lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
-        let q = quotas.join().unwrap_or_default();
+        let q = groups.map(|g| {
+            let codex =
+                lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
+            (g.join().unwrap_or_default(), codex)
+        });
         let _ = w.upgrade_in_event_loop(move |ui| {
-            BUSY.set(false);
+            BUSY.set(None);
             DATA.set(Some(d));
-            QUOTAS.set(q);
-            CODEX.set(codex);
+            if let Some((groups, codex)) = q {
+                QUOTAS.set(groups);
+                CODEX.set(codex);
+            }
             COLORS.set(cfg.colors);
             then(&ui);
+            if let Some(offset) = AGAIN.take() {
+                refresh(&ui, offset);
+            }
         });
     });
 }
@@ -395,13 +410,14 @@ fn chart(
 /// varsa yalnız onun oturumlarıyla veri kopyası döner. Eşlemesi olmayan (eski) oturumlar "bilinmiyor".
 fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
     let g = ui.global::<Ai>();
-    let on = lowmon_ai::Config::load(&lowmon_ai::config_path()).is_ok_and(|c| c.all_accounts);
+    let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path());
+    let on = cfg.as_ref().is_ok_and(|c| c.all_accounts);
     let map = if on {
         lowmon_ai::session_accounts()
     } else {
         Default::default()
     };
-    let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
+    let cfg = cfg.unwrap_or_default();
     let label = |s: &Session| map.get(&s.session_id).map_or("?", String::as_str);
     let mut names: Vec<&str> = d.sessions.iter().map(label).collect();
     names.sort_unstable();
