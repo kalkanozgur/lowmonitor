@@ -1,0 +1,374 @@
+//! Etkinlik renkleri, yanıp sönme ve konuşma balonu (ADR-0051, ADR-0066, ADR-0067, ADR-0070, ADR-0072).
+use super::*;
+
+/// "Çalışıyor"da Claude simgesini yanıp söndürür (ADR-0051); yalnız o durumda kurulu
+pub const TIMER_BLINK: usize = 0xA3;
+/// En kısa renk kademesi ~160 ms, dalga / balon karesi 250 ms: 125 ms hiçbirini atlamaz (ADR-0072)
+pub(super) const BLINK_STEP_MS: u32 = 125;
+const BLINK_PERIOD_MS: i64 = 2000;
+/// Yanıp sönerken tam `render` aralığı
+const RENDER_EVERY_MS: i64 = 2000;
+/// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur (2 s) başına 8 çizim (her tikte değil).
+const BLINK_LEVELS: f32 = 4.0;
+/// Antigravity 4-renk dalgası: tur (2 s) başına 8 faz = 4 çizim/s (Claude bütçesiyle aynı).
+const WAVE_STEPS: i64 = 8;
+/// Balonu `FADE_AFTER_MS` sonra soldurur (yalnız "çalışıyor", ADR-0051), sonra `FADE_STEP_MS` adımlarla
+pub const TIMER_FADE: usize = 0xA4;
+/// Balonun üzerine gelme geçişi (~200 ms); yalnız geçiş sürerken kurulu (ADR-0069)
+pub const TIMER_HOVER: usize = 0xA6;
+const HOVER_STEP_MS: u32 = 15;
+const FADE_AFTER_MS: u32 = 10_000;
+const FADE_STEP_MS: u32 = 30;
+
+/// Claude simgesinin etkinlik rengi (ADR-0051); etkinlik yoksa `None` (veri durumu rengi kalır).
+pub(super) fn activity_rgb(light: bool) -> Option<u32> {
+    let kind = ACTIVITY.with_borrow(|a| a.kinds().map(|(k, _)| k).min())?;
+    Some(kind_rgb(kind, light))
+}
+
+pub(super) fn wave_phase(now_ms: i64) -> u8 {
+    ((now_ms.rem_euclid(BLINK_PERIOD_MS) * WAVE_STEPS) / BLINK_PERIOD_MS) as u8
+}
+
+/// Antigravity etkinlik rengi / dalga fazı (ADR-0066): çalışırken 4-renk dalgası (4 Hz),
+/// bekliyor/hata/bitti sabit uyarı rengi.
+pub(super) fn ag_activity(light: bool) -> (Option<u32>, Option<u8>) {
+    use lowmon_ai::activity::{Kind, Source};
+    let Some(kind) =
+        ACTIVITY.with_borrow(|a| a.kinds_for(Source::Antigravity).map(|(k, _)| k).min())
+    else {
+        return (None, None);
+    };
+    if kind == Kind::Working {
+        (
+            Some(color(Level::Normal, light)),
+            Some(wave_phase(lowmon_ai::fetch::now_ms())),
+        )
+    } else {
+        (Some(kind_rgb(kind, light)), None)
+    }
+}
+
+/// Hesabın (giriş sırası) etkinlik rengi: her blok kendi oturumlarıyla yanar, hepsi aynı anda yanıp
+/// söner (kullanıcı, 2026-12-13). Hesabı bilinmeyen oturum ilk bloğun.
+pub(super) fn account_rgb(i: usize, light: bool) -> Option<u32> {
+    let kind = ACTIVITY.with_borrow(|a| {
+        a.kinds()
+            .filter(|(_, org)| account_of(org).unwrap_or(0) == i)
+            .map(|(k, _)| k)
+            .min()
+    })?;
+    Some(kind_rgb(kind, light))
+}
+
+fn kind_rgb(kind: lowmon_ai::activity::Kind, light: bool) -> u32 {
+    use lowmon_ai::activity::Kind;
+    match kind {
+        Kind::Waiting => color(Level::Warn, light),
+        Kind::Error => color(Level::Critical, light),
+        Kind::Done => done_rgb(light),
+        Kind::Working => blink(color(Level::Normal, light), lowmon_ai::fetch::now_ms()),
+    }
+}
+
+/// "Bitti" yeşili: simge ve balon kenarı (ADR-0051).
+fn done_rgb(light: bool) -> u32 {
+    if light { 0x2E7D32 } else { 0x66BB6A }
+}
+
+/// Metin rengi ↔ sarı `#FFB74D`, `sin²` ile `BLINK_LEVELS` kademede, `BLINK_PERIOD_MS` tur; zaman tabanlı
+/// (zamanlayıcı kayması rengi bozmaz). Kademe: aynı renk art arda gelir, `blink_tick` çizimi atlar.
+pub(super) fn blink(base: u32, now_ms: i64) -> u32 {
+    const YELLOW: u32 = 0xFFB74D;
+    let t = now_ms.rem_euclid(BLINK_PERIOD_MS) as f32 / BLINK_PERIOD_MS as f32;
+    let k = ((std::f32::consts::PI * t).sin().powi(2) * BLINK_LEVELS).round() / BLINK_LEVELS;
+    let ch = |s: u32| {
+        let (a, b) = (((base >> s) & 0xFF) as f32, ((YELLOW >> s) & 0xFF) as f32);
+        ((a + (b - a) * k).round() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Yanıp sönme zamanlayıcısı yalnız Claude ya da Antigravity "çalışıyor" ve ilgili blok görünürken kurulu.
+pub(super) fn sync_blink() {
+    use lowmon_ai::activity::Source;
+    let (c_work, ag_work) = ACTIVITY.with_borrow(|a| {
+        (
+            a.has_working(Source::Claude),
+            a.has_working(Source::Antigravity),
+        )
+    });
+    let visible = |target| {
+        SHOW.get()
+            && PROVIDERS.with_borrow(|p| {
+                let s = slots_of(p);
+                match MODE.get() {
+                    AiMode::Side => p.contains(&target),
+                    AiMode::Rotate => !s.is_empty() && s[ROT.get() % s.len()].0 == target,
+                }
+            })
+    };
+    let active = (c_work && visible(Provider::Claude)) || (ag_work && visible(Provider::Gemini));
+    let owner = OWNER.get() as HWND;
+    // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
+    unsafe {
+        if active {
+            SetTimer(owner, TIMER_BLINK, BLINK_STEP_MS, None);
+        } else {
+            KillTimer(owner, TIMER_BLINK);
+        }
+    }
+}
+
+/// Etkinliği olan blokların yalnız simgesini boyar; biri hazır değilse `false` (tam `render` gerekir).
+pub(super) fn recolor(light: bool) -> bool {
+    let slots = PROVIDERS.with_borrow(|p| slots_of(p));
+    let accounts = LABELS.with_borrow(|l| !l.is_empty());
+    let shown: Vec<_> = match MODE.get() {
+        AiMode::Side => slots.into_iter().enumerate().collect(),
+        AiMode::Rotate if slots.is_empty() => return true,
+        AiMode::Rotate => vec![(0, slots[ROT.get() % slots.len()])],
+    };
+    BAR.with_borrow_mut(|b| {
+        let Some(b) = b else { return true };
+        shown.into_iter().all(|(k, (p, i))| {
+            let (rgb, wave) = match p {
+                Provider::Claude if accounts => (account_rgb(i, light), None),
+                Provider::Claude => (activity_rgb(light), None),
+                Provider::Gemini => ag_activity(light),
+                Provider::Codex => (None, None),
+            };
+            rgb.is_none_or(|rgb| b.recolor(BLOCK + k, rgb, wave))
+        })
+    })
+}
+
+/// `TIMER_BLINK`: Claude rengi ya da Antigravity dalga fazı değiştiyse yeniden çizer (≤ 4 çizim/s, ADR-0051/0066).
+pub fn blink_tick() {
+    use lowmon_ai::activity::Source;
+    let (c_work, ag_work) = ACTIVITY.with_borrow(|a| {
+        (
+            a.has_working(Source::Claude),
+            a.has_working(Source::Antigravity),
+        )
+    });
+    let now_ms = lowmon_ai::fetch::now_ms();
+    // Kademe yeter: tema (kayıt defteri) her tikte okunmaz, değişimi `DEFER_THEME` çizer
+    let c = c_work.then(|| blink(color(Level::Normal, false), now_ms));
+    let w = ag_work.then(|| wave_phase(now_ms));
+    if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
+        let (at, light) = RENDERED.get();
+        // Tam tur sürer: Codex / Gemini okuması ve süre metinleri `render`'da
+        if !(0..RENDER_EVERY_MS).contains(&(now_ms - at)) || !recolor(light) {
+            render();
+        }
+    }
+    // Balonun üzerine gelince saydamlaşma (ADR-0069)
+    if BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::bubble_track)) {
+        // SAFETY: kendi penceremiz.
+        unsafe { SetTimer(OWNER.get() as HWND, TIMER_HOVER, HOVER_STEP_MS, None) };
+    }
+    // Ayrıntılı balon karesi (ADR-0067): kare değiştiyse balon yeniden yazılır (metin aynıysa çizim yok)
+    let (t0, frame, more) = ANIM.get();
+    if VERBOSE.get() && more && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame {
+        show_activity();
+    }
+}
+
+/// Claude girdi bekliyor (izin istemi / soru): deck'e alarm olayı → telefon alarm bandı + perde, LM UI bandı.
+/// shortcut: servis olay deposuna yazılmaz (sıcaklık alarmı gibi, `sys.rs` `push_temp`).
+pub(super) fn input_alarm(raise: bool) {
+    let Some(h) = crate::DECK_HUB.get() else {
+        return;
+    };
+    h.push_event(lowmon_deck::EventItem {
+        ts_ms: now() as u64 * 1000,
+        kind: if raise { 0 } else { 1 },
+        name: "Claude.Input".into(),
+        value: 0,
+    });
+}
+
+/// Balon metni, değişim denetimi için: ayrıntılı görünümde animasyonsuz sabit metin (ADR-0067).
+pub(super) fn bubble_key(
+    a: &lowmon_ai::activity::Activity,
+) -> Option<(lowmon_ai::activity::Kind, String)> {
+    if VERBOSE.get() {
+        a.verbose_lines(text::lang(), None).map(|(k, t, _)| (k, t))
+    } else {
+        a.lines(text::lang())
+    }
+}
+
+/// "Çalışıyor" balonunun metni. Ayrıntılı görünümde plan adımı değişince animasyon baştan başlar; kare
+/// `TIMER_BLINK` tikinde ilerler (≤ 4 çizim/s, ADR-0067).
+fn working_text() -> Option<(lowmon_ai::activity::Kind, String)> {
+    use lowmon_ai::activity::FRAME_MS;
+    let a = ACTIVITY.with_borrow(|a| a.split(true));
+    if !VERBOSE.get() {
+        return a.lines(text::lang());
+    }
+    let now_ms = lowmon_ai::fetch::now_ms();
+    let step = a.shown_step().map(|(i, n, t)| (i, n, t.to_owned()));
+    let mut t0 = ANIM.get().0;
+    if STEP_SEEN.with_borrow(|s| *s != step) {
+        STEP_SEEN.set(step);
+        t0 = now_ms;
+    }
+    let frame = ((now_ms - t0).max(0) / FRAME_MS) as u32;
+    let Some((kind, t, more)) = a.verbose_lines(text::lang(), Some(frame)) else {
+        ANIM.set((t0, 0, false));
+        return None;
+    };
+    ANIM.set((t0, frame, more));
+    Some((kind, t))
+}
+
+/// Güncel etkinliği AI bloğunun üstündeki iki balona yazar (etkinlik yoksa / `[ai] bubble = false` → gizler):
+/// altta çalışan oturum, üstte bekliyor / hata / bitti (ADR-0070).
+pub(super) fn show_activity() {
+    use lowmon_ai::activity::Kind;
+    let on = BUBBLE.get();
+    let working = working_text().filter(|_| on);
+    let alert = ACTIVITY
+        .with_borrow(|a| bubble_key(&a.split(false)))
+        .filter(|_| on);
+    // Çalışıyor 10 s sonra solar (ayrıntılı görünümde solmaz: adım görünür kalsın, ADR-0067);
+    // bekliyor, bitti, hata tıklanana dek kalır (ADR-0060)
+    let fade = (!VERBOSE.get() && working.is_some()).then_some(FADE_AFTER_MS);
+    // kayan yazıda balon daralmaz; adım değişince (kare 0) serbest kalır
+    let (_, frame, more) = ANIM.get();
+    let hold = VERBOSE.get() && more && frame > 0;
+    let light = lowmon_taskbar::light_theme();
+    // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
+    let edge = matches!(alert, Some((Kind::Done, _))).then(|| done_rgb(light));
+    let line = |(kind, text)| Line {
+        text,
+        rgb: color(
+            match kind {
+                Kind::Working | Kind::Done => Level::Normal,
+                Kind::Waiting => Level::Warn,
+                Kind::Error => Level::Critical,
+            },
+            light,
+        ),
+    };
+    let (working, alert) = (working.map(line), alert.map(line));
+    let letters = [true, false].map(bubble_letter);
+    BAR.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            b.bubble_hold(hold);
+            b.bubble(
+                Bubble::Working,
+                bubble_block(true),
+                working,
+                None,
+                letters[0],
+            );
+            b.bubble(Bubble::Alert, bubble_block(false), alert, edge, letters[1]);
+        }
+    });
+    sync_blink();
+    let owner = OWNER.get() as HWND;
+    // SAFETY: kendi penceremiz; aynı kimlikle yeniden kurmak süreyi baştan başlatır.
+    unsafe {
+        if let Some(ms) = fade {
+            SetTimer(owner, TIMER_FADE, ms, None);
+        } else {
+            KillTimer(owner, TIMER_FADE);
+        }
+    }
+}
+
+/// Hook kurulumundan sonra deneme balonu (issue #101); `FADE_AFTER_MS` sonra solar.
+/// Balon kapalıysa ya da AI bloğu gizliyse `false`.
+pub(super) fn test_bubble() -> bool {
+    if !BUBBLE.get() || !SHOW.get() {
+        return false;
+    }
+    if ACTIVITY.with_borrow(|a| !a.is_empty()) {
+        return true; // balonda gerçek etkinlik var (bekleyen oturum olabilir); üstüne yazılmaz
+    }
+    let line = Line {
+        text: tr(
+            "LowMonitor\nHook'lar kuruldu\nClaude Code'u yeniden başlatın",
+            "LowMonitor\nHooks installed\nRestart Claude Code",
+        )
+        .into(),
+        rgb: color(Level::Normal, lowmon_taskbar::light_theme()),
+    };
+    BAR.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            b.bubble(Bubble::Working, bubble_block(true), Some(line), None, None);
+        }
+    });
+    // SAFETY: kendi penceremiz.
+    unsafe { SetTimer(OWNER.get() as HWND, TIMER_FADE, FADE_AFTER_MS, None) };
+    true
+}
+
+/// `TIMER_FADE`: ilk tetiklemede adım aralığına geçer, her adımda balonu biraz daha soldurur.
+pub fn fade_tick(hwnd: HWND) {
+    let more = BAR.with_borrow_mut(|b| b.as_mut().is_some_and(|b| b.fade_bubble(32)));
+    // SAFETY: kendi zamanlayıcımız.
+    unsafe {
+        if more {
+            SetTimer(hwnd, TIMER_FADE, FADE_STEP_MS, None);
+        } else {
+            KillTimer(hwnd, TIMER_FADE);
+        }
+    }
+}
+
+/// `TIMER_HOVER`: geçişin bir karesi; bitince zamanlayıcı kalkar.
+pub fn hover_tick(hwnd: HWND) {
+    if !BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::hover_step)) {
+        // SAFETY: kendi zamanlayıcımız.
+        unsafe { KillTimer(hwnd, TIMER_HOVER) };
+    }
+}
+
+/// Tema değişti: balon rengi / zemini yeniden çizilir.
+pub fn theme_changed() {
+    BAR.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            b.bubble(Bubble::Working, BLOCK, None, None, None);
+            b.bubble(Bubble::Alert, BLOCK, None, None, None);
+        }
+    });
+    show_activity();
+}
+
+/// Balonun köşesindeki hesap harfi: yalnız birden çok Claude hesabı gösterilirken ve hesap biliniyorsa.
+fn bubble_letter(working: bool) -> Option<char> {
+    let a = ACTIVITY.with_borrow(|a| a.split(working));
+    if a.shown_source() != Some(lowmon_ai::activity::Source::Claude) {
+        return None;
+    }
+    let i = account_of(a.shown_org()?)?;
+    let label = LABELS.with_borrow(|l| l.get(i).cloned())?;
+    AI.with_borrow(|ai| ai.as_ref().map(|(cfg, _)| account_letter(cfg, &label)))
+}
+
+/// Balonun çıktığı blok (`working`: hangi balon): yan yana görünümde kaynağa göre (Antigravity ise ilk
+/// Gemini bloğu, Claude ise gösterilen oturumun hesap bloğu).
+pub(super) fn bubble_block(working: bool) -> usize {
+    if MODE.get() != AiMode::Side {
+        return BLOCK;
+    }
+    let a = ACTIVITY.with_borrow(|a| a.split(working));
+    let want = if a.shown_source() == Some(lowmon_ai::activity::Source::Antigravity) {
+        (Provider::Gemini, 0)
+    } else {
+        (
+            Provider::Claude,
+            a.shown_org().and_then(account_of).unwrap_or(0),
+        )
+    };
+    BLOCK
+        + PROVIDERS
+            .with_borrow(|p| slots_of(p))
+            .iter()
+            .position(|&s| s == want)
+            .unwrap_or(0)
+}

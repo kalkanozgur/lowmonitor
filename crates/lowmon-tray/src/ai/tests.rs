@@ -1,0 +1,259 @@
+use super::*;
+
+#[test]
+fn blink_is_smooth_and_time_based() {
+    assert_eq!(blink(0xFFFFFF, 0), 0xFFFFFF);
+    assert_eq!(blink(0xFFFFFF, 1000), 0xFFB74D);
+    assert_eq!(blink(0xFFFFFF, 2000), 0xFFFFFF);
+    assert_eq!(blink(0xFFFFFF, -1000), 0xFFB74D);
+    let mid = blink(0xFFFFFF, 500); // yarı yolda
+    assert!((0xB7..0xFF).contains(&((mid >> 8) & 0xFF)), "{mid:06X}");
+    // kademeli: 2 s'lik turda en çok 5 renk, 8 değişim (30 tik değil)
+    let tones: Vec<u32> = (0..2000)
+        .step_by(BLINK_STEP_MS as usize)
+        .map(|t| blink(0xFFFFFF, t))
+        .collect();
+    let changes = tones.windows(2).filter(|w| w[0] != w[1]).count();
+    let mut distinct = tones.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(
+        distinct.len() == 5 && changes <= 8,
+        "{distinct:06X?} {changes}"
+    );
+}
+
+#[test]
+fn colors() {
+    assert_eq!(color(Level::Normal, false), 0xFFFFFF);
+    assert_eq!(color(Level::Normal, true), 0x1A1A1A);
+    assert_eq!(color(Level::Critical, true), 0xE5484D);
+    assert_eq!(color(Level::Dim, false), 0x9A9A9A);
+}
+
+#[test]
+fn empty_is_dim() {
+    let s = lowmon_ai::api::Snapshot::default();
+    let cfg = Config::default();
+    assert_eq!(
+        usage::levels(&s, 0, &cfg.colors, true),
+        (Level::Dim, Level::Dim)
+    );
+    assert_eq!(text::lines(&s, 0, text::Lang::En), ["S —", "W —"]);
+}
+
+#[test]
+fn short_line() {
+    use lowmon_ai::api::{Snapshot, Window};
+    let w = |u| {
+        Some(Window {
+            utilization: u,
+            resets_at: None,
+        })
+    };
+    let s = Snapshot {
+        five_hour: w(33.4),
+        seven_day: w(68.0),
+        ..Default::default()
+    };
+    assert_eq!(short_of(&s, text::Lang::Tr).as_deref(), Some("%33/%68"));
+    let s = Snapshot {
+        five_hour: None,
+        ..s
+    };
+    assert_eq!(short_of(&s, text::Lang::En).as_deref(), Some("–/68%"));
+    assert_eq!(short_of(&Snapshot::default(), text::Lang::Tr), None);
+}
+
+#[test]
+fn account_blocks_and_badge() {
+    let cfg = Config::default();
+    let acc = |l: &str| lowmon_ai::Account {
+        label: l.into(),
+        ..Default::default()
+    };
+    let st = State {
+        accounts: vec![acc("claude"), acc("work")],
+        ..Default::default()
+    };
+    LABELS.set(vec!["claude".into(), "work".into()]);
+    let mut cfg = cfg;
+    cfg.account_names.insert("work".into(), "İş".into());
+    let g = account_grid(&st, 1, &cfg, 0, false, None);
+    assert_eq!(g.icon.and_then(|i| i.badge), Some('i'));
+    assert_eq!(
+        slots_of(&[Provider::Claude, Provider::Codex]),
+        vec![
+            (Provider::Claude, 0),
+            (Provider::Claude, 1),
+            (Provider::Codex, 0)
+        ]
+    );
+    assert_eq!(account_lines(&st)[1], "work · —");
+    LABELS.set(Vec::new());
+}
+
+#[test]
+fn session_in_other_desktop_profile() {
+    let root = std::env::temp_dir().join(format!("lowmon-test-prof-{}", std::process::id()));
+    let d = root.join("Claude-personal/claude-code-sessions/u/org");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("local_a.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.join("Claude/claude-code-sessions/u/org")).unwrap();
+    std::fs::write(
+        root.join("Claude/claude-code-sessions/u/org/local_b.json"),
+        "{}",
+    )
+    .unwrap();
+    assert_eq!(
+        other_profile(&root, "local_a"),
+        Some(root.join("Claude-personal"))
+    );
+    assert_eq!(other_profile(&root, "local_b"), None); // varsayılan profil
+    assert_eq!(other_profile(&root, "local_c"), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn session_in_msix_package_profile() {
+    let root = std::env::temp_dir().join(format!("lowmon-test-msix-{}", std::process::id()));
+    let appdata = root.join("AppData/Roaming");
+    let msix = root.join("LocalAppData/Packages/Claude_x/LocalCache/Roaming");
+    let d = msix.join("Claude-personal/claude-code-sessions/a/b");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("local_msix.json"), "{}").unwrap();
+    assert_eq!(
+        other_profile(&msix, "local_msix"),
+        Some(msix.join("Claude-personal"))
+    );
+    // `--user-data-dir` yalnız klasör adını kullanır: %APPDATA%\Claude-personal
+    let found = other_profile(&msix, "local_msix").unwrap();
+    assert_eq!(
+        appdata.join(found.file_name().unwrap()),
+        appdata.join("Claude-personal")
+    );
+    assert_eq!(other_profile(&msix, "local_yok"), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn every_account_block_blinks_together() {
+    use lowmon_ai::activity::{Event, Hook};
+    let ev = |session: &str, org: &str| Event {
+        source: lowmon_ai::activity::Source::Claude,
+        session: session.into(),
+        hook: Hook::UserPromptSubmit,
+        tool: String::new(),
+        project: String::new(),
+        detail: String::new(),
+        window: 0,
+        host: String::new(),
+        org: org.into(),
+        plan: None,
+        step: None,
+        arg_keys: String::new(),
+        tool_use_id: String::new(),
+    };
+    LABELS.set(vec!["personal".into(), "work".into()]);
+    ORG_LABELS.set([("o-work".to_string(), "work".to_string())].into());
+    ACTIVITY.with_borrow_mut(|a| {
+        a.apply(&ev("p", ""), 10);
+        a.apply(&ev("w", "o-work"), 11);
+    });
+    // İkisi de çalışıyor: ikisi de yanar (kademe zamana bağlı, `blink`)
+    assert!(account_rgb(0, false).is_some());
+    assert!(account_rgb(1, false).is_some());
+    ACTIVITY.set(Default::default());
+    assert_eq!(account_rgb(1, false), None);
+    LABELS.set(Vec::new());
+    ORG_LABELS.set(Default::default());
+}
+
+#[test]
+fn usage_for_deck() {
+    use lowmon_ai::api::Snapshot;
+    let cfg = Config::default();
+    let now = 1_000_000;
+    let mut st = State {
+        snapshot: Some(Snapshot {
+            five_hour: Some(Window {
+                utilization: 33.44,
+                resets_at: Some(now + 4 * 3600),
+            }),
+            seven_day: Some(Window {
+                utilization: 95.0,
+                resets_at: None,
+            }),
+            ..Default::default()
+        }),
+        fetched_at: now - 10,
+        source: "OAuth",
+        active: true,
+        ..Default::default()
+    };
+    let u = usage_of(&st, &cfg, now).unwrap();
+    let s = u.session.unwrap();
+    assert_eq!(
+        (s.pct, s.resets_at, s.level),
+        (334, now as u64 + 4 * 3600, 1)
+    ); // beklenen %20 → tempo önde
+    let w = u.week.unwrap();
+    assert_eq!((w.pct, w.resets_at, w.level), (950, 0, 2));
+    assert!(!u.stale && u.error.is_empty() && u.source == "OAuth");
+    st.active = false;
+    assert!(usage_of(&st, &cfg, now).unwrap().stale);
+    st.snapshot = None;
+    assert_eq!(usage_of(&st, &cfg, now), None);
+}
+
+#[test]
+fn status_line() {
+    let mut st = State::default();
+    assert_eq!(status(&st, 100, None), "Claude kapalı · sorgu yok");
+    st.active = true;
+    assert_eq!(status(&st, 100, None), "Sorgulanıyor…");
+    st.fetched_at = 1000;
+    st.source = "OAuth";
+    assert_eq!(status(&st, 1130, None), "OAuth · 2 dk önce");
+    st.active = false;
+    assert_eq!(status(&st, 1000, None), "OAuth · 0 dk önce · Claude kapalı");
+    st.error = "x".repeat(100);
+    assert_eq!(status(&st, 1000, None).chars().count(), 80);
+    assert!(status(&st, 0, Some("ai.toml: bozuk")).starts_with("Ayar hatası"));
+}
+
+#[test]
+fn login_hint() {
+    assert!(hint("OAuth: token süresi dolmuş").is_some());
+    assert!(hint("OAuth yenileme: HTTP 400 | Web: sessionKey kayıtlı değil").is_some());
+    assert!(hint("OAuth: HTTP 503").is_none());
+    assert!(hint("").is_none());
+}
+
+#[test]
+fn filters_antigravity_pools() {
+    use lowmon_ai::antigravity::QuotaGroup;
+    let mk = |name: &str| QuotaGroup {
+        name: name.into(),
+        ..Default::default()
+    };
+    let all = || vec![mk("Gemini"), mk("Claude and GPT")];
+    assert_eq!(filter_gemini_groups(all(), true, true).len(), 2);
+    let g = filter_gemini_groups(all(), true, false);
+    assert_eq!(g.len(), 1);
+    assert_eq!(g[0].name, "Gemini");
+    let c = filter_gemini_groups(all(), false, true);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].name, "Claude and GPT");
+    assert_eq!(filter_gemini_groups(all(), false, false).len(), 2);
+}
+
+#[test]
+fn wave_phase_steps() {
+    assert_eq!(wave_phase(0), 0);
+    assert_eq!(wave_phase(250), 1);
+    assert_eq!(wave_phase(1000), 4);
+    assert_eq!(wave_phase(1750), 7);
+    assert_eq!(wave_phase(2000), 0);
+    assert_eq!(wave_phase(-250), 7);
+}

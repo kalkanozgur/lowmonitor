@@ -1,0 +1,199 @@
+//! Gösterge / balon tıklaması: ilgili oturumu bulur ve öne getirir (ADR-0048, ADR-0053, ADR-0060).
+use super::*;
+use lowmon_taskbar::{EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT};
+
+/// Gösterge tıklamasında çağıranın yapacağı iş.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Click {
+    None,
+    /// sağ tık → tray menüsü
+    Menu,
+    /// AI bloğuna sol tık → `lowmon-ui` AI sekmesi (rapor)
+    Report,
+    /// sistem ızgarasına sol tık → `lowmon-ui` Canlı sekmesi
+    Live,
+}
+
+/// Taskbar olayı; `block` = tıklanan blok (`EV_MOVED`'da anlamsız).
+pub fn on_bar(ev: usize, block: usize) -> Click {
+    match ev {
+        EV_MOVED => {
+            BAR.with_borrow_mut(|b| b.as_mut().map(Bar::layout));
+            Click::None
+        }
+        EV_LEFT if block == crate::sys::BLOCK => Click::Live,
+        EV_BUBBLE => {
+            focus_shown();
+            Click::None
+        }
+        // Balon görünürken AI bloğuna tık da oturuma götürür (ADR-0053; çalışırken balon tıklanamaz)
+        EV_LEFT
+            if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible)) && {
+                let a = clicked();
+                a.shown_window().is_some() || a.shown_host().is_some()
+            } =>
+        {
+            focus_shown();
+            Click::None
+        }
+        EV_LEFT => Click::Report,
+        EV_RIGHT => Click::Menu,
+        _ => Click::None,
+    }
+}
+
+/// Tıkın hedefi: dikkat balonundaki oturum, yoksa çalışan (AI bloğuna tık, ADR-0070).
+fn clicked() -> lowmon_ai::activity::Activity {
+    ACTIVITY.with_borrow(|a| {
+        let alert = a.split(false);
+        if alert.is_empty() {
+            a.split(true)
+        } else {
+            alert
+        }
+    })
+}
+
+/// Balona (ya da balon görünürken AI bloğuna) tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
+/// "hata" ise kayıt da silinir (ADR-0051). Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse
+/// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
+fn focus_shown() {
+    focus_window();
+    open_host_session();
+    activity_changed(|a| {
+        a.dismiss_shown();
+    });
+}
+
+/// Claude masaüstü oturumuysa o oturumu açar: `claude://code/continue?session=local_…` (ADR-0051 eki).
+/// Kimlik `activity::parse_hook`'ta biçimce denetlendi (URL'ye ek parametre giremez).
+// shortcut: belgelenmemiş masaüstü derin bağlantısı; uygulama yolu değiştirirse yalnız pencere öne gelir.
+fn open_host_session() {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let Some(host) = clicked().shown_host().map(String::from) else {
+        return;
+    };
+    let url = format!("claude://code/continue?session={host}");
+    // `claude://` hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`) oturumu
+    // orada yok, yeni oturum açılıyordu. Bağlantı o profilin çalışan örneğine argümanla verilir (kullanıcı
+    // elle doğruladı, 2026-12-13). shortcut: yalnız MSIX kurulumunun `claude-desktop.exe` takma adı.
+    let appdata = env_path("APPDATA");
+    let found = appdata
+        .as_deref()
+        .and_then(|d| other_profile(d, &host))
+        .or_else(|| msix_roots().find_map(|d| other_profile(&d, &host)));
+    let (file, params) = match (appdata.as_deref(), found) {
+        (Some(appdata), Some(dir)) => {
+            let Some(exe) = env_path("LOCALAPPDATA")
+                .map(|d| d.join(r"Microsoft\WindowsApps\claude-desktop.exe"))
+                .filter(|p| p.is_file())
+            else {
+                return; // yalnız pencere öne gelir
+            };
+            // Yalnız klasör adı: çalışan Claude örneği `%APPDATA%\<ad>` ile başlatıldı;
+            // MSIX bu yolu LocalCache'e yönlendirir.
+            let Some(profile) = dir.file_name() else {
+                return;
+            };
+            let params = format!(
+                "--user-data-dir=\"{}\" {url}",
+                appdata.join(profile).display()
+            );
+            (exe.to_string_lossy().into_owned(), Some(params))
+        }
+        _ => (url, None),
+    };
+    let params = params.map(|p| crate::wide(&p));
+    // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.
+    let r = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            crate::wide("open").as_ptr(),
+            crate::wide(&file).as_ptr(),
+            params.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (r as isize) <= 32 {
+        log(&format!("claude:// açılamadı ({})", r as isize));
+    }
+}
+
+fn env_path(k: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(k).map(Into::into)
+}
+
+/// Klasörün içindekiler; okunamazsa boş.
+fn dirs(p: std::path::PathBuf) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(p)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+}
+
+fn named(p: &std::path::Path, f: impl Fn(&str) -> bool) -> bool {
+    p.file_name().is_some_and(|n| f(&n.to_string_lossy()))
+}
+
+/// MSIX kurulumu: paket klasörü `Claude_<id>` sabitlenmez, `Claude_` önekiyle taranır;
+/// oturumlar `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude-<ad>` altında.
+fn msix_roots() -> impl Iterator<Item = std::path::PathBuf> {
+    env_path("LOCALAPPDATA")
+        .into_iter()
+        .flat_map(|d| dirs(d.join("Packages")))
+        .filter(|p| named(p, |n| n.starts_with("Claude_")))
+        .map(|p| p.join(r"LocalCache\Roaming"))
+}
+
+/// Profildeki oturum kaydı: `claude-code-sessions\*\*\<host>.json`.
+fn session_record(profile: std::path::PathBuf, host: &str) -> Option<std::path::PathBuf> {
+    let file = format!("{host}.json");
+    dirs(profile.join("claude-code-sessions"))
+        .flat_map(dirs)
+        .map(|p| p.join(&file))
+        .find(|p| p.is_file())
+}
+
+/// Oturumun ek Claude masaüstü profili (`<appdata>\Claude-*`).
+pub(super) fn other_profile(appdata: &std::path::Path, host: &str) -> Option<std::path::PathBuf> {
+    dirs(appdata.to_path_buf())
+        .filter(|p| named(p, |n| n.starts_with("Claude-")))
+        .find(|p| session_record(p.clone(), host).is_some())
+}
+
+/// Masaüstü oturumunun balon başlığı (ADR-0071); kayıt varsayılan ya da ek profilde aranır.
+// shortcut: belgelenmemiş kayıt biçimi; değişirse balon klasör adına döner.
+pub(super) fn session_title(host: &str) -> Option<String> {
+    let data = env_path("LOCALAPPDATA").map(|d| d.join("Claude-Data"));
+    let file = env_path("APPDATA")
+        .into_iter()
+        .chain(msix_roots())
+        .flat_map(dirs)
+        .filter(|p| named(p, |n| n == "Claude" || n.starts_with("Claude-")))
+        .chain(data.into_iter().flat_map(dirs))
+        .find_map(|p| session_record(p, host))?;
+    lowmon_ai::activity::record_title(&std::fs::read(file).ok()?)
+}
+
+fn focus_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    let Some(w) = clicked().shown_window() else {
+        return;
+    };
+    let w = w as HWND;
+    // SAFETY: tutamaç dışarıdan geldi; IsWindow ile doğrulanır, yalnız pencere durumu çağrıları.
+    unsafe {
+        if IsWindow(w) == 0 || IsWindowVisible(w) == 0 {
+            log("balon tıklaması: oturum penceresi yok");
+            return;
+        }
+        if IsIconic(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        }
+        SetForegroundWindow(w);
+    }
+}
