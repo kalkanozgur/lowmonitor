@@ -25,7 +25,7 @@ pub const EV_LEFT: usize = 1;
 pub const EV_RIGHT: usize = 2;
 /// Taskbar / bildirim alanı yer değiştirdi → `Bar::layout`
 pub const EV_MOVED: usize = 3;
-/// Tıklanabilir balona sol tık (`Bar::bubble_clickable`)
+/// Dikkat balonuna sol tık (`Bubble::Alert`)
 pub const EV_BUBBLE: usize = 4;
 
 /// Bir hücre: metin + renk.
@@ -185,6 +185,25 @@ impl BubbleAgents {
             Self::Steps => "steps",
             Self::Count => "count",
         }
+    }
+}
+
+/// İki konuşma balonu (ADR-0070).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bubble {
+    /// Altta: fareyi geçirir, üzerine gelince saydamlaşır
+    Working,
+    /// Üstte: bekliyor / hata / bitti; tıklanır (`EV_BUBBLE`)
+    Alert,
+}
+
+/// Dikkat balonunun yukarı kayması: alttaki balonla yatayda çakışıyorsa onun yüksekliği, yoksa 0. Bir kez
+/// kalkınca alttaki gizlenene dek inmez; alttaki metin oynadıkça tıklanacak balon zıplamasın.
+pub fn lift(prev: i32, working_h: i32, overlap: bool) -> i32 {
+    if working_h > 0 && (overlap || prev > 0) {
+        prev.max(working_h)
+    } else {
+        0
     }
 }
 
@@ -521,6 +540,15 @@ mod tests {
         // bekliyor / bitti: daha şeffaf olmaz, daha opak olabilir
         assert_eq!(bubble_bg_alpha(80, false), 0x8C);
         assert_eq!(bubble_bg_alpha(0, false), 255);
+    }
+
+    #[test]
+    fn alert_bubble_lift() {
+        assert_eq!(lift(0, 80, false), 0); // yan yana bloklar: kendi bloğunun hemen üstünde
+        assert_eq!(lift(0, 80, true), 80);
+        assert_eq!(lift(80, 60, false), 80); // alttaki daralınca zıplamaz
+        assert_eq!(lift(80, 100, true), 100);
+        assert_eq!(lift(100, 0, false), 0); // alttaki kapandı → bloğa iner
     }
 
     #[test]

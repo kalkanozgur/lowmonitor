@@ -4,7 +4,9 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider};
+use lowmon_taskbar::{
+    AiMode, Bar, Bubble, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Provider,
+};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -435,7 +437,16 @@ pub fn drain_hooks() {
             // ADR-0067 Faz 2 için: yalnız araç adı ve argüman adları (değer yok)
             log(&format!("antigravity araç: {} [{}]", ev.tool, ev.arg_keys));
         }
-        activity_changed(|a| a.apply(&ev, now()));
+        // Yalnız tur başı / sonu ve bekleme olaylarında dolu: kayıt araç başına okunmaz
+        let title = (!ev.host.is_empty())
+            .then(|| session_title(&ev.host))
+            .flatten();
+        activity_changed(|a| {
+            a.apply(&ev, now());
+            if let Some(t) = title {
+                a.set_title(&ev.session, t);
+            }
+        });
     }
     if LABELS.with_borrow(|l| !l.is_empty()) {
         ORG_LABELS.set(lowmon_ai::org_labels());
@@ -445,10 +456,12 @@ pub fn drain_hooks() {
 /// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu ve Claude simgesini günceller.
 fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
     let (changed, wait) = ACTIVITY.with_borrow_mut(|a| {
-        let (before, waited) = (bubble_key(a), a.any_waiting());
+        let keys =
+            |a: &lowmon_ai::activity::Activity| [true, false].map(|w| bubble_key(&a.split(w)));
+        let (before, waited) = (keys(a), a.any_waiting());
         f(a);
         let wait = (a.any_waiting() != waited).then_some(!waited);
-        (bubble_key(a) != before, wait)
+        (keys(a) != before, wait)
     });
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
@@ -609,69 +622,72 @@ fn bubble_key(a: &lowmon_ai::activity::Activity) -> Option<(lowmon_ai::activity:
     }
 }
 
-/// Balona yazılacak metin. Ayrıntılı görünümde plan adımı değişince animasyon baştan başlar; kare
-/// yalnız "çalışıyor"da ilerler (`TIMER_BLINK` tiki, ≤ 4 çizim/s, ADR-0067), diğer durumlarda sabit.
-fn bubble_text() -> Option<(lowmon_ai::activity::Kind, String)> {
-    use lowmon_ai::activity::{FRAME_MS, Kind};
+/// "Çalışıyor" balonunun metni. Ayrıntılı görünümde plan adımı değişince animasyon baştan başlar; kare
+/// `TIMER_BLINK` tikinde ilerler (≤ 4 çizim/s, ADR-0067).
+fn working_text() -> Option<(lowmon_ai::activity::Kind, String)> {
+    use lowmon_ai::activity::FRAME_MS;
+    let a = ACTIVITY.with_borrow(|a| a.split(true));
     if !VERBOSE.get() {
-        return ACTIVITY.with_borrow(|a| a.lines(text::lang()));
+        return a.lines(text::lang());
     }
     let now_ms = lowmon_ai::fetch::now_ms();
-    ACTIVITY.with_borrow(|a| {
-        let step = a.shown_step().map(|(i, n, t)| (i, n, t.to_owned()));
-        let mut t0 = ANIM.get().0;
-        if STEP_SEEN.with_borrow(|s| *s != step) {
-            STEP_SEEN.set(step);
-            t0 = now_ms;
-        }
-        let working = a.current().is_some_and(|(k, _)| k == Kind::Working);
-        let frame = working.then(|| ((now_ms - t0).max(0) / FRAME_MS) as u32);
-        let Some((kind, t, more)) = a.verbose_lines(text::lang(), frame) else {
-            ANIM.set((t0, 0, false));
-            return None;
-        };
-        ANIM.set((t0, frame.unwrap_or(0), more && working));
-        Some((kind, t))
-    })
+    let step = a.shown_step().map(|(i, n, t)| (i, n, t.to_owned()));
+    let mut t0 = ANIM.get().0;
+    if STEP_SEEN.with_borrow(|s| *s != step) {
+        STEP_SEEN.set(step);
+        t0 = now_ms;
+    }
+    let frame = ((now_ms - t0).max(0) / FRAME_MS) as u32;
+    let Some((kind, t, more)) = a.verbose_lines(text::lang(), Some(frame)) else {
+        ANIM.set((t0, 0, false));
+        return None;
+    };
+    ANIM.set((t0, frame, more));
+    Some((kind, t))
 }
 
-/// Güncel etkinliği AI bloğunun üstündeki balona yazar (etkinlik yoksa / `[ai] bubble = false` → gizler).
+/// Güncel etkinliği AI bloğunun üstündeki iki balona yazar (etkinlik yoksa / `[ai] bubble = false` → gizler):
+/// altta çalışan oturum, üstte bekliyor / hata / bitti (ADR-0070).
 fn show_activity() {
     use lowmon_ai::activity::Kind;
-    let shown = bubble_text().filter(|_| BUBBLE.get());
+    let on = BUBBLE.get();
+    let working = working_text().filter(|_| on);
+    let alert = ACTIVITY
+        .with_borrow(|a| bubble_key(&a.split(false)))
+        .filter(|_| on);
     // Çalışıyor 10 s sonra solar (ayrıntılı görünümde solmaz: adım görünür kalsın, ADR-0067);
     // bekliyor, bitti, hata tıklanana dek kalır (ADR-0060)
-    let fade =
-        (!VERBOSE.get() && matches!(shown, Some((Kind::Working, _)))).then_some(FADE_AFTER_MS);
+    let fade = (!VERBOSE.get() && working.is_some()).then_some(FADE_AFTER_MS);
     // kayan yazıda balon daralmaz; adım değişince (kare 0) serbest kalır
     let (_, frame, more) = ANIM.get();
     let hold = VERBOSE.get() && more && frame > 0;
+    let light = lowmon_taskbar::light_theme();
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
-    let edge =
-        matches!(shown, Some((Kind::Done, _))).then(|| done_rgb(lowmon_taskbar::light_theme()));
-    // Bekliyor / bitti / hata tıklanabilir; çalışırken fare alttaki pencereye geçer (ADR-0056)
-    let working = matches!(shown, Some((Kind::Working, _)));
-    let click = matches!(shown, Some((k, _)) if k != Kind::Working)
-        && ACTIVITY.with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some());
-    let line = shown.map(|(kind, text)| Line {
+    let edge = matches!(alert, Some((Kind::Done, _))).then(|| done_rgb(light));
+    let line = |(kind, text)| Line {
         text,
         rgb: color(
             match kind {
-                Kind::Working => Level::Normal,
+                Kind::Working | Kind::Done => Level::Normal,
                 Kind::Waiting => Level::Warn,
                 Kind::Error => Level::Critical,
-                Kind::Done => Level::Normal,
             },
-            lowmon_taskbar::light_theme(),
+            light,
         ),
-    });
+    };
+    let (working, alert) = (working.map(line), alert.map(line));
+    let letters = [true, false].map(bubble_letter);
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
-            b.bubble_border(edge);
-            b.bubble_working(working);
-            b.bubble_clickable(click);
             b.bubble_hold(hold);
-            b.bubble(bubble_block(), line);
+            b.bubble(
+                Bubble::Working,
+                bubble_block(true),
+                working,
+                None,
+                letters[0],
+            );
+            b.bubble(Bubble::Alert, bubble_block(false), alert, edge, letters[1]);
         }
     });
     sync_blink();
@@ -705,10 +721,7 @@ fn test_bubble() -> bool {
     };
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
-            b.bubble_border(None);
-            b.bubble_working(false);
-            b.bubble_clickable(false);
-            b.bubble(bubble_block(), Some(line));
+            b.bubble(Bubble::Working, bubble_block(true), Some(line), None, None);
         }
     });
     // SAFETY: kendi penceremiz.
@@ -741,7 +754,8 @@ pub fn hover_tick(hwnd: HWND) {
 pub fn theme_changed() {
     BAR.with_borrow_mut(|b| {
         if let Some(b) = b {
-            b.bubble(BLOCK, None);
+            b.bubble(Bubble::Working, BLOCK, None, None, None);
+            b.bubble(Bubble::Alert, BLOCK, None, None, None);
         }
     });
     show_activity();
@@ -939,12 +953,6 @@ fn gemini_grid(i: usize, cfg: &Config, now: i64, light: bool) -> Grid {
     }
 }
 
-/// Balondaki oturumun hesabı (giriş sırası); org'suz oturum varsayılan giriş. Bilinmiyorsa None.
-fn shown_account() -> Option<usize> {
-    let org = ACTIVITY.with_borrow(|a| a.shown_org().map(String::from))?;
-    account_of(&org)
-}
-
 /// Org'un giriş sırası; org'suz oturum varsayılan (ilk) giriş. Bilinmiyorsa None.
 fn account_of(org: &str) -> Option<usize> {
     LABELS.with_borrow(|labels| {
@@ -957,18 +965,39 @@ fn account_of(org: &str) -> Option<usize> {
     })
 }
 
-/// Balonun çıktığı blok: yan yana görünümde kaynağa göre (Antigravity ise ilk Gemini bloğu,
-/// Claude ise gösterilen oturumun hesap bloğu).
-fn bubble_block() -> usize {
+/// Hesap bloğunun rozet harfi (ADR-0059).
+fn account_letter(cfg: &Config, label: &str) -> char {
+    cfg.account_name(label)
+        .chars()
+        .next()
+        .map_or('?', |c| c.to_lowercase().next().unwrap_or(c))
+}
+
+/// Balonun köşesindeki hesap harfi: yalnız birden çok Claude hesabı gösterilirken ve hesap biliniyorsa.
+fn bubble_letter(working: bool) -> Option<char> {
+    let a = ACTIVITY.with_borrow(|a| a.split(working));
+    if a.shown_source() != Some(lowmon_ai::activity::Source::Claude) {
+        return None;
+    }
+    let i = account_of(a.shown_org()?)?;
+    let label = LABELS.with_borrow(|l| l.get(i).cloned())?;
+    AI.with_borrow(|ai| ai.as_ref().map(|(cfg, _)| account_letter(cfg, &label)))
+}
+
+/// Balonun çıktığı blok (`working`: hangi balon): yan yana görünümde kaynağa göre (Antigravity ise ilk
+/// Gemini bloğu, Claude ise gösterilen oturumun hesap bloğu).
+fn bubble_block(working: bool) -> usize {
     if MODE.get() != AiMode::Side {
         return BLOCK;
     }
-    let want = if ACTIVITY.with_borrow(|a| a.shown_source())
-        == Some(lowmon_ai::activity::Source::Antigravity)
-    {
+    let a = ACTIVITY.with_borrow(|a| a.split(working));
+    let want = if a.shown_source() == Some(lowmon_ai::activity::Source::Antigravity) {
         (Provider::Gemini, 0)
     } else {
-        (Provider::Claude, shown_account().unwrap_or(0))
+        (
+            Provider::Claude,
+            a.shown_org().and_then(account_of).unwrap_or(0),
+        )
     };
     BLOCK
         + PROVIDERS
@@ -1000,11 +1029,7 @@ fn account_grid(
         // İlk sorgu gelmeden: gri `S —`
         None => State::default(),
     };
-    let badge = cfg
-        .account_name(&label)
-        .chars()
-        .next()
-        .map_or('?', |c| c.to_lowercase().next().unwrap_or(c));
+    let badge = account_letter(cfg, &label);
     provider_grid(Provider::Claude, &one, cfg, now, light, activity).with_badge(badge)
 }
 
@@ -1094,9 +1119,10 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
         }
         // Balon görünürken AI bloğuna tık da oturuma götürür (ADR-0053; çalışırken balon tıklanamaz)
         EV_LEFT
-            if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible))
-                && ACTIVITY
-                    .with_borrow(|a| a.shown_window().is_some() || a.shown_host().is_some()) =>
+            if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible)) && {
+                let a = clicked();
+                a.shown_window().is_some() || a.shown_host().is_some()
+            } =>
         {
             focus_shown();
             Click::None
@@ -1105,6 +1131,18 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
         EV_RIGHT => Click::Menu,
         _ => Click::None,
     }
+}
+
+/// Tıkın hedefi: dikkat balonundaki oturum, yoksa çalışan (AI bloğuna tık, ADR-0070).
+fn clicked() -> lowmon_ai::activity::Activity {
+    ACTIVITY.with_borrow(|a| {
+        let alert = a.split(false);
+        if alert.is_empty() {
+            a.split(true)
+        } else {
+            alert
+        }
+    })
 }
 
 /// Balona (ya da balon görünürken AI bloğuna) tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
@@ -1123,36 +1161,21 @@ fn focus_shown() {
 // shortcut: belgelenmemiş masaüstü derin bağlantısı; uygulama yolu değiştirirse yalnız pencere öne gelir.
 fn open_host_session() {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let Some(host) = ACTIVITY.with_borrow(|a| a.shown_host().map(String::from)) else {
+    let Some(host) = clicked().shown_host().map(String::from) else {
         return;
     };
     let url = format!("claude://code/continue?session={host}");
     // `claude://` hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`) oturumu
     // orada yok, yeni oturum açılıyordu. Bağlantı o profilin çalışan örneğine argümanla verilir (kullanıcı
     // elle doğruladı, 2026-12-13). shortcut: yalnız MSIX kurulumunun `claude-desktop.exe` takma adı.
-    let env = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
-    let appdata = env("APPDATA");
-    // MSIX kurulumu: paket klasörü `Claude_<id>` sabitlenmez, `Claude_` önekiyle taranır;
-    // oturumlar `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude-<ad>` altında.
-    let mut msix_roots = env("LOCALAPPDATA").into_iter().flat_map(|d| {
-        std::fs::read_dir(d.join(r"Packages"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("Claude_"))
-            })
-            .map(|p| p.join(r"LocalCache\Roaming"))
-    });
+    let appdata = env_path("APPDATA");
     let found = appdata
         .as_deref()
         .and_then(|d| other_profile(d, &host))
-        .or_else(|| msix_roots.find_map(|d| other_profile(&d, &host)));
+        .or_else(|| msix_roots().find_map(|d| other_profile(&d, &host)));
     let (file, params) = match (appdata.as_deref(), found) {
         (Some(appdata), Some(dir)) => {
-            let Some(exe) = env("LOCALAPPDATA")
+            let Some(exe) = env_path("LOCALAPPDATA")
                 .map(|d| d.join(r"Microsoft\WindowsApps\claude-desktop.exe"))
                 .filter(|p| p.is_file())
             else {
@@ -1188,33 +1211,68 @@ fn open_host_session() {
     }
 }
 
-/// Oturumun ek Claude masaüstü profili (`<appdata>\Claude-*`, kayıt `claude-code-sessions\*\*\<host>.json`).
-fn other_profile(appdata: &std::path::Path, host: &str) -> Option<std::path::PathBuf> {
-    let dirs = |p: std::path::PathBuf| {
-        std::fs::read_dir(p)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-    };
+fn env_path(k: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(k).map(Into::into)
+}
+
+/// Klasörün içindekiler; okunamazsa boş.
+fn dirs(p: std::path::PathBuf) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(p)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+}
+
+fn named(p: &std::path::Path, f: impl Fn(&str) -> bool) -> bool {
+    p.file_name().is_some_and(|n| f(&n.to_string_lossy()))
+}
+
+/// MSIX kurulumu: paket klasörü `Claude_<id>` sabitlenmez, `Claude_` önekiyle taranır;
+/// oturumlar `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude-<ad>` altında.
+fn msix_roots() -> impl Iterator<Item = std::path::PathBuf> {
+    env_path("LOCALAPPDATA")
+        .into_iter()
+        .flat_map(|d| dirs(d.join("Packages")))
+        .filter(|p| named(p, |n| n.starts_with("Claude_")))
+        .map(|p| p.join(r"LocalCache\Roaming"))
+}
+
+/// Profildeki oturum kaydı: `claude-code-sessions\*\*\<host>.json`.
+fn session_record(profile: std::path::PathBuf, host: &str) -> Option<std::path::PathBuf> {
     let file = format!("{host}.json");
+    dirs(profile.join("claude-code-sessions"))
+        .flat_map(dirs)
+        .map(|p| p.join(&file))
+        .find(|p| p.is_file())
+}
+
+/// Oturumun ek Claude masaüstü profili (`<appdata>\Claude-*`).
+fn other_profile(appdata: &std::path::Path, host: &str) -> Option<std::path::PathBuf> {
     dirs(appdata.to_path_buf())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("Claude-"))
-        })
-        .find(|prof| {
-            dirs(prof.join("claude-code-sessions"))
-                .flat_map(dirs)
-                .any(|p| p.join(&file).is_file())
-        })
+        .filter(|p| named(p, |n| n.starts_with("Claude-")))
+        .find(|p| session_record(p.clone(), host).is_some())
+}
+
+/// Masaüstü oturumunun balon başlığı (ADR-0071); kayıt varsayılan ya da ek profilde aranır.
+// shortcut: belgelenmemiş kayıt biçimi; değişirse balon klasör adına döner.
+fn session_title(host: &str) -> Option<String> {
+    let data = env_path("LOCALAPPDATA").map(|d| d.join("Claude-Data"));
+    let file = env_path("APPDATA")
+        .into_iter()
+        .chain(msix_roots())
+        .flat_map(dirs)
+        .filter(|p| named(p, |n| n == "Claude" || n.starts_with("Claude-")))
+        .chain(data.into_iter().flat_map(dirs))
+        .find_map(|p| session_record(p, host))?;
+    lowmon_ai::activity::record_title(&std::fs::read(file).ok()?)
 }
 
 fn focus_window() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    let Some(w) = ACTIVITY.with_borrow(|a| a.shown_window()) else {
+    let Some(w) = clicked().shown_window() else {
         return;
     };
     let w = w as HWND;
