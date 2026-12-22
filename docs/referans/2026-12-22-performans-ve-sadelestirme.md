@@ -70,5 +70,6 @@ CPU sayacı 15,6 ms adımlıdır, küçük değerler kabadır. Canlı tray'de ö
 
 Yineleme: test exe'sine `crates/lowmon-taskbar/app.manifest` `mt.exe -outputresource:<exe>;1` ile gömülür (yoksa katmanlı alt pencere açılmaz), sonra `<exe> cost --ignored --nocapture`.
 
-Taban release boyutları (bayt): LowMonitor 228.352 · hook 237.056 · net 678.912 · svc 947.712 · tray 1.934.848 · ui 11.886.080 · lwm-dump 347.648. Sonrası ölçülmedi.
+Taban release boyutları (bayt): LowMonitor 228.352 · hook 237.056 · net 678.912 · svc 947.712 · tray 1.934.848 · ui 11.886.080 · lwm-dump 347.648.
+Sonrası: tray 1.946.112 (+11.264) · net 677.888 (−1.024) · ui 11.881.984 (−4.096); diğerleri aynı. Boyutta kazanç yok.
 (`cargo build --release --locked --workspace --exclude lowmon-ui`; `cargo build --profile release-ui --locked -p lowmon-ui`)

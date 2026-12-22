@@ -3,7 +3,7 @@
 
 ## Devir (2026-12-22) — performans turu (dal `claude/sharp-goodall-7bfa3e`)
 **Durum:** konseyin 17 ortak maddesi yerel commit'te, push / PR yok. fmt + clippy temiz, 334 test geçti, 7 yok sayıldı. Yanıp sönme karesi 4,5 → 0,76 ms, üzerine gelme 1,1 → 0,29 ms; kayan yazıda kazanç yok. Rapor: `docs/referans/2026-12-22-performans-ve-sadelestirme.md`.
-- Sonra: (1) canlı tray ölçümü, önce 8,33 ms/s (tray değiştirme kullanıcı onayı ister); (2) elle deneme: explorer yeniden başlatma, Başlat menüsü, taskbar gizleme, iki monitör, tam ekran, balon solma; (3) release boyutu; (4) CHANGELOG (H1, H2) + devlog, PR; kazanç yetersizse yeni konsey turu.
+- Sonra: (1) canlı tray ölçümü, önce 8,33 ms/s (tray değiştirme kullanıcı onayı ister); (2) elle deneme: explorer yeniden başlatma, Başlat menüsü, taskbar gizleme, iki monitör, tam ekran, balon solma; (3) kullanım limiti sıfırlanınca yeni konsey turu (kullanıcı, 2026-12-22); PR ondan sonra; (4) CHANGELOG (H1, H2) + devlog, PR. Boyut ölçüldü: tray +11 KB, ui −4 KB.
 
 ## Devir (2026-12-20) — AI balonu: ADR-0068 Faz 1 + `update_focus` tamam
 **Durum:** `docs/spesifikasyon.md` `v1.6.1` + aktif worktree'lerle hizalandı (`ded2d70`). Aşama A probu (`b986fe5`) canlı `deck.log`'da `toolCall.args` (`update_focus [focus]`, `manage_task`, `schedule`) ve `tool_use_id` doğruladı. ADR-0068 Faz 1 (`tool_use_id`, `Agent` modeli, `Ai.bubble_agents`, `lowmon-ui` "AI balonu" grubu, Antigravity `update_focus` detayı) yazıldı; fmt / clippy 0 uyarı / 137 test geçti (`lowmon-ai` 75, `lowmon-hook` 20, `lowmon-taskbar` 8, `lowmon-ui` 34).
