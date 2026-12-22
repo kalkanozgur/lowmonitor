@@ -1,7 +1,7 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
     Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, bubble_bg_alpha,
-    columns, pick, scale, widget,
+    columns, ease, pick, scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -716,6 +716,8 @@ pub struct Bar {
     bubble_working: bool,
     /// İmleç "çalışıyor" balonunun üstünde
     bubble_hover: bool,
+    /// Üzerine gelme geçişinin o anki üst sınırı (255 ↔ `HOVER_ALPHA`)
+    hover_alpha: u8,
     /// Balon genişliği daralmaz (kayan yazı, ADR-0067): `Some(şimdiye dek en geniş)`; `None` = serbest
     bubble_min_w: Option<i32>,
     /// Uyku / ekran değişimi sürerken pencereler explorer'dan sökülü kalır (`pause`); `reset` kaldırır
@@ -773,6 +775,7 @@ impl Bar {
             bubble_click: false,
             bubble_working: false,
             bubble_hover: false,
+            hover_alpha: 255,
             bubble_min_w: None,
             paused: false,
             bubble_edge: None,
@@ -856,15 +859,16 @@ impl Bar {
         }
         self.bubble_working = on;
         self.bubble_hover = false;
+        self.hover_alpha = 255; // bekliyor / bitti hemen tam görünür
         self.bubble_dirty = true;
         self.place_bubble();
     }
 
-    /// İmleç "çalışıyor" balonuna girdi / çıktıysa saydamlığı günceller. Balon bu durumda fareyi geçirir,
-    /// fare olayı gelmez; sahip kendi tikinde çağırır.
-    pub fn bubble_track(&mut self) {
+    /// İmleç "çalışıyor" balonuna girdi / çıktıysa `true`: sahip `hover_step` zamanlayıcısını kurar. Balon bu
+    /// durumda fareyi geçirir, fare olayı gelmez; sahip kendi tikinde çağırır.
+    pub fn bubble_track(&mut self) -> bool {
         if !self.bubble_working {
-            return;
+            return false;
         }
         let over = {
             let _dpi = Pmv2::enter();
@@ -878,11 +882,19 @@ impl Bar {
                     && (r.top..r.bottom).contains(&p.y)
             }
         };
-        if over != self.bubble_hover {
-            self.bubble_hover = over;
-            self.bubble_dirty = true;
-            self.place_bubble();
+        std::mem::replace(&mut self.bubble_hover, over) != over
+    }
+
+    /// Üzerine gelme geçişinin bir karesi; geçiş sürüyorsa `true`.
+    pub fn hover_step(&mut self) -> bool {
+        let target = if self.bubble_hover { HOVER_ALPHA } else { 255 };
+        if self.hover_alpha == target {
+            return false;
         }
+        self.hover_alpha = ease(self.hover_alpha, target);
+        self.bubble_dirty = true;
+        self.place_bubble();
+        self.hover_alpha != target
     }
 
     /// Balon fareyi alır mı (ADR-0056). Kapalıyken tıklama alttaki pencereye geçer.
@@ -997,11 +1009,7 @@ impl Bar {
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: if self.bubble_hover {
-                    self.bubble_alpha.min(HOVER_ALPHA)
-                } else {
-                    self.bubble_alpha
-                },
+                SourceConstantAlpha: self.bubble_alpha.min(self.hover_alpha),
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             UpdateLayeredWindow(

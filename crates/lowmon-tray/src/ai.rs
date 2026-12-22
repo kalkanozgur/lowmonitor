@@ -36,6 +36,9 @@ const WAVE_STEPS: i64 = 8;
 pub const TIMER_FADE: usize = 0xA4;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
 pub const TIMER_ROT: usize = 0xA5;
+/// Balonun üzerine gelme geçişi (~200 ms); yalnız geçiş sürerken kurulu (ADR-0069)
+pub const TIMER_HOVER: usize = 0xA6;
+const HOVER_STEP_MS: u32 = 15;
 const FADE_AFTER_MS: u32 = 10_000;
 const FADE_STEP_MS: u32 = 30;
 pub const ID_NOW: usize = lowmon_core::tray::cmd::AI_NOW;
@@ -572,11 +575,10 @@ pub fn blink_tick() {
         render();
     }
     // Balonun üzerine gelince saydamlaşma (ADR-0069)
-    BAR.with_borrow_mut(|b| {
-        if let Some(b) = b {
-            b.bubble_track();
-        }
-    });
+    if BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::bubble_track)) {
+        // SAFETY: kendi penceremiz.
+        unsafe { SetTimer(OWNER.get() as HWND, TIMER_HOVER, HOVER_STEP_MS, None) };
+    }
     // Ayrıntılı balon karesi (ADR-0067): kare değiştiyse balon yeniden yazılır (metin aynıysa çizim yok)
     let (t0, frame, more) = ANIM.get();
     if VERBOSE.get() && more && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame {
@@ -724,6 +726,14 @@ pub fn fade_tick(hwnd: HWND) {
         } else {
             KillTimer(hwnd, TIMER_FADE);
         }
+    }
+}
+
+/// `TIMER_HOVER`: geçişin bir karesi; bitince zamanlayıcı kalkar.
+pub fn hover_tick(hwnd: HWND) {
+    if !BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::hover_step)) {
+        // SAFETY: kendi zamanlayıcımız.
+        unsafe { KillTimer(hwnd, TIMER_HOVER) };
     }
 }
 

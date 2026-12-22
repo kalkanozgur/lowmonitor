@@ -197,6 +197,13 @@ pub fn bubble_bg_alpha(transparency: u8, working: bool) -> u8 {
     (255 * (100 - u32::from(t)) / 100) as u8
 }
 
+/// Yumuşak geçişin bir karesi: kalan farkın dörtte biri (hızlı başlar, yavaşlar), en az 4.
+pub fn ease(cur: u8, target: u8) -> u8 {
+    let diff = cur.abs_diff(target);
+    let step = diff.div_ceil(4).max(4).min(diff);
+    if cur < target { cur + step } else { cur - step }
+}
+
 /// `[ai]`: AI kullanım bloğu.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -514,6 +521,20 @@ mod tests {
         // bekliyor / bitti: daha şeffaf olmaz, daha opak olabilir
         assert_eq!(bubble_bg_alpha(80, false), 0x8C);
         assert_eq!(bubble_bg_alpha(0, false), 255);
+    }
+
+    #[test]
+    fn ease_reaches_target() {
+        for (from, to) in [(255u8, 51u8), (51, 255)] {
+            let (mut a, mut n) = (from, 0);
+            while a != to {
+                let next = ease(a, to);
+                assert!(next.abs_diff(to) < a.abs_diff(to));
+                (a, n) = (next, n + 1);
+            }
+            assert!((8..=16).contains(&n), "{n} kare"); // ~16 ms kareyle 130–260 ms
+        }
+        assert_eq!(ease(51, 51), 51);
     }
 
     #[test]
