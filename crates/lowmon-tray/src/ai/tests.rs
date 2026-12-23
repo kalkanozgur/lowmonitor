@@ -23,6 +23,14 @@ fn blink_is_smooth_and_time_based() {
     );
 }
 
+/// 5 dk girdi yoksa animasyon durur; tik sayacının dönmesi "yok" saydırmaz.
+#[test]
+fn away_after_five_minutes_without_input() {
+    assert!(!is_away(1000, 1000 + 299_999));
+    assert!(is_away(1000, 1000 + 300_000));
+    assert!(!is_away(u32::MAX - 10, 10));
+}
+
 #[test]
 fn colors() {
     assert_eq!(color(Level::Normal, false), 0xFFFFFF);
@@ -152,6 +160,7 @@ fn every_account_block_blinks_together() {
         plan: None,
         step: None,
         arg_keys: String::new(),
+        agent: String::new(),
         tool_use_id: String::new(),
     };
     LABELS.set(vec!["personal".into(), "work".into()]);

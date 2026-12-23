@@ -34,6 +34,8 @@ pub enum CryptoError {
         block: u64,
     },
     Rng,
+    /// `MAX_BLOCK`'u aşan blok yazılmaz: okuyucu onu bozuk sayar, zincir orada biterdi.
+    TooBig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +158,9 @@ impl Sealer {
 
     /// Çerçeveli bloğu `out`'a ekler.
     pub fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) -> Result<(), CryptoError> {
+        if NONCE_LEN + plain.len() + TAG_LEN > MAX_BLOCK {
+            return Err(CryptoError::TooBig);
+        }
         let mut nonce = [0u8; NONCE_LEN];
         getrandom::fill(&mut nonce).map_err(|_| CryptoError::Rng)?;
         let len = (NONCE_LEN + plain.len() + TAG_LEN) as u32;

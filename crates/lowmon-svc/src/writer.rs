@@ -4,7 +4,7 @@
 //! Açılışta bugünün segmenti baştan doğrulanır; zincir + isim sözlüğü geri kurulur ve sona eklenir.
 use lowmon_core::{
     codec::{BlockDecoder, BlockEncoder, Dict, EventKind, GapReason, Record, SCHEMA},
-    crypto::{CryptoError, HEADER_LEN, Header, MasterKey, Opener, Sealer},
+    crypto::{CryptoError, HEADER_LEN, Header, MAX_BLOCK, MasterKey, Opener, Sealer},
     metrics::{Sample, TopEntry},
     time::{DAY_MS, day_of, segment_name},
 };
@@ -289,7 +289,9 @@ impl Writer {
         }
         // Lazy flush: dolu blok bir sonraki örnekte yazılır → aynı tick'in TopN'i örneğiyle aynı blokta kalır.
         // Hata sonda döner: bu örnek tampona girsin, blok sonraki flush'ta yeniden denenir.
-        let flushed = if self.seg.in_block >= SAMPLES_PER_BLOCK {
+        // Yarı sınır: okuyucu `MAX_BLOCK`'tan büyük bloğu bozuk sayar, günün kalanı da okunamaz olurdu
+        let full = self.seg.enc.len() >= MAX_BLOCK / 2;
+        let flushed = if full || self.seg.in_block >= SAMPLES_PER_BLOCK {
             self.flush()
         } else {
             Ok(())
@@ -307,6 +309,8 @@ impl Writer {
             };
             seg.enc.gap(last, s.ts_unix_ms, reason);
         }
+        // Aynı gün içinde saat geri alındı: alarm süreleri eski zamandan sayılmasın
+        let back = back || seg.last_ts.is_some_and(|last| s.ts_unix_ms < last);
         seg.enc.sample(s);
         seg.in_block += 1;
         seg.samples += 1;
@@ -534,9 +538,36 @@ mod tests {
             Record::Gap { from_ms, to_ms, .. } => from_ms <= to_ms,
             _ => true,
         }));
-        // Gece yarısındaki küçük oynama dosya değiştirmez
-        let mut w = Writer::open(&root("back2"), KEY, 1000, T0, LONG_UP).unwrap();
-        assert!(!w.sample(&smp(T0)).unwrap() && !w.sample(&smp(T0 - 5_000)).unwrap());
+        // Gece yarısındaki küçük oynama dosya değiştirmez, yalnız alarm sürelerini sıfırlar
+        let r = root("back2");
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        assert!(!w.sample(&smp(T0)).unwrap());
+        assert!(w.sample(&smp(T0 - 5_000)).unwrap());
+        assert!(!w.sample(&smp(T0 - 4_000)).unwrap());
+        w.close().unwrap();
+        assert_eq!(samples(&records(&seg_path(&r, T0))), 3);
+    }
+
+    /// Çok süreçli / çok çekirdekli PC: blok 60 örnek dolmadan okunabilir sınıra yaklaşınca yazılır.
+    #[test]
+    fn big_block_is_flushed_before_the_reader_limit() {
+        let r = root("big");
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        for i in 0..50 {
+            w.sample(&smp(T0 + i * 1000)).unwrap();
+            // her ad yeni: tick başına ~25 KB, toplam sınırın üstünde
+            let top: Vec<TopEntry> = (0..100)
+                .map(|n| TopEntry {
+                    pid: n,
+                    cpu: 0,
+                    ws_kb: 0,
+                    name: format!("{i}-{n}{}", "x".repeat(250)),
+                })
+                .collect();
+            w.top(&top);
+        }
+        w.close().unwrap();
+        assert_eq!(samples(&records(&seg_path(&r, T0))), 50);
     }
 
     #[test]

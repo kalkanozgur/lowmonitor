@@ -28,7 +28,7 @@ pub fn now_ms() -> i64 {
 
 /// Diske yazılamamış yenilemeler: kimlik dosyası → (dosyada kalan refresh token, yeni kimlik). Eski token
 /// sunucuda iptal oldu; yenisi kaybolursa kullanıcı oturumdan düşer.
-/// Kilit yenileme boyunca tutulur: ayar değişince eski işçi ≤ 15 s yenisiyle birlikte çalışır (`Running::drop`),
+/// Kilit yenileme boyunca tutulur: ayar değişince eski işçi ≤ 60 s yenisiyle birlikte çalışır (`Running::drop`),
 /// ikisi aynı refresh token'ı göndermesin.
 type Unsaved = BTreeMap<PathBuf, (String, creds::OAuth)>;
 static UNSAVED: Mutex<Unsaved> = Mutex::new(Unsaved::new());
@@ -45,6 +45,8 @@ pub struct Fetcher {
     org_id: String,
     /// Kimlik dosyası başına token'ın org'u, token'ın bitiş zamanıyla (token değişince yeniden sorulur)
     oauth_org: std::collections::HashMap<PathBuf, (i64, String)>,
+    /// Kimlik dosyası → sunucunun reddettiği (`invalid_grant`) refresh token ve hatası: dosyadaki değişene dek denenmez
+    dead: std::collections::HashMap<PathBuf, (String, String)>,
     log: fn(&str),
 }
 
@@ -62,6 +64,7 @@ impl Fetcher {
             web: None,
             org_id: String::new(),
             oauth_org: Default::default(),
+            dead: Default::default(),
             log,
         }
     }
@@ -260,35 +263,48 @@ impl Fetcher {
         }
     }
 
-    fn refresh(&self, path: &Path, current: &creds::OAuth) -> Result<creds::OAuth, String> {
+    fn refresh(&mut self, path: &Path, current: &creds::OAuth) -> Result<creds::OAuth, String> {
         let mut unsaved = unsaved();
         let latest = self.load(path, &mut unsaved)?;
         if latest.access_token != current.access_token {
             return Ok(latest); // kilidi beklerken öbür işçi (ya da CLI) yeniledi
         }
+        let prefix = self.l(Msg::RefreshPrefix);
+        if let Some((token, e)) = self.dead.get(path)
+            && *token == current.refresh_token
+        {
+            return Err(e.clone());
+        }
+        // Token tek kullanımlık: yanıt kaybolursa giriş de kaybolur, uzun beklenir
+        let ua = format!("LowMonitor/{}", env!("CARGO_PKG_VERSION"));
+        let http = Http::with_receive_timeout(&ua, 60_000);
         let mut body = creds::refresh_request(&current.refresh_token, CLIENT_ID).into_bytes();
         let headers = wide_header("Content-Type: application/json\r\nAccept: application/json");
         let mut last = self.l(Msg::Unreachable).to_string();
-        let prefix = self.l(Msg::RefreshPrefix);
         for host in TOKEN_HOSTS {
-            let resp = match self
-                .http
-                .request("POST", host, "/v1/oauth/token", &headers, &body)
-            {
+            let resp = match http.request("POST", host, "/v1/oauth/token", &headers, &body) {
                 Ok(r) => r,
                 Err(e) => {
                     last = e;
-                    continue;
+                    if last.starts_with("WinHttpSendRequest") {
+                        continue; // sunucuya ulaşılamadı
+                    }
+                    break; // gönderildi, yanıt gelmedi: token harcanmış olabilir
                 }
             };
-            if resp.status == 404 || resp.status >= 500 {
-                last = format!("HTTP {}", resp.status);
+            if resp.status == 404 {
+                last = "HTTP 404".into();
                 continue; // eski host'u dene
             }
             win::wipe(&mut body);
             if resp.status != 200 {
+                let e = format!("{prefix}HTTP {}", resp.status);
                 // 400 invalid_grant: refresh token iptal → kullanıcı `claude` ile yeniden giriş yapmalı
-                return Err(format!("{prefix}HTTP {}", resp.status));
+                if resp.status == 400 && resp.body.windows(13).any(|w| w == b"invalid_grant") {
+                    let dead = (current.refresh_token.clone(), e.clone());
+                    self.dead.insert(path.into(), dead);
+                }
+                return Err(e);
             }
             let r = creds::parse_refresh(&resp.body)
                 .ok_or_else(|| format!("{prefix}{}", self.l(Msg::Unexpected)))?;
@@ -415,6 +431,26 @@ pub fn save_session_key(file: &std::path::Path, key: &str) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sunucunun reddettiği token yeniden gönderilmez.
+    #[test]
+    fn refresh_is_skipped_for_dead_token() {
+        let dir = std::env::temp_dir().join(format!("lowmon-test-{}-dead", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".credentials.json");
+        std::fs::write(
+            &path,
+            r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r0","expiresAt":5}}"#,
+        )
+        .unwrap();
+        let mut f = Fetcher::new(Config::default(), dir.join("session.bin"), |_| {});
+        // Metin sunucununkinden farklı: istek gönderilseydi bu dönmezdi
+        f.dead
+            .insert(path.clone(), ("r0".into(), "saklanan".into()));
+        let cur = f.load(&path, &mut Unsaved::new()).unwrap();
+        assert_eq!(f.refresh(&path, &cur).unwrap_err(), "saklanan");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Yazılamayan yenileme kaybolmaz: bellekten kullanılır, yazılabilince dosyaya geçer; CLI yeniden giriş
     /// yaptıysa dosyadaki geçerlidir.

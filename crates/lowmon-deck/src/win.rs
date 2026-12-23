@@ -294,12 +294,20 @@ fn audio_thread(hub: Arc<Hub>, tx: Sender<AudioMsg>, rx: Receiver<AudioMsg>) -> 
     // SAFETY: kayıt thread ömrü boyunca tutulur (dev_cb aşağıda yaşıyor).
     unsafe { en.RegisterEndpointNotificationCallback(&dev_cb)? };
 
-    let mut ep = bind_endpoint(&en, &hub).ok(); // çıkış cihazı yoksa None; Rebind'de tekrar denenir
+    // Çıkış cihazı yoksa None (telefonda eski cihaz kalmasın); Rebind'de tekrar denenir
+    let bind = || {
+        let ep = bind_endpoint(&en, &hub).ok();
+        if ep.is_none() {
+            hub.set_audio(AudioState::default());
+        }
+        ep
+    };
+    let mut ep = bind();
     for msg in rx {
         match msg {
             AudioMsg::Rebind => {
                 drop(ep.take()); // önce eski callback kaydı silinir
-                ep = bind_endpoint(&en, &hub).ok();
+                ep = bind();
             }
             AudioMsg::Cmd(cmd) => {
                 let Some(e) = &ep else { continue };

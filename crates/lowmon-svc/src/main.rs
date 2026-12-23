@@ -258,10 +258,14 @@ fn run_service() -> windows_service::Result<()> {
         process_id: None,
     };
     let root = service_root();
-    let sid = security::service_sid(NAME).ok();
     let (cfg, cfg_err) = load_config(&root);
     let init = (|| {
-        let key = keystore::load_or_create(&root.join("key.bin"), sid.as_deref())?;
+        let path = root.join("key.bin");
+        // Yalnız ilk oluşturmada gerekir; hata yutulursa anahtar kalıcı olarak kısıtsız kalırdı
+        let sid = (!path.exists())
+            .then(|| security::service_sid(NAME))
+            .transpose()?;
+        let key = keystore::load_or_create(&path, sid.as_deref())?;
         let ticker = Ticker::new(cfg.sampling.interval_ms)?;
         let writer = Writer::open(&root, key, cfg.sampling.interval_ms, now_ms(), uptime_ms())?;
         Ok::<_, std::io::Error>((ticker, writer, key))

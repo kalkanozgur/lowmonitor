@@ -49,6 +49,9 @@ pub(super) fn write_status() {
     v.push(("no_phone", b(!autostart::installed("Phone"))));
     v.push(("no_ai", b(!autostart::installed("Claude"))));
     v.push(("phone", phone.0));
+    // Arayüz: tray'in kendi portuna dönüş "başka program kullanıyor" sayılmasın
+    let port = DECK.with_borrow(|d| Some(d.as_ref()?.config()?.port.to_string()));
+    v.push(("phone_port", port.unwrap_or_default()));
     v.push(("phone_listening", b(phone.1)));
     v.push((
         "lan",

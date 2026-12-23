@@ -40,12 +40,25 @@ impl<T> Drop for Gp<T> {
     }
 }
 
-/// Bir bloğu çizer. `cols`: önceki sütun genişlikleri; ölçülenle büyütülüp geri yazılır (`columns`).
+/// `name` ailesi; yoksa genel sans serif. Çağıran `GdipDeleteFontFamily` ile bırakır.
+pub(super) fn font_family(name: &str) -> *mut GpFontFamily {
+    let mut fam = null_mut();
+    // SAFETY: ad NUL sonlu, çıktı yerel.
+    unsafe {
+        if GdipCreateFontFamilyFromName(wide(name).as_ptr(), null_mut(), &mut fam) != Ok {
+            GdipGetGenericFontFamilySansSerif(&mut fam);
+        }
+    }
+    fam
+}
+
+/// Bir bloğu çizer. `fam`: `font_family`. `cols`: önceki sütun genişlikleri; ölçülenle büyütülüp geri yazılır (`columns`).
 pub(super) fn draw(
     grid: &Grid,
     h: i32,
     dpi: u32,
     cfg: &Config,
+    fam: *mut GpFontFamily,
     cols: &mut Vec<i32>,
 ) -> Option<Image> {
     let text: [Vec<Vec<u16>>; 2] = grid
@@ -54,14 +67,9 @@ pub(super) fn draw(
         .map(|r| r.iter().map(|c| c.text.encode_utf16().collect()).collect());
     // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
     unsafe {
-        let mut fam = null_mut();
-        if GdipCreateFontFamilyFromName(wide(&cfg.font).as_ptr(), null_mut(), &mut fam) != Ok {
-            GdipGetGenericFontFamilySansSerif(&mut fam);
-        }
-        let fam = Gp(fam, GdipDeleteFontFamily);
         let mut font = null_mut();
         let px = cfg.font_pt * dpi as f32 / 72.0;
-        GdipCreateFont(fam.0, px, FontStyleRegular, UnitPixel, &mut font);
+        GdipCreateFont(fam, px, FontStyleRegular, UnitPixel, &mut font);
         let font = Gp(font, GdipDeleteFont);
         let mut fmt = null_mut();
         GdipCreateStringFormat(StringFormatFlagsNoWrap, 0, &mut fmt);
@@ -271,7 +279,7 @@ pub(super) fn draw(
             let g = Gp(g, GdipDeleteGraphics);
             GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
             let mut small = null_mut();
-            GdipCreateFont(fam.0, px * 0.85, FontStyleBold, UnitPixel, &mut small);
+            GdipCreateFont(fam, px * 0.85, FontStyleBold, UnitPixel, &mut small);
             let small = Gp(small, GdipDeleteFont);
             let mut brush: *mut GpSolidFill = null_mut();
             GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);
@@ -303,11 +311,13 @@ pub(super) fn draw(
 /// `edge`: kenar rengi 0xRRGGBB (durum vurgusu, ADR-0051); yoksa temanın ince kenarı. `min_w`: en az genişlik (px, ADR-0067).
 /// `badge`: sağ üst köşede hesap harfi (ADR-0071).
 /// `bg_alpha`: zemin alfası.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_bubble(
     line: &Line,
     edge: Option<u32>,
     dpi: u32,
     cfg: &Config,
+    fam: *mut GpFontFamily,
     min_w: i32,
     bg_alpha: u8,
     badge: Option<char>,
@@ -315,14 +325,9 @@ pub(super) fn draw_bubble(
     let text: Vec<u16> = line.text.encode_utf16().collect();
     // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
     unsafe {
-        let mut fam = null_mut();
-        if GdipCreateFontFamilyFromName(wide(&cfg.font).as_ptr(), null_mut(), &mut fam) != Ok {
-            GdipGetGenericFontFamilySansSerif(&mut fam);
-        }
-        let fam = Gp(fam, GdipDeleteFontFamily);
         let mut font = null_mut();
         GdipCreateFont(
-            fam.0,
+            fam,
             cfg.ai.bubble_pt.unwrap_or(cfg.font_pt) * dpi as f32 / 72.0,
             FontStyleRegular,
             UnitPixel,
@@ -471,7 +476,7 @@ pub(super) fn draw_bubble(
             let disc = Gp(disc.cast::<GpBrush>(), GdipDeleteBrush);
             GdipFillEllipse(g.0, disc.0, rect.X, rect.Y, m, m);
             let mut small = null_mut();
-            GdipCreateFont(fam.0, m * 0.7, FontStyleBold, UnitPixel, &mut small);
+            GdipCreateFont(fam, m * 0.7, FontStyleBold, UnitPixel, &mut small);
             let small = Gp(small, GdipDeleteFont);
             GdipSetStringFormatAlign(fmt.0, StringAlignmentCenter);
             GdipSetStringFormatLineAlign(fmt.0, StringAlignmentCenter);

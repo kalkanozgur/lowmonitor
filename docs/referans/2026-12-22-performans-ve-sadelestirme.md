@@ -136,4 +136,17 @@ Doğrulanmadı: menünün `BAR` ödünçteyken açılıp tray'i düşürdüğü 
 
 Oylama (20 madde): 19 kabul. Ret: `uac` alarmının PID yeniden kullanımıyla takılması (3–1; aynı saniyede iki olay gerekir, sonraki istemde temizlenir).
 Kabul edilenler: gece bakımı hatada sürer, sorgu silinen günü atlar, token okuma hatası kimseyi düşürmez, `write_atomic` ve `key.bin` diske iner, disk tutamacı saklanmaz, boş `config.toml` hatalı, saat koruması ≥ 30 gün, `/v1/info` bayat hatası, tray alarmları servis listesinden korunur, meşgul port reddi, değişmemiş port doğrulanmaz, `taskbar.toml` yazmadan ayrıştırılır, `Interrupt`, soru korunur, `args`, ek girişler, `--hooks off`, `install.ps1` `Lan`, `widget_sync.py` kök denetimi.
-HTTP 400 (OAuth yenileme) incelemesi: günlükte tray'in `.claude` ve `.claude-personal` için başarılı yenilemesi yok; token'lar tray dışında geçersizleşmiş.
+HTTP 400 (OAuth yenileme) incelemesi: nedeni bilinmiyor. Buradaki ilk sonuç ("token'lar tray dışında geçersizleşmiş") yanlıştı: günlükte tray üç girişi de 2026-12-21'de başarıyla yenilemiş (düzeltme, 2026-12-23).
+
+## 10. Altıncı seri: tray donması ve boşta yük (ADR-0075)
+| Yol | Önce | Sonra | Yöntem |
+|---|---|---|---|
+| Dinleyiciyi durdurma (adrese ulaşılamıyorken) | sonsuz (tray donuyor) | 2,7–4,2 ms | bloklu `accept` / `recv_from` + `CancelIoEx`, 3 tur |
+| Balon karesi (canlı hızda, 125 ms arayla) | 1548 µs | 1140 µs | ortanca; yazı tipi ailesi bellekte |
+| Uzun adımda kayan yazı | adım boyunca 4 kare/s | iki tur, sonra 0 | kod + test |
+| PC başında kimse yokken yanıp sönme | 4 çizim/s, 8 tik/s | 0 çizim, 1 tik/s | kod + test; canlı ölçülmedi |
+
+Canlı tray (4. seri kodu, Claude çalışırken): 10,5–12,3 ms/s; ~10'u ana thread. Yeni kodun canlı yükü ölçülmedi.
+
+Oylama (20 madde): 19 kabul. Ret: Claude Code'un yenileme kilidine bakmak (2–2, belgesiz).
+Kabul edilenler: kayan yazı iki tur, yazı tipi ailesi bellekte, boşta animasyon yok, izin / soru yalnız isteyenle kapanır, `invalid_grant` yinelenmez, yenileme 60 s ve tek sunucu, terminal oturumunun hesabı, hook durumu ek girişlerde de bakılır, sembolik bağlı ayar dosyası, `CancelIoEx`, ses aygıtı yokken telefonda eski aygıt kalmaz, arayüz tray'in portunu tray'den sorar, boş `config.toml`, `install.ps1` `Lan` kapalıyken kurala dokunmaz, güvenlik duvarı açtıran test, büyük blok, saat geri alma, bakım zamanlaması, `key.bin` izni.

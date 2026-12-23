@@ -12,6 +12,7 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
+    time::{Duration, Instant},
 };
 
 /// Özet segmentte bir blok = 1 saat.
@@ -242,12 +243,15 @@ pub struct Scheduler {
     master: MasterKey,
     raw_days: u32,
     total_days: u32,
-    tick: u64,
+    /// Sonraki saat denetimi; tekdüze saatle (`interval_ms` 60 s'ye dek çıkar, tick sayılmaz)
+    next: Instant,
+    first: bool,
     last_local_day: Option<u16>,
     running: Option<std::thread::JoinHandle<io::Result<Report>>>,
 }
 
-const FIRST_RUN_TICK: u64 = 300;
+const FIRST_RUN: Duration = Duration::from_secs(300);
+const CHECK: Duration = Duration::from_secs(60);
 
 impl Scheduler {
     pub fn new(root: &Path, master: MasterKey, raw_days: u32, total_days: u32) -> Self {
@@ -256,7 +260,8 @@ impl Scheduler {
             master,
             raw_days,
             total_days,
-            tick: 0,
+            next: Instant::now() + FIRST_RUN,
+            first: true,
             last_local_day: None,
             running: None,
         }
@@ -267,7 +272,7 @@ impl Scheduler {
         (self.raw_days, self.total_days) = (raw_days, total_days);
     }
 
-    /// Her tick çağrılır; 60 tick'te bir saat kontrolü yapar (maliyet ~0).
+    /// Her tick çağrılır; dakikada bir saat kontrolü yapar (maliyet ~0).
     /// Dönüş: bu tick'te biten çalışmanın sonucu (→ `retention_ok` / `retention_error` olayı).
     pub fn tick(&mut self, now_ms: u64) -> Option<io::Result<Report>> {
         // Bitmiş çalışmayı topla (is_finished = atomik okuma); panik de hata sayılır
@@ -278,15 +283,17 @@ impl Scheduler {
             }),
             _ => None,
         };
-        self.tick += 1;
-        if self.tick != FIRST_RUN_TICK && !self.tick.is_multiple_of(60) {
+        let now = Instant::now();
+        if now < self.next {
             return done;
         }
+        self.next = now + CHECK;
+        let first = std::mem::take(&mut self.first);
         let mut lt = windows_sys::Win32::Foundation::SYSTEMTIME::default();
         // SAFETY: çıktı yapısı yığında.
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut lt) };
         let due_daily = lt.wHour == 3 && self.last_local_day != Some(lt.wDay);
-        if self.tick != FIRST_RUN_TICK && !due_daily {
+        if !first && !due_daily {
             return done;
         }
         if self.running.as_ref().is_some_and(|h| !h.is_finished()) {
@@ -316,6 +323,21 @@ impl Scheduler {
 mod tests {
     use super::*;
     use crate::writer::Writer;
+
+    /// Bakım tick sayısına değil geçen süreye bağlı (`interval_ms` 60 s iken 300 tick = 5 saatti).
+    #[test]
+    fn scheduler_runs_by_elapsed_time() {
+        let root = std::env::temp_dir().join(format!("lowmon-test-{}-sched", std::process::id()));
+        let mut s = Scheduler::new(&root, [3; 32], 7, 30);
+        for _ in 0..FIRST_RUN.as_secs() + 1 {
+            assert!(s.tick(0).is_none());
+        }
+        assert!(s.running.is_none() && s.first);
+        s.next = Instant::now();
+        s.tick(0);
+        assert!(s.running.is_some() && !s.first);
+        assert!(s.next > Instant::now() + CHECK / 2);
+    }
     use lowmon_core::{
         codec::GapReason,
         time::{DAY_MS, segment_name},

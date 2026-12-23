@@ -30,6 +30,7 @@ Bakılmadı: `lowmon-ui`, `lowmon-deck`, `lowmon-tray`, `lowmon-taskbar`, `lowmo
 - `pipe.rs` `encode().len() - 4` taşması: `proto::encode` her zaman 4 baytlık uzunlukla başlar.
 - `server.rs` `c.every` ile sıfıra bölme: `parse_rate` yalnız 1000 / 2000 / 5000 kabul eder.
 - `server.rs` kapanan soketin `WSAPoll`'u düşürmesi: denendi, `POLLNVAL` döner, sunucu sürer.
+- `pipe.rs` ACL'i istemciye pipe açma hakkı veriyor (ADR-0018 ile çelişki): denendi, istemci okuyup yazar ama ikinci sunucu ucu reddedilir (hata 5), koruma çalışıyor.
 
 ## 2. Ajanlar
 | Model | Biten dosya | Süre | Bulgu | Gerçek ve yeni |
