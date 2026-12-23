@@ -439,8 +439,8 @@ fn diag_send(hwnd: HWND) {
         return;
     };
     let ask = tr(
-        "Rapor Not Defteri'nde açıldı. Token satırları çıkarıldı, kullanıcı adı ve IP adresleri maskelendi; ayarlar ve son günlük satırları içinde.\n\nİstemediğiniz satırları silebilir, en üste sorunu yazabilirsiniz; sonra dosyayı kaydedin.\n\nRapor internetten geliştiriciye gönderilir, herkese açık yayımlanmaz. Gönderilsin mi?",
-        "The report opened in Notepad. Token lines were removed, your user name and IP addresses masked; it contains settings and recent log lines.\n\nYou can delete lines you do not want to share and describe the problem at the top; then save the file.\n\nThe report is sent to the developer over the internet and is not published. Send it?",
+        "Rapor Not Defteri'nde açıldı. Token satırları çıkarıldı, kullanıcı adı, IP adresleri ve Claude hesap kimliği maskelendi; ayarlar ve son günlük satırları içinde.\n\nİstemediğiniz satırları silebilir, en üste sorunu yazabilirsiniz; sonra dosyayı kaydedin.\n\nRapor internetten geliştiriciye gönderilir, herkese açık yayımlanmaz. Gönderilsin mi?",
+        "The report opened in Notepad. Token lines were removed, your user name, IP addresses and Claude account id masked; it contains settings and recent log lines.\n\nYou can delete lines you do not want to share and describe the problem at the top; then save the file.\n\nThe report is sent to the developer over the internet and is not published. Send it?",
     );
     if msgbox(ask, title, MB_YESNO | MB_ICONQUESTION) != IDYES {
         return;

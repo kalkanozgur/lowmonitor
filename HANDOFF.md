@@ -3,7 +3,7 @@
 
 ## Devir (2026-12-23) — tanılama raporu girişsiz (dal `feat/diag-send`, ADR-0076)
 **Durum:** bitti; uçtan uca denendi (gerçek rapor gizli `lowmonitor-reports` deposuna issue olarak düştü).
-- IP maskeleme ve issue taslağının kaldırılması çalışan tray'de (`target\r7`) yok; sonraki derlemeyle gelir. Claude hook'ları hâlâ `target\r6`'ya bakıyor.
+- Çalışan tray `target\r8\release`'ten (IP ve Claude hesap kimliği maskeli, issue taslağı yok). Claude hook'ları hâlâ `target\r6`'ya bakıyor.
 - GitHub anahtarının süresi dolunca gönderim `HTTP 502` verir: `infra/diag-worker/README.md` > Bakım. `preview_urls = false` canlıya sonraki `wrangler deploy` ile geçer.
 
 ## Devir (2026-12-22) — performans serileri (dal `claude/sharp-goodall-7bfa3e`)

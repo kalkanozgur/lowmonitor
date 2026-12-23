@@ -1,5 +1,5 @@
 //! "Tanılama ▸ Rapor" (ADR-0043): sorun gideren için tek metin dosyası. Yalnız okur; token içeren
-//! satırlar çıkarılır, kullanıcı adı ve IP adresleri maskelenir. Kullanıcı önce Notepad'de görür; gönderme onayla (ADR-0076).
+//! satırlar çıkarılır, kullanıcı adı, IP adresleri ve Claude hesap kimliği maskelenir. Kullanıcı önce Notepad'de görür; gönderme onayla (ADR-0076).
 use lowmon_ai::win::wide;
 use std::{fmt::Write as _, os::windows::process::CommandExt, path::PathBuf, process::Command};
 use windows_sys::Win32::{
@@ -76,7 +76,7 @@ fn tail(text: &str, n: usize) -> String {
 }
 
 /// Sır *değeri* taşıyabilen satırları çıkarır (`token = …`, `Authorization: …`, `sk-ant-…`);
-/// "OAuth token yenilendi" gibi yalnız sözcük geçen satırlar kalır. `user` ve IP adreslerini maskeler.
+/// "OAuth token yenilendi" gibi yalnız sözcük geçen satırlar kalır. `user`, IP ve hesap kimliğini maskeler.
 fn redact(text: &str, user: &str) -> String {
     let mut out: Vec<String> = text
         .lines()
@@ -90,7 +90,25 @@ fn redact(text: &str, user: &str) -> String {
         .collect();
     out.push(String::new());
     let joined = out.join("\n");
-    mask_ips(&mask_ci(&joined, user, "<kullanıcı>"))
+    mask_accounts(&mask_ips(&mask_ci(&joined, user, "<kullanıcı>")))
+}
+
+/// Günlükteki Claude hesap kimliğini (`aktif hesap 1a2b3c4d`, `→ org 1a2b3c4d`) `<hesap>` yapar.
+fn mask_accounts(text: &str) -> String {
+    let mut out = text.to_string();
+    for key in ["aktif hesap ", " org "] {
+        let mut parts = out.split(key);
+        let mut s = parts.next().unwrap_or_default().to_string();
+        for p in parts {
+            let id = |c: char| c.is_ascii_hexdigit() || c == '-';
+            let n = p.find(|c| !id(c)).unwrap_or(p.len());
+            s.push_str(key);
+            s.push_str(if n >= 8 { "<hesap>" } else { &p[..n] });
+            s.push_str(&p[n..]);
+        }
+        out = s;
+    }
+    out
 }
 
 /// IPv4 ve IPv6 adreslerini `<ip>` yapar; port, saat ve sürüm numarası kalır.
@@ -333,6 +351,17 @@ api_key=\"q\"";
         let keep =
             "2026-12-23 09:25:40.208 v1.6.1 10.0.26300.1 std::net dead::beef_x a :: b <ip> ç";
         assert_eq!(mask_ips(keep), keep);
+    }
+
+    #[test]
+    fn masks_account_ids_only() {
+        let t = "ai: aktif hesap 1a2b3c4d\nai: .claude-work → org 12345678\nOAuth hesabı org 1a2b3c4d-0000-4000-8000-000000000001";
+        let want =
+            "ai: aktif hesap <hesap>\nai: .claude-work → org <hesap>\nOAuth hesabı org <hesap>";
+        assert_eq!(mask_accounts(t), want);
+        assert_eq!(mask_accounts(want), want);
+        let keep = "aktif hesap OAuth\nbuild 1a2b3c4d org yok";
+        assert_eq!(mask_accounts(keep), keep);
     }
 
     #[test]
