@@ -69,8 +69,8 @@ thread_local! {
     static VERBOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Ayrıntılı balon animasyonu: (adım değişim anı ms, son çizilen kare, sürüyor mu)
     static ANIM: std::cell::Cell<(i64, u32, bool)> = const { std::cell::Cell::new((0, 0, false)) };
-    /// Son görülen plan adımı (sıra, sayı, metin): değişince animasyon baştan başlar
-    static STEP_SEEN: RefCell<Option<(usize, usize, String)>> = const { RefCell::new(None) };
+    /// Son gösterilen plan adımları ve animasyonlarının başlangıcı (ms); sondaki şu an balonda
+    static STEPS_SEEN: RefCell<Vec<(bubble::Step, i64)>> = const { RefCell::new(Vec::new()) };
     /// Log'a yazılmış Antigravity araç adları (veri toplama, ADR-0067; süreç başına bir kez)
     static AG_TOOLS: RefCell<std::collections::HashSet<String>> = RefCell::default();
     /// Log'a yazılmış Claude alt ajan olay türleri (veri toplama, ADR-0068 Faz 0; süreç başına bir kez)

@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.7.0] - 2026-12-23
 ### Eklendi
 - Ayrıntılı AI balonu (ADR-0067, `taskbar.toml` `[ai] bubble_verbose`, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"; varsayılan kapalı): 4 satır proje / durum / `Adım n/m · metin` / son araç. Plan adımı Claude Code'un `update_plan` / `TodoWrite` çağrısından; adım değişince daktilo, uzun adım kayan yazı (çalışırken ≤ 4 balon çizimi/sn); bu görünümde "çalışıyor" balonu solmaz
 - Antigravity veri toplama (ADR-0067 Faz 2 için): tanınmayan araçların adı ve argüman adları tray log'una bir kez yazılır (değerler yazılmaz)
@@ -19,6 +21,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Claude Code hook'u kabuk açmadan çalışır: araç çağrısı başına ~70 ms daha az işlemci (Claude Code ≥ 2.1.139; kurulu olanlar kendiliğinden yenilenir, ADR-0074)
 - Claude Code hook'ları ek girişlere de kurulur (`~/.claude-<ad>`, menüden "yeniden kur"); LowMonitor kaldırılınca hook girdileri silinir (ADR-0074)
 - Ayrıntılı AI balonunda uzun adım iki tur kayar, sonra kesik durur; PC başında 5 dk kimse yoksa yanıp sönme ve kayan yazı durur (ADR-0075)
+- Birden çok oturum çalışırken de kayan yazı iki turda durur; balon oturumlar arasında gidip geldikçe baştan başlıyor, hiç durmuyordu
 - Fare hareket ederken ses tekerleği kancası daha az işlemci harcar: 1000 Hz farede 32,6 → 1,7 ms/s, 125 Hz'de 5,8 → 1,8 (`lowvolume` 0.1.2). Taskbar'a girişten sonraki ilk ~50 ms'de tekerlek yakalanmayabilir
 
 ### Kaldırıldı
