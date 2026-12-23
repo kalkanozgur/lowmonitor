@@ -284,9 +284,17 @@ pub fn svc_config_path() -> std::path::PathBuf {
         .join("config.toml")
 }
 
-/// Dosya yoksa varsayılanlar; okunamaz / bozuksa hata (yazmaya izin verilmez).
+/// Dosya yoksa varsayılanlar; okunamaz / bozuk / boşsa hata (yazmaya izin verilmez). Boş dosyada varsayılanları
+/// göstermek yanlış: servis ayarı hatalı sayıp silmeyi durdurur, "Kaydet" ise uzun saklamayı 30 güne indirirdi.
 pub fn svc_load(path: &std::path::Path) -> Result<SvcForm, String> {
     let c = match std::fs::read_to_string(path) {
+        Ok(t) if t.trim().is_empty() => {
+            let m = lowmon_ai::text::tr(
+                "config.toml boş: eski kayıtlar silinmiyor. Saklama süresini dosyaya yazın ya da dosyayı silin",
+                "config.toml is empty: old records are kept. Write the retention days or delete the file",
+            );
+            return Err(m.into());
+        }
         Ok(t) => lowmon_core::config::Config::parse(&t)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(e.to_string()),
@@ -521,6 +529,9 @@ interval_ms = 5
 ",
         )
         .unwrap();
+        assert!(svc_load(&path).is_err());
+        // Boş dosya varsayılan sayılmaz: "Kaydet" 365 günlük saklamayı 30'a indirirdi
+        std::fs::write(&path, "\n").unwrap();
         assert!(svc_load(&path).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

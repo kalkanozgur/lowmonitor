@@ -1,13 +1,6 @@
 use super::*;
 use std::net::TcpListener;
 
-#[test]
-fn is_local_detects_foreign_ip() {
-    assert!(is_local("127.0.0.1"));
-    assert!(is_local(&lan_ip()));
-    assert!(!is_local("192.0.2.55")); // TEST-NET, hiçbir PC'de yok
-}
-
 struct Null;
 impl Backend for Null {
     fn audio(&self, _: AudioCmd) {}
@@ -452,7 +445,7 @@ fn sensors_subscription() {
 
 #[test]
 fn discovery_replies_only_to_query() {
-    let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let sock = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
     let addr = sock.local_addr().unwrap();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let b = Beacon {
@@ -462,7 +455,7 @@ fn discovery_replies_only_to_query() {
         name: "pc".into(),
     };
     let t = {
-        let (stop, b) = (stop.clone(), b.clone());
+        let (sock, stop, b) = (sock.clone(), stop.clone(), b.clone());
         std::thread::spawn(move || discovery_loop(&sock, &b, &stop))
     };
     let c = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -473,9 +466,14 @@ fn discovery_replies_only_to_query() {
     c.send_to(&DISCOVER_REQ, addr).unwrap();
     let (n, _) = c.recv_from(&mut buf).unwrap();
     assert_eq!(decode_beacon(&buf[..n]), Some(b));
+    // Bekleyen `recv_from` datagram göndermeden uyanır (`Listeners::stop`)
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    c.send_to(&[0], addr).unwrap();
-    t.join().unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    while !t.is_finished() {
+        assert!(std::time::Instant::now() < until, "recv_from uyanmadı");
+        sock.cancel();
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 #[test]
@@ -842,20 +840,38 @@ fn bind_error_explains_wrong_ip() {
     );
 }
 
+/// Gerçek LAN adresi dinlenmez: her yeni test exe'si güvenlik duvarı penceresi açtırırdı.
 #[test]
 fn stale_bind_falls_back_to_lan_ip() {
+    assert_eq!(bind_ip("192.0.2.1"), lan_ip()); // TEST-NET: bu PC'de yok
+    assert_eq!(bind_ip("127.0.0.1"), "127.0.0.1");
+    assert_eq!(bind_ip(&lan_ip()), lan_ip());
+    assert_eq!(bind_ip("a\0b"), "a\0b"); // bozuk adres LAN'a açılmaz
+}
+
+/// `stop` bağlantı kurmadan uyandırır (ağ değişince adrese ulaşılamaz), hemen döner ve port boşalır.
+#[test]
+fn stop_wakes_listeners_without_connecting() {
     let hub = Arc::new(Hub::default());
     let backend: Arc<dyn Backend> = Arc::new(Null);
-    // TEST-NET adresi bu PC'de yok → AddrNotAvailable → lan_ip()
-    let cfg = Config {
-        bind: "192.0.2.1".into(),
-        port: 0,
+    let cfg = |port| Config {
+        bind: "127.0.0.1".into(),
+        port,
         token: "t".into(),
         power: true,
     };
-    let r = listen(cfg, &hub, &backend).expect("lan_ip'ye düşmeli");
-    assert_eq!(r.cfg.bind, lan_ip());
-    r.stop();
+    let r = listen(cfg(0), &hub, &backend).unwrap();
+    let port = r.addrs[0].port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        r.stop();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(Duration::from_secs(1))
+        .expect("stop takıldı");
+    listen(cfg(port), &hub, &backend)
+        .expect("port boşalmalı")
+        .stop();
 }
 
 #[test]

@@ -5,6 +5,7 @@
 **Durum:** üç seri bitti (ADR-0072), PR #135 birleşti. Canlı 12,94 → ~3,0 ms/s, sonra ana thread 3,2 → 2,2. 334 test geçti. Yeni tray bu worktree'nin `target\r4\release`'inden çalışıyor. Büyük dosyalar (`tray/ai.rs`, `tray/main.rs`, `ui/main.rs`, `deck/lib.rs`, `taskbar/bar.rs`) alt modüllere bölündü.
 - 4. seri (hata avı, dal `perf/round-4`, ADR-0073): 22 düzeltme, 342 test. Servis düzeltmeleri **kurulumla gelir** (kurulu servis eski). Yeni tray `target\r5\release`'ten çalışıyor.
 - 5. seri (dal `perf/round-5`, ADR-0074): 19 düzeltme, 348 test. Hook artık kabuk açmıyor (araç çağrısı başına ~70 ms CPU). Yeni tray **başlatılmadı**: ilk açılışta `~/.claude/settings.json`'daki hook girdilerini yeniler, kullanıcı başındayken yapılacak.
+- 6. seri (dal `perf/round-6`, ADR-0075): 19 düzeltme, 354 test. Ağ değişince tray donması giderildi (gerçek Wi-Fi kesintisiyle denenmedi); boşta animasyon durur. Yeni tray derlemesi `target\r6\release`, **başlatılmadı** (5. serideki neden); canlı yük o zaman ölçülecek.
 - Elle denenecek: tray sağ tık menüsü (artık kuyruktan açılır), arayüzden port değiştirme, kurulum sihirbazını iptal, USB belleği "Güvenle kaldır" (servis disk tutamacını açık tutuyor olabilir; doğrulanmadı).
 - Sonra: elle deneme (explorer yeniden başlatma, Başlat menüsü, taskbar gizleme, tam ekran, iki monitör); `lowvolume` fare kancası (ayrı depo). Ölçümde `TotalProcessorTime` değil `QueryProcessCycleTime`.
 

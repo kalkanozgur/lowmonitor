@@ -291,10 +291,25 @@ fn valid_org(v: &str) -> bool {
         })
 }
 
+/// Terminalde değişken yok: ek girişin (`CLAUDE_CONFIG_DIR=…\.claude-<ad>`) org'u tray'in `accounts.txt`'inden.
 fn org() -> Option<String> {
-    std::env::var("CLAUDE_CODE_ORGANIZATION_UUID")
-        .ok()
+    let env = |k: &str| std::env::var(k).ok();
+    env("CLAUDE_CODE_ORGANIZATION_UUID")
+        .or_else(|| {
+            let dir = env("CLAUDE_CONFIG_DIR")?;
+            let list =
+                std::path::Path::new(&env("LOCALAPPDATA")?).join(r"LowMonitor\ai\accounts.txt");
+            org_of(&std::fs::read_to_string(list).ok()?, &dir)
+        })
         .filter(|v| valid_org(v))
+}
+
+/// `org\tad` satırlarından `dir` klasörünün girişi (`lowmon-ai` `account_label` ile aynı ad).
+fn org_of(accounts: &str, dir: &str) -> Option<String> {
+    let name = std::path::Path::new(dir).file_name()?.to_str()?;
+    let label = name.strip_prefix(".claude-")?;
+    let mut rows = accounts.lines().filter_map(|l| l.split_once('\t'));
+    rows.find(|(_, l)| *l == label).map(|(o, _)| o.into())
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -550,6 +565,12 @@ fn message(
             && let Some(id) = field(doc, "tool_use_id").filter(|id| valid_tool_id(id))
         {
             out.extend_from_slice(b"\",\"tool_use_id\":\"");
+            out.extend_from_slice(id);
+        }
+        // Yalnız kök alan (`tool_input`'tan önce gelir): aracın kendi girdisindeki aynı ad sayılmaz
+        let root = &doc[..value_at(doc, "tool_input").unwrap_or(doc.len())];
+        if let Some(id) = field(root, "agent_id").filter(|id| valid_tool_id(id)) {
+            out.extend_from_slice(b"\",\"agent\":\"");
             out.extend_from_slice(id);
         }
     }
@@ -1159,6 +1180,16 @@ mod tests {
     }
 
     #[test]
+    fn org_from_config_dir() {
+        let list = "o-1\tclaude\no-2\twork\n";
+        let of = |d: &str| org_of(list, d);
+        assert_eq!(of(r"C:\Users\x\.claude-work").as_deref(), Some("o-2"));
+        assert_eq!(of(r"C:\Users\x\.claude-work\").as_deref(), Some("o-2"));
+        assert_eq!(of(r"C:\Users\x\.claude"), None); // varsayılan giriş: boş org
+        assert_eq!(of(r"D:\work"), None);
+    }
+
+    #[test]
     fn claude_subagent_and_agent_id_report_root_keys() {
         let pre = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Agent","tool_use_id":"u1","tool_input":{"description":"scan","prompt":"secret"}}"#;
         let out = String::from_utf8(message(pre, || None, None, None).unwrap()).unwrap();
@@ -1179,10 +1210,15 @@ mod tests {
             ),
             "{out}"
         );
-        assert!(!out.contains("a1"));
+        assert!(out.contains(r#""agent":"a1""#), "{out}");
 
         let plain = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
         let out = String::from_utf8(message(plain, || None, None, None).unwrap()).unwrap();
         assert!(!out.contains("arg_keys"), "{out}");
+        assert!(!out.contains(r#""agent""#), "{out}");
+        // aracın kendi girdisindeki aynı ad ajan sayılmaz
+        let own = br#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"X","tool_input":{"agent_id":"b"}}"#;
+        let out = String::from_utf8(message(own, || None, None, None).unwrap()).unwrap();
+        assert!(!out.contains(r#""agent""#), "{out}");
     }
 }

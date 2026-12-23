@@ -1,10 +1,6 @@
 //! Claude Code / Antigravity hook'larını kurma, kaldırma, yenileme (ADR-0034, ADR-0066).
 use super::*;
 
-pub(super) fn claude_settings() -> std::path::PathBuf {
-    lowmon_ai::claude_dir().join("settings.json")
-}
-
 #[derive(Clone, Copy)]
 enum HookTarget {
     Claude,
@@ -63,7 +59,10 @@ fn write_hooks(
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    lowmon_ai::win::write_atomic(path, out.as_bytes()).map_err(|e| e.to_string())?;
+    // Sembolik bağ (dotfiles deposu) düz dosyayla değişmesin: hedefi yazılır
+    let real = path.is_symlink().then(|| std::fs::canonicalize(path).ok());
+    let target = real.flatten().unwrap_or_else(|| path.into());
+    lowmon_ai::win::write_atomic(&target, out.as_bytes()).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -73,6 +72,13 @@ fn files(target: HookTarget, installing: bool) -> Vec<std::path::PathBuf> {
         HookTarget::Claude => lowmon_ai::settings_files(installing),
         HookTarget::Antigravity => vec![lowmon_ai::hooks::ag_config_path()],
     }
+}
+
+/// Claude hook'u herhangi bir girişte kurulu mu (menü ve arayüzde "kaldır" açık).
+pub(super) fn claude_hooks_on() -> bool {
+    files(HookTarget::Claude, false)
+        .iter()
+        .any(|p| std::fs::read_to_string(p).is_ok_and(|t| lowmon_ai::hooks::installed(&t)))
 }
 
 /// Açılışta: hook'lar kuruluysa ama eskiyse (ADR-0051 / ADR-0066 / ADR-0074) kendi girdilerimizi yeniler, sessiz.

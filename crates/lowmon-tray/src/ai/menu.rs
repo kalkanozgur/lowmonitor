@@ -135,9 +135,7 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
         .collect();
     out.push(("ai_providers", on.join(",")));
     out.push(("ai_key", u8::from(session_file().exists()).to_string()));
-    let hooks =
-        std::fs::read_to_string(claude_settings()).is_ok_and(|t| lowmon_ai::hooks::installed(&t));
-    out.push(("ai_hooks", u8::from(hooks).to_string()));
+    out.push(("ai_hooks", u8::from(claude_hooks_on()).to_string()));
     let ag_hooks = std::fs::read_to_string(lowmon_ai::hooks::ag_config_path())
         .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
     out.push(("ag_hooks", u8::from(ag_hooks).to_string()));
@@ -243,8 +241,7 @@ pub fn menu() -> HMENU {
             crate::wide(tr("sessionKey'i sil", "Delete sessionKey")).as_ptr(),
         );
         // ADR-0034: etkinlik balonu için Claude Code hook'ları
-        let on = std::fs::read_to_string(claude_settings())
-            .is_ok_and(|t| lowmon_ai::hooks::installed(&t));
+        let on = claude_hooks_on();
         AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(
             sub,

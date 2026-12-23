@@ -85,6 +85,11 @@ pub struct Http(Handle);
 
 impl Http {
     pub fn new(user_agent: &str) -> Self {
+        Self::with_receive_timeout(user_agent, 15_000)
+    }
+
+    /// `new`; yanıt için en çok `receive_ms` beklenir.
+    pub fn with_receive_timeout(user_agent: &str, receive_ms: i32) -> Self {
         let ua = wide(user_agent);
         // SAFETY: ua NUL sonlu; null proxy adları geçerli.
         let mut s = unsafe {
@@ -113,7 +118,7 @@ impl Http {
             let flags: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
             // SAFETY: s geçerli oturum; flags çağrı boyunca canlı.
             unsafe {
-                WinHttpSetTimeouts(s, 10_000, 10_000, 15_000, 15_000);
+                WinHttpSetTimeouts(s, 10_000, 10_000, 15_000, receive_ms);
                 WinHttpSetOption(
                     s,
                     WINHTTP_OPTION_DECOMPRESSION,

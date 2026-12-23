@@ -252,7 +252,8 @@ impl Bar {
             }
             let min_w = b.min_w.unwrap_or(0);
             let bg = bubble_bg_alpha(self.cfg.ai.bubble_transparency, working);
-            let Some(img) = draw_bubble(&line, edge, dpi, &self.cfg, min_w, bg, badge) else {
+            let Some(img) = draw_bubble(&line, edge, dpi, &self.cfg, self.fam, min_w, bg, badge)
+            else {
                 return;
             };
             if let Some(m) = &mut b.min_w {

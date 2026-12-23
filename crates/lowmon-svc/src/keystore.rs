@@ -23,7 +23,9 @@ pub fn load_or_create(path: &Path, owner_sid: Option<&str>) -> io::Result<Master
     f.write_all(&blob)?;
     f.sync_all()?; // elektrik kesintisinde kaybolursa bütün kayıtlar okunamaz
     if let Some(sid) = owner_sid {
-        security::set_dacl(path, &format!("D:P(A;;FA;;;{sid})"))?;
+        security::set_dacl(path, &format!("D:P(A;;FA;;;{sid})")).inspect_err(|_| {
+            let _ = std::fs::remove_file(path); // sonraki açılış kısıtsız dosyayı kabul etmesin
+        })?;
     }
     Ok(key)
 }
@@ -46,6 +48,10 @@ mod tests {
             "anahtar düz metin yazılmış"
         );
         assert_eq!(load_or_create(&p, None).unwrap(), a);
+        // İzin yazılamadı: kısıtsız dosya kalmaz, sonraki açılış yeniden dener
+        let p = dir.join("key2.bin");
+        assert!(load_or_create(&p, Some("bozuk")).is_err());
+        assert!(!p.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

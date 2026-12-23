@@ -6,6 +6,39 @@ pub const TIMER_BLINK: usize = 0xA3;
 /// En kısa renk kademesi ~160 ms, dalga / balon karesi 250 ms: 125 ms hiçbirini atlamaz (ADR-0072)
 pub(super) const BLINK_STEP_MS: u32 = 125;
 const BLINK_PERIOD_MS: i64 = 2000;
+/// PC'nin başında kimse yokken (bu süredir girdi yok) animasyon durur, zamanlayıcı seyrekleşir (ADR-0075)
+const AWAY_AFTER_MS: u32 = 5 * 60_000;
+const AWAY_STEP_MS: u32 = 1000;
+
+thread_local! {
+    /// Son `blink_tick`'te kullanıcı başında değildi
+    static AWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tik sayacı 49 günde bir döner: fark sarmalı alınır.
+pub(super) fn is_away(last_input: u32, now: u32) -> bool {
+    now.wrapping_sub(last_input) >= AWAY_AFTER_MS
+}
+
+fn user_away() -> bool {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: çıktı yapısı yığında, boyutu yazılı.
+    unsafe { GetLastInputInfo(&mut i) != 0 && is_away(i.dwTime, GetTickCount()) }
+}
+
+/// Animasyon saati; kullanıcı yokken 0 = taban rengi (donmuş sarı "bekliyor" sanılmasın).
+fn anim_ms() -> i64 {
+    if AWAY.get() {
+        0
+    } else {
+        lowmon_ai::fetch::now_ms()
+    }
+}
 /// Yanıp sönerken tam `render` aralığı
 const RENDER_EVERY_MS: i64 = 2000;
 /// Renk kademesi sayısı − 1: metin rengi, ¼, ½, ¾, sarı. Tur (2 s) başına 8 çizim (her tikte değil).
@@ -42,7 +75,7 @@ pub(super) fn ag_activity(light: bool) -> (Option<u32>, Option<u8>) {
     if kind == Kind::Working {
         (
             Some(color(Level::Normal, light)),
-            Some(wave_phase(lowmon_ai::fetch::now_ms())),
+            Some(wave_phase(anim_ms())),
         )
     } else {
         (Some(kind_rgb(kind, light)), None)
@@ -67,7 +100,7 @@ fn kind_rgb(kind: lowmon_ai::activity::Kind, light: bool) -> u32 {
         Kind::Waiting => color(Level::Warn, light),
         Kind::Error => color(Level::Critical, light),
         Kind::Done => done_rgb(light),
-        Kind::Working => blink(color(Level::Normal, light), lowmon_ai::fetch::now_ms()),
+        Kind::Working => blink(color(Level::Normal, light), anim_ms()),
     }
 }
 
@@ -108,12 +141,17 @@ pub(super) fn sync_blink() {
                 }
             })
     };
+    let step = if AWAY.get() {
+        AWAY_STEP_MS
+    } else {
+        BLINK_STEP_MS
+    };
     let active = (c_work && visible(Provider::Claude)) || (ag_work && visible(Provider::Gemini));
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
     unsafe {
         if active {
-            SetTimer(owner, TIMER_BLINK, BLINK_STEP_MS, None);
+            SetTimer(owner, TIMER_BLINK, step, None);
         } else {
             KillTimer(owner, TIMER_BLINK);
         }
@@ -152,10 +190,14 @@ pub fn blink_tick() {
             a.has_working(Source::Antigravity),
         )
     });
+    let away = user_away();
+    if AWAY.replace(away) != away {
+        sync_blink();
+    }
     let now_ms = lowmon_ai::fetch::now_ms();
     // Kademe yeter: tema (kayıt defteri) her tikte okunmaz, değişimi `DEFER_THEME` çizer
-    let c = c_work.then(|| blink(color(Level::Normal, false), now_ms));
-    let w = ag_work.then(|| wave_phase(now_ms));
+    let c = c_work.then(|| blink(color(Level::Normal, false), anim_ms()));
+    let w = ag_work.then(|| wave_phase(anim_ms()));
     if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
         let (at, light) = RENDERED.get();
         // Tam tur sürer: Codex / Gemini okuması ve süre metinleri `render`'da
@@ -170,7 +212,11 @@ pub fn blink_tick() {
     }
     // Ayrıntılı balon karesi (ADR-0067): kare değiştiyse balon yeniden yazılır (metin aynıysa çizim yok)
     let (t0, frame, more) = ANIM.get();
-    if VERBOSE.get() && more && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame {
+    if !away
+        && VERBOSE.get()
+        && more
+        && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame
+    {
         show_activity();
     }
 }

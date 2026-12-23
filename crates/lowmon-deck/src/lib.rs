@@ -15,7 +15,7 @@
 
 use lowdeck_proto::*;
 use std::io::{BufReader, BufWriter};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
 use std::time::Duration;
 

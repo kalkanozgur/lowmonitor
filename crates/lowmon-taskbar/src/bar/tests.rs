@@ -42,6 +42,7 @@ fn cost() {
     // SAFETY: jeton test sonunda kapatılır.
     unsafe { GdiplusStartup(&mut gdip, &input, null_mut()) };
     let cfg = Config::default();
+    let fam = font_family(&cfg.font);
     let line = |s: &str| Line {
         text: s.into(),
         rgb: 0xFFFFFF,
@@ -50,11 +51,11 @@ fn cost() {
         .with_icon(Provider::Claude, 0xFFB74D);
     let mut cols = Vec::new();
     t("draw (AI bloğu)", 500, || {
-        assert!(draw(&ai, 48, 96, &cfg, &mut cols).is_some());
+        assert!(draw(&ai, 48, 96, &cfg, fam, &mut cols).is_some());
     });
     let text = line("lowmonitor · 3/7\nplan adımı metni burada\nBash: cargo test");
     t("draw_bubble", 500, || {
-        assert!(draw_bubble(&text, None, 96, &cfg, 0, 140, Some('w')).is_some());
+        assert!(draw_bubble(&text, None, 96, &cfg, fam, 0, 140, Some('w')).is_some());
     });
     t("font ailesi + font", 500, || unsafe {
         let (mut fam, mut font) = (null_mut(), null_mut());
@@ -73,7 +74,10 @@ fn cost() {
         widget_possible();
     });
     // SAFETY: test başındaki jeton; GDI+ nesneleri silindi.
-    unsafe { GdiplusShutdown(gdip) };
+    unsafe {
+        GdipDeleteFontFamily(fam);
+        GdiplusShutdown(gdip);
+    }
 
     // Uçtan uca: ekran dışında, başka thread'in penceresi taskbar yerine geçer (explorer gibi)
     let (tx, rx) = std::sync::mpsc::channel();

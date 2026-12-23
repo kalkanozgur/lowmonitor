@@ -250,9 +250,13 @@ pub(super) fn lan_ip() -> String {
         .unwrap_or_else(|_| "127.0.0.1".into())
 }
 
-/// Adres bu PC'nin mi? Yerel olmayan adrese bind 10049 ile düşer.
-pub(super) fn is_local(ip: &str) -> bool {
-    UdpSocket::bind((ip, 0)).is_ok()
+/// Dinlenecek adres: `deck.toml` `bind`; o adres artık bu PC'de yoksa (10049, DHCP değiştirdi) şu anki LAN IP'si.
+/// Başka hata (yanlış yazılmış adres) LAN'a düşürmez, dinlerken kullanıcıya görünür.
+pub(super) fn bind_ip(requested: &str) -> String {
+    match UdpSocket::bind((requested, 0)) {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => lan_ip(),
+        _ => requested.into(),
+    }
 }
 
 /// Çalışan deck: hub + arka uç + dinleyiciler. Arka uç ve LowMonitor thread'leri süreç boyunca yaşar.
@@ -287,16 +291,11 @@ impl Running {
     }
 
     /// IP değişimi sonrası: dinlenen adres artık istenen adres değil mi (DHCP yeni IP verdi / eski IP geri geldi)?
-    /// İstenen = `deck.toml` `bind` bu PC'deyse o, değilse `lan_ip()`. Dinleme yoksa `false` (reload hatası menüde).
+    /// Dinleme yoksa `false` (reload hatası menüde).
     pub fn bind_stale(&self) -> bool {
-        self.listeners.as_ref().is_some_and(|l| {
-            let want = if is_local(&l.requested) {
-                l.requested.clone()
-            } else {
-                lan_ip()
-            };
-            want != l.cfg.bind
-        })
+        self.listeners
+            .as_ref()
+            .is_some_and(|l| bind_ip(&l.requested) != l.cfg.bind)
     }
 
     /// Dinlemeyi (yeniden) aç. "Ayarı yeniden yükle": eskiyi durdur, istemcileri düşür, yeniyi aç; olmazsa eskiye dön.
@@ -343,25 +342,48 @@ pub(super) struct Listeners {
     /// `deck.toml` `bind`'i (düşmeden önce); `cfg.bind` dinlenen adres.
     requested: String,
     /// İlki `bind` (LAN), varsa ikincisi loopback.
+    #[cfg(test)]
     pub(super) addrs: Vec<std::net::SocketAddr>,
-    /// Keşif soketi açıksa: `stop`'ta uyandırmak için kendine datagram.
-    udp_wake: Option<SocketAddr>,
+    /// Dinleyicilerin soketleri (`stop` bekleyen çağrıyı iptal eder). Paylaşımlı: thread biterken tutamaç
+    /// kapanıp numarası başka nesneye geçmesin.
+    socks: Vec<Arc<dyn Sock>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
+/// Bekleyen `accept` / `recv_from`'u iptal edilebilen soket.
+pub(super) trait Sock: Send + Sync {
+    fn cancel(&self);
+}
+
+#[cfg(windows)]
+impl<T: std::os::windows::io::AsRawSocket + Send + Sync> Sock for T {
+    fn cancel(&self) {
+        use windows::Win32::{Foundation::HANDLE, System::IO::CancelIoEx};
+        // SAFETY: soket `self` yaşadıkça açık; bekleyen çağrı yoksa yalnız hata döner.
+        let _ = unsafe { CancelIoEx(HANDLE(self.as_raw_socket() as *mut _), None) };
+    }
+}
+
+#[cfg(not(windows))]
+impl<T: Send + Sync> Sock for T {
+    fn cancel(&self) {}
+}
+
 impl Listeners {
+    /// Tray'in UI thread'inde çalışır, sonsuz beklememeli. Kendine bağlanarak uyandırmak yetmiyordu: ağ
+    /// değişince dinlenen adres PC'den silinmiş oluyor, bağlantı kurulamıyor, tray donuyordu (ADR-0075).
     pub(super) fn stop(self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        // accept() bloklu: kendine bağlanarak uyandır, sonra thread (ve dinleyici) bitsin.
-        for a in &self.addrs {
-            let _ = TcpStream::connect_timeout(a, Duration::from_secs(1));
-        }
-        if let Some(a) = self.udp_wake {
-            let _ = UdpSocket::bind(("127.0.0.1", 0)).and_then(|u| u.send_to(&[0], a));
-        }
-        for t in self.threads {
-            let _ = t.join();
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        // Döngü: thread bayrak denetimi ile çağrı arasındaysa ilk iptal boşa düşer
+        while self.threads.iter().any(|t| !t.is_finished()) {
+            if std::time::Instant::now() > until {
+                log!("dinleyici durdurulamadı, bırakıldı");
+                return;
+            }
+            self.socks.iter().for_each(|s| s.cancel());
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 }
@@ -374,16 +396,12 @@ pub(super) fn listen(
     backend: &Arc<dyn Backend>,
 ) -> std::io::Result<Listeners> {
     let requested = cfg.bind.clone();
-    let lan = match TcpListener::bind((cfg.bind.as_str(), cfg.port)) {
-        // DHCP adresi değiştirdi (10049): şu anki LAN IP'sine düş; keşif telefona yeni adresi bildirir. cfg dosyası değişmez.
-        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => {
-            let ip = lan_ip();
-            log!("{} bu PC'de yok, {ip} kullanılıyor", cfg.bind);
-            cfg.bind = ip;
-            TcpListener::bind((cfg.bind.as_str(), cfg.port))?
-        }
-        r => r?,
-    };
+    // Keşif telefona yeni adresi bildirir; cfg dosyası değişmez
+    cfg.bind = bind_ip(&requested);
+    if cfg.bind != requested {
+        log!("{requested} bu PC'de yok, {} kullanılıyor", cfg.bind);
+    }
+    let lan = TcpListener::bind((cfg.bind.as_str(), cfg.port))?;
     let lan_addr = lan.local_addr()?;
     let mut listeners = vec![lan];
     if !lan_addr.ip().is_loopback() {
@@ -397,17 +415,20 @@ pub(super) fn listen(
     hub.power_off
         .store(!cfg.power, std::sync::atomic::Ordering::Relaxed);
     let (mut addrs, mut threads) = (Vec::new(), Vec::new());
+    let mut socks: Vec<Arc<dyn Sock>> = Vec::new();
     for listener in listeners {
         addrs.push(listener.local_addr()?);
+        let listener = Arc::new(listener);
+        socks.push(listener.clone());
         let (token, hub, backend, s) = (token.clone(), hub.clone(), backend.clone(), stop.clone());
         threads.push(
             std::thread::Builder::new()
                 .name("lowdeck-accept".into())
-                .spawn(move || accept_loop(listener, token, hub, backend, s))?,
+                .spawn(move || accept_loop(&listener, token, hub, backend, s))?,
         );
     }
     // Keşif (ADR-0007): yalnız LAN bind'inde (loopback'te telefon yok). Sorgu gelmezse uyanma yok.
-    let mut udp_wake = None;
+    let mut discovery = false;
     if !lan_addr.ip().is_loopback() {
         match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
             Ok(u) => {
@@ -417,31 +438,29 @@ pub(super) fn listen(
                     port: lan_addr.port(),
                     name: server_name(),
                 };
-                let s = stop.clone();
+                let (u, s) = (Arc::new(u), stop.clone());
+                socks.push(u.clone());
                 threads.push(
                     std::thread::Builder::new()
                         .name("lowdeck-discovery".into())
                         .stack_size(64 * 1024)
                         .spawn(move || discovery_loop(&u, &beacon, &s))?,
                 );
-                udp_wake = Some(SocketAddr::from(([127, 0, 0, 1], DISCOVERY_PORT)));
+                discovery = true;
             }
             Err(e) => log!("keşif dinlenemedi (UDP {DISCOVERY_PORT}): {e}"),
         }
     }
     log!(
         "dinleniyor: {addrs:?}, keşif: {}",
-        if udp_wake.is_some() {
-            "açık"
-        } else {
-            "kapalı"
-        }
+        if discovery { "açık" } else { "kapalı" }
     );
     Ok(Listeners {
         cfg,
         requested,
+        #[cfg(test)]
         addrs,
-        udp_wake,
+        socks,
         stop,
         threads,
     })
@@ -512,7 +531,7 @@ pub fn bind_error(cfg: &Config, e: &std::io::Error) -> String {
 }
 
 fn accept_loop(
-    listener: TcpListener,
+    listener: &TcpListener,
     token: Arc<str>,
     hub: Arc<Hub>,
     backend: Arc<dyn Backend>,
@@ -522,7 +541,11 @@ fn accept_loop(
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
-        let Ok(s) = conn else { continue };
+        let Ok(s) = conn else {
+            // Ağ düşerken `accept` art arda hata verebilir: çekirdeği doldurmasın
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
         let (hub, backend, token) = (hub.clone(), backend.clone(), token.clone());
         let _ = std::thread::Builder::new()
             .name("lowdeck-client".into())

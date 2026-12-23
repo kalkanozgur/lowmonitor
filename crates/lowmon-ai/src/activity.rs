@@ -128,6 +128,8 @@ pub struct Event {
     pub arg_keys: String,
     /// Claude `Agent` / `Task` eşleme kimliği (ADR-0068 Faz 1); yoksa boş
     pub tool_use_id: String,
+    /// Araç olayını yollayan alt ajan (Claude `agent_id`, ADR-0075); ana ajanda boş
+    pub agent: String,
 }
 
 /// Org UUID biçimi (`lowmon-hook` ile aynı): dosya adına ve URL yoluna girer.
@@ -209,6 +211,9 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         tool_use_id: field("tool_use_id")
             .filter(|id| valid_tool_id(id))
             .unwrap_or_default(),
+        agent: field("agent")
+            .filter(|id| valid_tool_id(id))
+            .unwrap_or_default(),
     })
 }
 
@@ -217,8 +222,11 @@ fn is_question(tool: &str) -> bool {
     matches!(tool, "AskUserQuestion" | "ask_question")
 }
 
+/// Kayan yazı bu kadar tam turdan sonra durur: uzun süren adımda balon saniyede 4 kez boşuna çizilmesin (ADR-0075).
+const SCROLL_LOOPS: usize = 2;
+
 /// Adım metninin karesi (ADR-0067): ilk `TYPE_FRAMES` karede daktilo gibi açılır; `STEP_VIEW`'dan
-/// uzunsa `HOLD_FRAMES` durup karakter karakter kayar. `None` → sabit, `…` ile kesik.
+/// uzunsa `HOLD_FRAMES` durup karakter karakter kayar, `SCROLL_LOOPS` tur sonra durur. `None` → sabit, `…` ile kesik.
 /// İkinci değer: sonraki karede metin değişebilir (animasyon sürüyor).
 pub fn step_frame(text: &str, frame: Option<u32>) -> (String, bool) {
     let n = text.chars().count();
@@ -233,7 +241,11 @@ pub fn step_frame(text: &str, frame: Option<u32>) -> (String, bool) {
     if !long {
         return (text.to_string(), false);
     }
-    let off = (f - TYPE_FRAMES).saturating_sub(HOLD_FRAMES) % (n + GAP);
+    let moved = (f - TYPE_FRAMES).saturating_sub(HOLD_FRAMES);
+    if moved >= SCROLL_LOOPS * (n + GAP) {
+        return (cut(text, STEP_VIEW), false);
+    }
+    let off = moved % (n + GAP);
     let t = text
         .chars()
         .chain(std::iter::repeat_n(' ', GAP))
@@ -337,6 +349,8 @@ struct Session {
     last: String,
     /// Çalışan alt ajanlar (ADR-0068 Faz 1; `tool_use_id` ile eşlenir)
     agents: Vec<Agent>,
+    /// Biten olayı gelmemiş araç başına ajanı (`Event::agent`): izni isteyen hep buradadır
+    open: Vec<String>,
 }
 
 impl Agent {
@@ -352,6 +366,35 @@ impl Session {
             Kind::Working => now - self.at >= WORKING_STALE_SEC,
             Kind::Waiting => now - self.at >= WAITING_STALE_SEC,
         }
+    }
+
+    /// Claude araç olayı, süren beklemeyi (izin / soru) kapatmaz mı: başka bir ajanındır (ADR-0075).
+    /// `open`'ı günceller; yok sayılan olay eklenmez, yoksa ajanın sonraki olayı beklemeyi silerdi.
+    fn keeps_waiting(&mut self, ev: &Event, now: i64) -> bool {
+        let start = ev.hook == Hook::PreToolUse;
+        let known = self.open.iter().position(|a| *a == ev.agent);
+        let waiting = self.kind == Kind::Waiting;
+        // Hook'lar sırasız varabilir (async): bildirimin hemen ardından gelen başlangıç isteyenin kendisidir
+        let late = waiting && self.label == Label::Input && start && now - self.at <= 1;
+        let keep = late
+            || waiting
+                && !is_question(&ev.tool)
+                && match self.label {
+                    // Reddedilen sorunun bitiş olayı yok: ana ajanın sonraki aracı kapatır
+                    Label::Question => !(start && ev.agent.is_empty()),
+                    Label::Input => known.is_none(),
+                    _ => false,
+                };
+        if start && (late || !keep) {
+            // shortcut: reddedilen aracın kaydı kalır (o ajanın olayı beklemeyi siler), üst sınır yeter
+            if self.open.len() >= 32 {
+                self.open.remove(0);
+            }
+            self.open.push(ev.agent.clone());
+        } else if !start && let Some(i) = known {
+            self.open.remove(i);
+        }
+        keep
     }
 
     /// Plan adımı, son araç (ADR-0067) ve alt ajan takibi (ADR-0068 Faz 1).
@@ -426,15 +469,13 @@ impl Activity {
     /// Olayı işler; gösterilecek durum değişmiş olabilir (`current`).
     pub fn apply(&mut self, ev: &Event, now: i64) {
         let pos = self.sessions.iter().position(|s| s.id == ev.session);
-        // Claude'un sorusu yanıt beklerken alt ajanın / paralel aracın olayları durumu silmez
         if ev.source == Source::Claude
             && matches!(
                 ev.hook,
                 Hook::PreToolUse | Hook::PostToolUse | Hook::PostToolUseFailure
             )
-            && !is_question(&ev.tool)
             && let Some(s) = pos.map(|i| &mut self.sessions[i])
-            && s.label == Label::Question
+            && s.keeps_waiting(ev, now)
         {
             s.track(ev, now);
             return;
@@ -511,6 +552,7 @@ impl Activity {
                     step: None,
                     last: String::new(),
                     agents: Vec::new(),
+                    open: Vec::new(),
                 });
             }
         }
@@ -722,6 +764,7 @@ mod tests {
             step: None,
             arg_keys: String::new(),
             tool_use_id: String::new(),
+            agent: String::new(),
         }
     }
 
@@ -900,6 +943,12 @@ mod tests {
         );
         let (t, _) = step_frame(&long, Some(hold + 34));
         assert!(t.starts_with("IJ   ab"), "{t}");
+        // iki tur sonra durur
+        assert!(step_frame(&long, Some(hold + 2 * cycle - 1)).1);
+        assert_eq!(
+            step_frame(&long, Some(hold + 2 * cycle)),
+            step_frame(&long, None)
+        );
         // animasyonsuz: kesik
         let (t, more) = step_frame(&long, None);
         assert!(!more && t.chars().count() == STEP_VIEW && t.ends_with('…'));
@@ -1120,6 +1169,41 @@ mod tests {
         assert_eq!(a.current(), Some((Kind::Done, &Label::Done)));
     }
 
+    /// İzin isteminde yalnız isteyenin olayı beklemeyi kapatır (ADR-0075).
+    #[test]
+    fn permission_prompt_survives_other_agents() {
+        let by = |hook, agent: &str| Event {
+            agent: agent.into(),
+            ..ev("s", hook, "Bash")
+        };
+        let waiting = Some((Kind::Waiting, &Label::Input));
+        let mut a = Activity::default();
+        a.apply(&ev("s", Hook::UserPromptSubmit, ""), 1);
+        // isteyen ana ajan: alt ajanın başlayan ve biten araçları silmez
+        a.apply(&by(Hook::PreToolUse, ""), 2);
+        a.apply(&ev("s", Hook::Notification, ""), 3);
+        for h in [Hook::PreToolUse, Hook::PostToolUse, Hook::PreToolUse] {
+            a.apply(&by(h, "x"), 9);
+            assert_eq!(a.current(), waiting);
+        }
+        a.apply(&by(Hook::PostToolUse, ""), 10);
+        assert!(!a.any_waiting());
+        // isteyen alt ajan: ana ajan arka planda sürer, onaydan sonra kapanır
+        a.apply(&by(Hook::PreToolUse, "y"), 11);
+        a.apply(&ev("s", Hook::Notification, ""), 12);
+        a.apply(&by(Hook::PreToolUse, ""), 20);
+        a.apply(&by(Hook::PostToolUse, ""), 21);
+        assert_eq!(a.current(), waiting);
+        a.apply(&by(Hook::PostToolUse, "y"), 22);
+        assert!(!a.any_waiting());
+        // bildirim, isteyenin başlangıcını geçti
+        a.apply(&ev("s", Hook::Notification, ""), 30);
+        a.apply(&by(Hook::PreToolUse, "z"), 30);
+        assert_eq!(a.current(), waiting);
+        a.apply(&by(Hook::PostToolUse, "z"), 40);
+        assert!(!a.any_waiting());
+    }
+
     /// Soru, başka araçların olaylarıyla değil yanıtla (ya da Esc / yeni istemle) kapanır.
     #[test]
     fn question_survives_other_tools_until_answered() {
@@ -1137,7 +1221,12 @@ mod tests {
                 Hook::PostToolUse,
                 Hook::PostToolUseFailure,
             ] {
-                a.apply(&ev("s", h, "Read"), 3);
+                let agent = if h == Hook::PreToolUse { "x" } else { "" };
+                let e = Event {
+                    agent: agent.into(),
+                    ..ev("s", h, "Read")
+                };
+                a.apply(&e, 3);
                 assert_eq!(a.current(), Some((Kind::Waiting, &Label::Question)));
             }
             let json = format!(
@@ -1146,6 +1235,10 @@ mod tests {
             a.apply(&parse_hook(json.as_bytes()).unwrap(), 4);
             assert!(!a.any_waiting(), "{end}");
         }
+        // reddedilen soru: bitiş olayı yok, ana ajan sürüyor
+        a.apply(&ev("s", Hook::PreToolUse, "AskUserQuestion"), 5);
+        a.apply(&ev("s", Hook::PreToolUse, "Read"), 6);
+        assert!(!a.any_waiting());
     }
 
     #[test]

@@ -39,6 +39,14 @@ fn settings_edited(ui: &MainWindow) {
     ui.set_st_invalid(invalid.into());
 }
 
+/// Tray'in şu an dinlediği telefon portu (taze sorulur; tray kapalıysa `None`).
+fn tray_port() -> Option<u16> {
+    #[cfg(windows)]
+    return win::tray_status()?.get("phone_port")?.parse().ok();
+    #[cfg(not(windows))]
+    None
+}
+
 /// Tray durumu → form (ADR-0055). `None` = tray kapalı.
 pub(super) fn tray_state(m: Option<&std::collections::HashMap<String, String>>) -> TrayState {
     let Some(m) = m else {
@@ -249,10 +257,10 @@ pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
         let Some(ui) = w.upgrade() else { return };
         let old = ST_BASE.with(|b| b.borrow().clone());
         let new = ui.get_st();
-        // Şu an bağlı olunan portu tray'in kendisi dinler: ona dönüş engellenmez
+        // Tray'in kendi dinlediği porta dönüş engellenmez
         let port = new.port.trim().parse().unwrap_or(0);
         let saved =
-            if old.port != new.port && port != CLIENT_PORT.get() && settings::port_busy(port) {
+            if old.port != new.port && settings::port_busy(port) && tray_port() != Some(port) {
                 Err(format!(
                     "port {port}: {}",
                     tr("başka bir program kullanıyor", "used by another program")

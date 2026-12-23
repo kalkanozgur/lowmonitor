@@ -17,6 +17,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Canlı sekmesindeki token raporu yalnız eklenen satırları okur: 42 MB'lık etkin oturumda 129 → ~9 ms
 - Claude Code hook'u kabuk açmadan çalışır: araç çağrısı başına ~70 ms daha az işlemci (Claude Code ≥ 2.1.139; kurulu olanlar kendiliğinden yenilenir, ADR-0074)
 - Claude Code hook'ları ek girişlere de kurulur (`~/.claude-<ad>`, menüden "yeniden kur"); LowMonitor kaldırılınca hook girdileri silinir (ADR-0074)
+- Ayrıntılı AI balonunda uzun adım iki tur kayar, sonra kesik durur; PC başında 5 dk kimse yoksa yanıp sönme ve kayan yazı durur (ADR-0075)
 
 ### Düzeltildi
 - "Çalışıyor" balonu solmuyor, solma zamanı güncelleme denetimini tetikliyor ya da iptal ediyordu (aynı zamanlayıcı kimliği)
@@ -52,6 +53,18 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Disk tutamacı sürekli açık kaldığından Windows USB belleği "Güvenle kaldır"ı reddedebiliyordu (USB ile denenmedi)
 - Bozuk `deck.toml` ilgisiz ayarların kaydını engelliyordu; başka programın kullandığı port artık kaydedilmez
 - `taskbar.toml`'da elle çok satıra bölünmüş liste menüden değiştirilince dosya bozuluyordu
+- Ağ değişince (Wi-Fi kesilmesi, yeni IP) tray donabiliyordu: gösterge duruyor, telefon bağlanamıyordu (ADR-0075)
+- Claude izin beklerken başka bir ajanın aracı "bekliyor" durumunu ve telefon alarmını siliyordu; reddedilen soru da takılı kalmaz (ADR-0075)
+- Sunucunun reddettiği Claude girişi sürekli yeniden deneniyordu; geç gelen yenileme yanıtı girişi düşürebiliyordu (ADR-0075)
+- Terminalde ek girişle (`CLAUDE_CONFIG_DIR`) açılan oturum yanlış hesabın bloğunda görünüyordu
+- Hook'lar yalnız ek girişte kuruluyken menü ve arayüz "kurulu değil" diyordu; sembolik bağ olan `settings.json` düz dosyaya dönüşmez
+- Ses çıkış aygıtı kalmayınca telefonda eski aygıt görünüyordu
+- Boş `config.toml` arayüzde varsayılan ayar gibi görünüyordu; artık hata gösterir
+- `install.ps1`, LAN kapalıyken de telefonun güvenlik duvarı kuralını siliyordu
+- Çok süreçli PC'de sınırı aşan kayıt bloğu günün kalanını okunamaz yapabilirdi; blok artık erken yazılır
+- Saat gün içinde geri alınınca alarm süreleri yanlış sayılıyordu
+- Uzun örnekleme aralığında gece bakımı hiç çalışmayabiliyordu; artık geçen süreye bakılır
+- İlk kurulumda izin yazılamazsa şifreleme anahtarı kısıtsız dosyada kalıyordu
 
 ### Güvenlik
 - Telefon portu: kimliğini doğrulamamış bağlantı sayısı sınırlı (toplam 16, IP başına 4) ve Hello için toplam 5 s; önceden sınırsızdı
