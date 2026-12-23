@@ -1,6 +1,6 @@
 # ADR-0076: Tanılama raporu GitHub girişi olmadan gönderilir
 - Tarih: 2026-12-23
-- Durum: Kabul (kullanıcı, 2026-12-23: "github'a giriş yapmadan da diagnostics çalışsın", seçim: "Tek tıkla sana ulaşsın")
+- Durum: Kabul (kullanıcı, 2026-12-23: "github'a giriş yapmadan da diagnostics çalışsın", seçim: "Tek tıkla sana ulaşsın"); madde 5'teki hesap kimliği de aynı gün maskelendi (PR #143), günlükte yalnız telefon adları kalır
 - İlgili: ADR-0043 (madde 4'ün yerini bu karar alır: "yükleme yok" değişir, issue taslağı kaldırılır)
 
 ## Bağlam

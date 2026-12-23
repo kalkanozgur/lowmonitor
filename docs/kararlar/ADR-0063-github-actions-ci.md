@@ -1,6 +1,6 @@
 # ADR-0063: GitHub Actions ile PR denetimi, haftalık tarama, release raporu
 - Tarih: 2026-12-13
-- Durum: Önerildi
+- Durum: Kabul (uygulandı). CI 2026-12-20'den beri zorunlu: `main-pr-only` kuralı `check` ve `deny` geçmeden birleştirmez
 - İlgili: ADR-0021 (dal → PR → squash merge), ADR-0062 (elle release tetiği), ADR-0014 (sabit toolchain)
 
 ## Bağlam

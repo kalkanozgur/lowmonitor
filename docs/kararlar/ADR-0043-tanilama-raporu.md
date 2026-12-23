@@ -1,6 +1,6 @@
 # ADR-0043: Tanılama raporu ve GitHub issue taslağı
 - Tarih: 2026-11-24
-- Durum: Kabul (kullanıcı, 2026-11-24: "GitHub issue taslağı")
+- Durum: Kabul (kullanıcı, 2026-11-24: "GitHub issue taslağı"); madde 4'ün yerini ADR-0076 aldı
 - İlgili: ADR-0041/0042 (ağ tercihleri, güncelleme), `docs/destek/lowmon-diag.ps1`
 
 ## Bağlam

@@ -1,6 +1,6 @@
 # ADR-0032: AI kullanım göstergesi LowMonitor'da: `lowmon-ai` + `lowmon-taskbar`
 - Tarih: 2026-11-16
-- Durum: Taslak (kullanıcı kararları alındı; uygulama fazlar halinde, her faz ayrı PR).
+- Durum: Kabul (kullanıcı kararları, 2026-11-16 / 2026-11-17; uygulandı)
 
 ## Bağlam
 `ai-usage-bar` (kullanıcının ayrı reposu, C++20 / Win32, public, lisans dosyası yok; tek sahip) Claude abonelik kullanımını (5 sa oturum + haftalık limit) taskbar'da, tepsinin solunda iki satır gösteriyor. Bugün ayrı süreç, ayrı autostart (`HKCU\…\Run\ClaudeUsageBar`), ayrı ayar (`%LOCALAPPDATA%\ClaudeUsageBar\config.ini`).

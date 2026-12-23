@@ -1,6 +1,6 @@
 # ADR-0062: Release iş akışına elle tetik (workflow_dispatch)
 - Tarih: 2026-12-13
-- Durum: Önerildi
+- Durum: Kabul (uygulandı; v1.7.0 bu yolla çıktı)
 - İlgili: ADR-0021 (dal → PR → squash merge), ADR-0038 (Inno Setup), ADR-0014 (sabit toolchain)
 
 ## Bağlam

@@ -206,13 +206,13 @@ mod tests {
             &dir,
             1_793_383_380,
             &s,
-            "5f5115f2-e842-4666-ae95-95eff7fdc135",
+            "11111111-2222-4333-8444-555555555555",
         )
         .unwrap();
         let text = std::fs::read_to_string(dir.join("usage-2026-10.csv")).unwrap();
         assert_eq!(text.lines().count(), 3);
         assert!(text.starts_with(CSV_HEADER));
-        let other = std::fs::read_to_string(dir.join("usage-2026-10-5f5115f2.csv")).unwrap();
+        let other = std::fs::read_to_string(dir.join("usage-2026-10-11111111.csv")).unwrap();
         assert_eq!(other.lines().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }

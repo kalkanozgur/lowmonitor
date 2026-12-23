@@ -1,6 +1,6 @@
 # ADR-0033: Taskbar'da sistem ızgarası: `lowmon-sensors` + çok bloklu `lowmon-taskbar`
 - Tarih: 2026-11-17
-- Durum: Taslak (kullanıcı kararları alındı; uygulama fazlar halinde, her faz ayrı PR).
+- Durum: Kabul (kullanıcı kararları, 2026-11-17; Faz 1–3 ve 4a uygulandı, geçmiş ADR-0035'te). "Çekirdek sürücüsü yok" kuralı ADR-0061 ile PawnIO için gevşedi
 
 ## Bağlam
 Kullanıcı taskbar'da, AI göstergesinin (ADR-0032) yanında 2 satır × 4 sütun bir sistem ızgarası istiyor:

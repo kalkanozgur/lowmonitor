@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn org_on_window_events_only() {
-        let org = "5f5115f2-e842-4666-ae95-95eff7fdc135";
+        let org = "11111111-2222-4333-8444-555555555555";
         let m = |doc: &str, o| {
             String::from_utf8(message(doc.as_bytes(), || None, None, o).unwrap()).unwrap()
         };
@@ -823,8 +823,8 @@ mod tests {
         assert!(m(prompt, Some(org)).ends_with(&format!(",\"org\":\"{org}\"}}")));
         let pre = r#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
         assert!(!m(pre, Some(org)).contains("org"));
-        assert!(!m(prompt, Some("5f5115f2-e842-4666-ae95-95eff7fdc13\"")).contains("org"));
-        assert!(!valid_org("5f5115f2e8424666ae9595eff7fdc1350000") && valid_org(org));
+        assert!(!m(prompt, Some("11111111-2222-4333-8444-55555555555\"")).contains("org"));
+        assert!(!valid_org("111111112222433384445555555555550000") && valid_org(org));
     }
 
     #[test]
