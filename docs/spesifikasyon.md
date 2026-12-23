@@ -1,8 +1,8 @@
 # LowMonitor — Proje Spesifikasyonu
 
 > Windows için çok düşük tüketimli kaynak izleme, loglama ve müdahale aracı.
-> Dil: **Rust** · Hedef: `x86_64-pc-windows-msvc` · Durum: v1.7.0 yayında, geliştirme aktif (`main` + ADR-0067/0068)
-> Tarih: 2026-12-20 (ilk tasarım: 2026-11-14) · Sahip: Ahmet Özgür Kalkan
+> Dil: **Rust** · Hedef: `x86_64-pc-windows-msvc` · Durum: v1.7.0 yayında, geliştirme aktif
+> Tarih: 2026-12-23 (ilk tasarım: 2026-11-14) · Sahip: Ahmet Özgür Kalkan
 
 ---
 
@@ -18,18 +18,18 @@
 | Wake-up | 1/s (timer coalescing açık) | `powercfg /energy` |
 | Exe boyutu | < 500 KB | Release build |
 
-### Tahmini tüketim dökümü (M1'de ölçülerek doğrulanacak)
+### Tüketim dökümü
 
 | Bileşen | CPU | RAM (WS) | Ne zaman |
 |---|---|---|---|
-| `lowmon-svc` | ~0.4 ms/s → tek çekirdeğin ~%0.04'ü; Görev Yöneticisi'nde %0.00–0.01 | 2–3 MB | Sürekli |
-| `lowmon-tray` (deck + AI + taskbar + sistem ızgarası, ADR-0031/0032/0033) | ~1,7 ms/s (ölçüm `2026-11-17_tray-sys-taskbar`; sistem ızgarası kapalı ~1,0 ms/s) | ~9,3 MB private (sistem ızgarası kapalı ~6,7; CPU °C kapalı ~−4) | Sürekli |
+| `lowmon-svc` | 1,40 ms/s (%0,009 toplam; v1.4.5 ölçümü) | 2,6–2,7 MB private | Sürekli |
+| `lowmon-tray` (deck + AI + taskbar + sistem ızgarası, ADR-0031/0032/0033) | ~3 ms/s (canlı, devlog 2026-12-23); uzun plan adımı kayarken ~7,5 ms/s | ~13,4 MB private (v1.4.5 ölçümü) | Sürekli |
 | `lowmon-net` | ~20 µs/s (istemci varken) | 1.5–2.5 MB | İsteğe bağlı, sürekli |
-| `lowmon-ui` (ADR-0031, ADR-0054) | ~2,3 ms/s Canlı, ~0,4 ms/s Ayarlar (ölçüm `2026-12-13_lowmon-ui-yeniden-yapim`) | ~7 MB private (software renderer; yön hedefi ~5 MB) | Sadece açıkken |
+| `lowmon-ui` (ADR-0031, ADR-0054) | ~2,3 ms/s Canlı, ~0,4 ms/s Ayarlar (ölçüm `2026-12-13_lowmon-ui-yeniden-yapim`) | ~7 MB private yeni açılmış, ~12 MB uzun süre açık (v1.4.5); yön hedefi ~5 MB | Sadece açıkken |
 
-> **Ölçüm notu (v1.4.5, 2026-12-13):** `docs/olcumler/2026-12-13_v1.4.5-sistem-yuku.md` kaydında toplam yük 12 ms/s (%0,075) ve ~28 MB (tray 13,4 MB / arayüz 12,1–12,5 MB) ölçüldü; yukarıdaki sayılar taban hedef/kayıt değerleridir, fark nedenleri açık.
+> **Ölçüm notu (v1.4.5, 2026-12-13):** `docs/olcumler/2026-12-13_v1.4.5-sistem-yuku.md` kaydında toplam yük 12 ms/s (%0,075) ve ~28 MB ölçüldü. Tray yükü sonra ADR-0072 ve ADR-0075 ile düştü; v1.7.0 için ayrı ölçüm dosyası henüz yok.
 
-- **svc CPU:** okuma ~50 µs + kodlama ~10 µs + Top-N ortalaması ~400 µs/s (maliyetin ~%85'i). Şifreleme ~1 µs/dk.
+- **svc CPU (tasarım tahmini ~0,4 ms/s; ölçülenle fark açık):** okuma ~50 µs + kodlama ~10 µs + Top-N ortalaması ~400 µs/s (maliyetin ~%85'i). Şifreleme ~1 µs/dk.
 - **svc RAM:** runtime + exe ~1 MB, `SystemProcessInformation` buffer'ı 0.5–1 MB, diğer < 100 KB.
 - **İlk ayar düğmesi:** `topn_every` 5 → 10 s yapılırsa svc CPU'su yarıya iner.
 - **Referans:** Görev Yöneticisi ~%1 / 30–50 MB, HWiNFO ~%0.5–1 / 30–60 MB.
@@ -63,8 +63,8 @@
 ```
 ┌──────────────┐  named pipe (postcard)  ┌──────────────┐
 │ lowmon-tray  │◄──────────────────────►│              │
-├──────────────┤                         │  lowmon-svc  │──► %ProgramData%\LowMonitor\logs\*.lwm
-│ lowdeck-agent│◄──────────────────────►│  (session 0) │      (XChaCha20-Poly1305 + zincir)
+│ + lowmon-deck│                         │  lowmon-svc  │──► %ProgramData%\LowMonitor\logs\*.lwm
+│ (arayüz, tel)│                         │  (session 0) │      (XChaCha20-Poly1305 + zincir)
 ├──────────────┤                         │              │
 │ lowmon-gpu   │───── producer ─────────►│              │
 ├──────────────┤                         │              │
@@ -99,9 +99,11 @@ LowMonitor/
 │  └─ lowmon-ui/             # PC arayüzü (Slint + tiny-skia, ADR-0031/0054/0055)
 ├─ infra/diag-worker/        # tanılama raporunu alan Cloudflare Worker (ADR-0076)
 ├─ docs/
-│  ├─ kararlar/              # mimari karar kayıtları (ADR-0001..ADR-0071)
+│  ├─ kararlar/              # mimari karar kayıtları (özet: §14)
 │  ├─ devlog/                # aylık gelişim günlükleri (YYYY-MM.md)
 │  ├─ olcumler/              # performans/soak ölçümleri
+│  ├─ referans/              # araştırma ve inceleme notları
+│  ├─ destek/                # uzak PC için salt okunur tanılama betiği
 │  ├─ rules/                 # modül kuralları
 │  └─ spesifikasyon.md       # bu dosya
 ├─ installer/                # Inno Setup kurucusu (ADR-0038/0058)
@@ -112,40 +114,14 @@ LowMonitor/
    └─ lwm-dump/              # debug: log segmentini çözüp CSV'ye döken CLI (admin)
 ```
 
-### Workspace `Cargo.toml` (taslak)
+### Derleme profilleri
 
-```toml
-[workspace]
-resolver = "2"
-members = ["crates/*", "tools/*"]
+Bağımlılık sürümleri ve profiller tek yerde: kökteki `Cargo.toml` (`[workspace.dependencies]`, `[profile.*]`).
 
-[workspace.dependencies]
-windows          = { version = "0.6x", features = [] }   # crate bazında feature aç
-windows-service  = "0.7"
-serde            = { version = "1", default-features = false, features = ["derive"] }
-postcard         = { version = "1", features = ["use-std"] }
-chacha20poly1305 = { version = "0.10", features = ["std"] }   # XChaCha20Poly1305
-hkdf             = "0.12"
-sha2             = "0.10"
-getrandom        = "0.2"
-toml             = "0.8"
-eframe           = { version = "0.3x", default-features = false, features = ["glow", "default_fonts"] }
-egui_plot        = "0.3x"
-
-[profile.release]
-opt-level      = 3        # svc için "s" ile karşılaştırılacak
-lto            = "fat"
-codegen-units  = 1
-panic          = "abort"
-strip          = true
-debug          = false
-
-[profile.release-ui]      # lowmon-ui + bağımlılıkları "s" (ölçüm 2026-11-16: 10,52 → 8,90 MB)
-inherits       = "release"
-opt-level      = "s"
-```
-
-> Sürüm numaraları iskelet kurulurken `cargo add` ile güncel değerlere sabitlenecek.
+| Profil | Kullanım | Ayar |
+|---|---|---|
+| `release` | servis, tray, araçlar | `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip` |
+| `release-ui` | `lowmon-ui` | `release` + `opt-level = "s"` (ölçüm 2026-11-16: 10,52 → 8,90 MB) |
 
 ---
 
@@ -328,7 +304,7 @@ clear    = { below = 85.0, for_s = 30 }
 - Dil (ADR-0032 "Dil kapsamı"): `ai.toml` `language = "en"` / `"tr"` tray menüsünü, bildirimleri, taskbar metnini ve `lowmon-ui`'ı birlikte seçer; varsayılan `tr`.
 - Sistem ızgarası (`lowmon-sensors` + `lowmon-taskbar`, ADR-0033): taskbar'da bildirim alanının hemen solunda 2 × 4 hücre: `CPU: 15 %  GPU: 0 %  MEM: 88 %  ↑: 0.67 KB/s` / `CPU: 63 °C  GPU: 44 °C  HDD: 35 °C  ↓: 22.6 KB/s`. CPU %, MEM, ağ servisten (pipe `Sample`); GPU ve sıcaklıklar tray'de `lowmon-sensors` ile (2 s; disk 30 s). Renk: % ≥ 75 turuncu / ≥ 90 kırmızı; CPU-GPU °C ≥ 80 / ≥ 90; disk °C ≥ 55 / ≥ 65; veri yok `—` gri. Sol tık `lowmon-ui`, sağ tık tray menüsü. Ayar `taskbar.toml` `[sys]` (`enabled`, `cpu_temp`, eşikler, görünen hücreler `show_*`: sütun çiftleri CPU %/°C, GPU %/°C, MEM/HDD, ↑/↓, ADR-0053); kök `font_pt` (tray Göstergeler ▸ Boyut: 8 / 9 / 10,5 / 12); kapalıyken sensör okunmaz. Uyku ve ekran değişiminde bloklar taskbar'dan sökülür, uyanıştan 5 s / son değişimden 3 s sonra geri kurulur (ADR-0053). Monitör: varsayılan `[sys] monitor = "other"` → ikinci monitör takılıysa (ve taskbar'ı varsa) ızgara oradadır, yoksa AI bloğunun sağında; `[sys]` / `[ai]` `monitor` = `primary` / `left` / `right` / `other`. AI bloğu ortak `monitor` ayarındaki taskbar'da (`[ai] enabled`).
 - AI kullanımı (`lowmon-ai` + `lowmon-taskbar`, ADR-0032, ADR-0064, ADR-0065, ADR-0066): taskbar'da bildirim alanının solunda `S %33 · 4s16dk` / `W %68 · 16s26dk`; renk tempo/eşik seviyesi (turuncu uyarı, kırmızı kritik, gri eski). Veri hiç yoksa gri `S —` / `W —` (ADR-0045); yalnız `[ai] enabled = false` gizler. Sol tık raporu açar (`lowmon-ui` AI sekmesi), sağ tık tray menüsü. Ayar `ai.toml` + `taskbar.toml` (`monitor`, `antigravity_gemini`, `antigravity_claude_gpt`, `rotate_sec`, boşluk, yazı tipi); log `deck.log` (`ai:` öneki). Claude hesabı (ADR-0052): gösterge son `UserPromptSubmit`'in org'unu (`CLAUDE_CODE_ORGANIZATION_UUID`, hook `org` alanı) izler; kimlik dosyaları varsayılan + `%USERPROFILE%\.claude-<ad>\.credentials.json`, her token'ın org'u `oauth/profile`'dan; değişken yoksa (terminal) `CLAUDE_CONFIG_DIR` klasör adı `ai\accounts.txt`'te aranır (ADR-0075); uyan giriş yoksa gri `—`; aktif hesap `ai\account.txt`'de kalıcı; ek girişlerin CSV'si `usage-YYYY-MM-<org8>.csv`.
-- AI etkinlik balonu (ADR-0034, ADR-0051, ADR-0066, ADR-0070): AI bloğunun üstünde `Thinking…` / araç adı / `Waiting for input` (turuncu) / `API error` · `<araç>: failed` (kırmızı) / `Done`. İki ayrı balon (ADR-0070): "çalışıyor" (fareyi geçirir) ve dikkat isteyen (bekliyor > hata > bitti; tıklanır), her biri kendi oturumunun hesap bloğunda; çakışırlarsa dikkat isteyen üstte. Başlık gerçek proje adı, çok hesapta sağ üst köşede hesap harfi (ADR-0071). "Çalışıyor" balonu 10 s değişmezse solar; "bekliyor", "bitti", "hata" tıklanana dek kalır (ADR-0060). Simge durumu gösterir: Claude çalışıyor sarı ↔ metin rengi (2 s tur, 5 renk kademesi, ≈ 4 çizim/s), Antigravity çalışıyor logo renklerinden 16 adımlı 4-renk dalgası (2 s tur, 8 faz = 4 çizim/s; 125 ms zamanlayıcı yalnız çalışırken, ADR-0072; 5 dk girdi yoksa animasyon durur, zamanlayıcı 1 s, ADR-0075); bekliyor turuncu, hata kırmızı, bitti yeşil; etkinlik yokken veri durumu rengi. Kaynak Claude Code (`~/.claude/settings.json`) + Antigravity (`~/.gemini/config/hooks.json`) hook'ları → `lowmon-hook.exe` → `WM_COPYDATA` (tray hook iletisi sınırı 4096 bayt, ADR-0067); yoklama yok. Hook'lar menüden veya Ayarlar'dan yazılır (`.lowmon-backup` ile); kuruluysa ve olay listesi eskiyse tray açılışta kendi girdilerini yeniler (ADR-0051, ADR-0066). Yan yana modda balon etkin kaynağın bloğunun üstünde açılır. Kurulumdan sonra 10 s'lik deneme balonu. Balon zemini yarı saydam (`[ai] bubble_transparency`, %0–90, varsayılan 45; ADR-0069); çalışırken üzerine gelince balonun tamamı ~%20 opaklığa ~200 ms'de yumuşakça iner (imlece `TIMER_BLINK` tikinde bakılır), bekliyor / bitti / hata'da saydamlaşmaz ve zemini varsayılandan şeffaf olmaz. Bekliyor / bitti / hata durumunda tıklanabilir, çalışırken fareyi geçirir (ADR-0056). Balona ya da balon görünürken AI bloğuna sol tık o oturumun penceresini öne getirir, Claude masaüstü oturumuysa `claude://code/continue?session=local_…` ile oturumu açar (oturum ek masaüstü profilindeyse, `%APPDATA%\Claude-*`, bağlantı `claude-desktop.exe --user-data-dir` ile o profile; ADR-0060), "bitti" / "hata" kaydını kapatır (ADR-0048, ADR-0051, ADR-0053). `taskbar.toml` `[ai] bubble`, `bubble_pt` (balon yazı boyu; yoksa `font_pt`). Ayrıntılı balon (`[ai] bubble_verbose`, varsayılan kapalı, Ayarlar ▸ Taskbar göstergeleri; ADR-0067): 4 satır proje / durum / `Adım n/m · metin` / araç ayrıntısı ya da düşünürken `son: araç · ayrıntı`. Plan adımı `lowmon-hook`'un yalnız `PreToolUse`'ta okuduğu `mcp__ccd_turn__update_plan` (`items`, `start`, `advance`) ve `TodoWrite` (`todos`) girdisinden gelir (en çok 20 adım, adım ≤ 120 bayt ham); liste ve geçerli adım tray'de oturum başına tutulur, turlar arasında korunur, `SessionEnd` ile düşer. Adım değişince daktilo (4 kare), 32 karakterden uzun adım 1 s durup iki tur kayar, sonra kesik durur (ADR-0075); kare 250 ms, yalnız çalışırken `TIMER_BLINK` tikinde (≤ 4 balon çizimi/s, metin değişmezse çizim yok); bu görünümde "çalışıyor" balonu solmaz, kayarken genişliği daralmaz. Antigravity'nin tanınmayan araçlarının adı ve argüman adları (değerler değil) tray log'una süreç başına bir kez yazılır (Faz 2 verisi). *(Aktif dallar — `main`'de değil: `feat/ai-bubble-agents-probe` `b97e433` ADR-0068 Faz 0 `root_keys` / `Hook::SubagentStop` / `CLAUDE_PROBE`; `fix/msix-profile-lookup` ikinci profil kökü `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming`.)* AI sorgu hatası tray tooltip'inde `⚠` ile, blok simgesi turuncu; OAuth giriş hatasında menüde "terminalde `claude` çalıştırın" ipucu.
+- AI etkinlik balonu (ADR-0034, ADR-0051, ADR-0066, ADR-0070): AI bloğunun üstünde `Thinking…` / araç adı / `Waiting for input` (turuncu) / `API error` · `<araç>: failed` (kırmızı) / `Done`. İki ayrı balon (ADR-0070): "çalışıyor" (fareyi geçirir) ve dikkat isteyen (bekliyor > hata > bitti; tıklanır), her biri kendi oturumunun hesap bloğunda; çakışırlarsa dikkat isteyen üstte. Başlık gerçek proje adı, çok hesapta sağ üst köşede hesap harfi (ADR-0071). "Çalışıyor" balonu 10 s değişmezse solar; "bekliyor", "bitti", "hata" tıklanana dek kalır (ADR-0060). Simge durumu gösterir: Claude çalışıyor sarı ↔ metin rengi (2 s tur, 5 renk kademesi, ≈ 4 çizim/s), Antigravity çalışıyor logo renklerinden 16 adımlı 4-renk dalgası (2 s tur, 8 faz = 4 çizim/s; 125 ms zamanlayıcı yalnız çalışırken, ADR-0072; 5 dk girdi yoksa animasyon durur, zamanlayıcı 1 s, ADR-0075); bekliyor turuncu, hata kırmızı, bitti yeşil; etkinlik yokken veri durumu rengi. Kaynak Claude Code (`~/.claude/settings.json`) + Antigravity (`~/.gemini/config/hooks.json`) hook'ları → `lowmon-hook.exe` → `WM_COPYDATA` (tray hook iletisi sınırı 4096 bayt, ADR-0067); yoklama yok. Hook'lar menüden veya Ayarlar'dan yazılır (`.lowmon-backup` ile); kuruluysa ve olay listesi eskiyse tray açılışta kendi girdilerini yeniler (ADR-0051, ADR-0066). Yan yana modda balon etkin kaynağın bloğunun üstünde açılır. Kurulumdan sonra 10 s'lik deneme balonu. Balon zemini yarı saydam (`[ai] bubble_transparency`, %0–90, varsayılan 45; ADR-0069); çalışırken üzerine gelince balonun tamamı ~%20 opaklığa ~200 ms'de yumuşakça iner (imlece `TIMER_BLINK` tikinde bakılır), bekliyor / bitti / hata'da saydamlaşmaz ve zemini varsayılandan şeffaf olmaz. Bekliyor / bitti / hata durumunda tıklanabilir, çalışırken fareyi geçirir (ADR-0056). Balona ya da balon görünürken AI bloğuna sol tık o oturumun penceresini öne getirir, Claude masaüstü oturumuysa `claude://code/continue?session=local_…` ile oturumu açar (oturum ek masaüstü profilindeyse, `%APPDATA%\Claude-*` ya da MSIX kurulumunda `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude-*`, bağlantı `claude-desktop.exe --user-data-dir` ile o profile; ADR-0060), "bitti" / "hata" kaydını kapatır (ADR-0048, ADR-0051, ADR-0053). `taskbar.toml` `[ai] bubble`, `bubble_pt` (balon yazı boyu; yoksa `font_pt`). Ayrıntılı balon (`[ai] bubble_verbose`, varsayılan kapalı, Ayarlar ▸ Taskbar göstergeleri; ADR-0067): 4 satır proje / durum / `Adım n/m · metin` / araç ayrıntısı ya da düşünürken `son: araç · ayrıntı`. Plan adımı `lowmon-hook`'un yalnız `PreToolUse`'ta okuduğu `mcp__ccd_turn__update_plan` (`items`, `start`, `advance`) ve `TodoWrite` (`todos`) girdisinden gelir (en çok 20 adım, adım ≤ 120 bayt ham); liste ve geçerli adım tray'de oturum başına tutulur, turlar arasında korunur, `SessionEnd` ile düşer. Adım değişince daktilo (4 kare), 32 karakterden uzun adım 1 s durup iki tur kayar, sonra kesik durur (ADR-0075); kare 250 ms, yalnız çalışırken `TIMER_BLINK` tikinde (≤ 4 balon çizimi/s, metin değişmezse çizim yok); bu görünümde "çalışıyor" balonu solmaz, kayarken genişliği daralmaz. Antigravity'nin tanınmayan araçlarının adı ve argüman adları (değerler değil) tray log'una süreç başına bir kez yazılır (Faz 2 verisi). Alt ajanlar (ADR-0068 Faz 1): oturum başına liste tutulur ama balon henüz göstermez; `[ai] bubble_agents` ayarı kaydedilir, görünür etkisi Faz 2 paneliyle gelir. AI sorgu hatası tray tooltip'inde `⚠` ile, blok simgesi turuncu; OAuth giriş hatasında menüde "terminalde `claude` çalıştırın" ipucu.
 - Telefon sunucusu (`lowmon-deck`, ADR-0031): ayar `%APPDATA%\LowMonitor\deck.toml` (ilk açılışta LowDeck `agent.cfg`'den taşınır), log `deck.log`. Port kullanımdaysa tray çalışır, telefon pasif (menüde neden). PC'nin adresi değişince dinleyici yeni adreste yeniden açılır; durdurma `CancelIoEx` ile, en çok 2 s (ADR-0075). Medya/ses kontrolü yalnız telefondan (ADR-0031 §6). AI kullanımı `TOPIC_AI` ile telefona ve `lowmon-ui`'a gider (son durum önbellekli, değişince push; ADR-0032). Telefondan güç komutları (uyku / kapat / yeniden başlat, 10 s iptal edilebilir geri sayım; `deck.toml` `power`, varsayılan açık; UAC yok, `SeShutdownPrivilege`; ADR-0044).
 - Taskbar tekerleği → ses (`lowvolume` git bağımlılığı, ADR-0039): imleç taskbar üstündeyken tekerlek `VK_VOLUME_UP/DOWN` gönderir (Windows yerel göstergesi, adım %2), olay yutulur. Hook + worker lowvolume'un kendi thread'lerinde. Ayar `%APPDATA%\LowMonitor\lowvolume.toml`. Menü **Ses (taskbar tekerleği) ▸**: durum, Etkin, ayar dosyasını aç, ayarı yeniden yükle. Standalone `lowvolume.exe` çalışıyorsa (mutex `Local\LowMonitor.Volume`) tray hook kurmaz, menüde neden; "Yeniden yükle" yeniden dener.
 - Servis yoksa ikon gri, 10 s'de bir yeniden bağlanma denemesi.
@@ -464,21 +440,41 @@ Tam kurulum/güncelleme `scripts\install.ps1` (yönetici, repo kökünden, relea
 | ADR-011 | LAN yayını ayrı süreç (`lowmon-net`), servis ağa açılmaz | Ağ saldırı yüzeyi servisten izole, kapatılabilir |
 | ADR-012 | WebSocket + JSON, 1 Hz push | Web/PWA istemcide doğrudan tüketilir; ~150 B/s, polling yok |
 | ADR-013 | Telefon istemcisi ayrı proje | LowMonitor sadece API sözleşmesini garanti eder |
+| ADR-014/021/062/063 | Lokal build ve test; dal → PR → squash merge; elle release tetiği; PR CI ve haftalık `cargo-deny` | Tek geliştiriciye yetecek kadar süreç, dış katkıya açık |
+| ADR-015/017/026 | RAM private metrikle, CPU toplam CPU'ya göre; bütçe kesin sınır değil hedef | Ölçülebilir ve karşılaştırılabilir bütçe |
+| ADR-016 | Ana anahtarı servis ilk açılışta üretir | Anahtar yalnız LocalService DPAPI'sinde |
+| ADR-018/020/022 | Pipe güvenliği ve iş parçacıkları; tipli `Range` yanıtı; ayrı `lowmon-proto` | Dış istemciye kararlı sözleşme |
+| ADR-019/029/031 | Arayüz Slint; önce LowDeck'te, sonra bu repoda `lowmon-ui` + tray içinde `lowmon-deck` | PC tarafı tek üründe |
+| ADR-023/024/025 | `lowmon-net` ayarı, eşleştirme + token, `/v1/info`, firewall kuralı | LAN yayını kimlik doğrulamalı |
+| ADR-027/028 | Çalışırken ayar değiştirme; alarm motoru ve Event kaydı | Servis yeniden başlamadan ayar, histerezisli alarm |
+| ADR-030/057 | Süreç müdahalesi arayüzde, yükseltilmiş kopyayla; grup sonlandırma | Servis yetkisi düşük kalır |
+| ADR-032/045/046/047 | Taskbar AI göstergesi; hep görünür; sağlayıcı arayüzü; Codex ve Antigravity kaynakları | Limitler tek bakışta |
+| ADR-033/035/048 | Sistem ızgarası, sensörler, sıcaklık geçmişi; CPU °C sırası ACPI → PawnIO → HWiNFO | Sürücüsüz başlar, isteğe bağlı genişler |
+| ADR-034/051 | Hook'tan beslenen etkinlik balonu ve durum renkleri | Token harcamadan durum |
+| ADR-036/044 | LAN'da en çok 4 telefon; telefondan güç komutları | Sınırlı ve iptal edilebilir uzaktan kullanım |
+| ADR-037 | UAC / güvenlik duvarı istemi ETW ile algılanır | Yoklama yok |
+| ADR-038/041/042 | Inno Setup; gizlilik tercihleri kurulumda; GitHub'dan güncelleme | Tek setup exe, ağ kullanımı kullanıcı kararı |
+| ADR-039/040 | `lowvolume` tray içinde; gösterge Win11 Widget düğmesinden kaçınır | Taskbar bütünlüğü |
+| ADR-043 | Tanılama raporu *(gönderme yolu ADR-076 ile değişti)* | Uzak PC'de sorun ayıklama |
+| ADR-049/050 | `LowMonitor.exe` başlatıcısı; uygulama simgesi | Başlat menüsünden tek giriş |
+| ADR-052 | Gösterge aktif Claude hesabını izler | Birden çok hesapta doğru limit |
 | ADR-053 | Uyku/ekran değişiminde `Bar::pause` + mesaj kuyruğu | Explorer `AppHangXProcB1` ve `RefCell` çökme düzeltmesi |
 | ADR-054/055 | Slint + `tiny-skia` yeni PC arayüzü ve Ayarlar sayfası | Tray menüsündeki tüm ayarlar tek arayüzde |
-| ADR-056/057/058 | Alarm kapatma/tıklanabilir balon, grup sonlandırma, Inno Setup profilleri | Operasyonel kullanım ve sade kurulum |
+| ADR-056/058 | Alarm kapatma / tıklanabilir balon, kurulum profilleri | Operasyonel kullanım ve sade kurulum |
 | ADR-059/060 | Çoklu Claude hesabı (ayrı blok + rozet), çift profil ve kalıcı bitti balonu | Eş zamanlı hesap izleme |
 | ADR-061 | AMD Zen için PawnIO CPU °C (`Global\LowMonitorCpuTemp`) | HWiNFO'suz Tctl okuma (izin şimdilik elle) |
-| ADR-062/063 | Elle release tetiği + GitHub Actions CI / haftalık `cargo-deny` | PR güvenilirliği ve sürüm otomasyonu |
 | ADR-064/065 | Antigravity yerel `127.0.0.1` RPC + `agy usage` yedek kotası | Dış ağsız Gemini havuz takibi |
 | ADR-066 | Antigravity simgesi (`antigravity.a8`), 4-renk dalga, hook + `PreToolUse` `decision` | Claude ile aynı 4 çizim/s bütçesinde etkinlik |
 | ADR-067 | Ayrıntılı AI balonu (`plan`, `step`, `last`, `bubble_verbose`) | Thinking sırasında plan adımı ve son araç görünümü |
-| ADR-068 | Etkileşimli AI balonu (alt ajanlar, oturum paneli, dönen nokta) | Kabul; Faz 0 aktif dalda (`feat/ai-bubble-agents-probe`), Faz 1–3 sırada |
+| ADR-068 | Etkileşimli AI balonu (alt ajanlar, oturum paneli, dönen nokta) | Faz 0–1 `main`'de (veri ve ayar); balonda görünüm Faz 2–3 ile |
 | ADR-069 | AI balonu şeffaflık ayarı, üzerine gelince saydamlaşma | Alttaki yazı okunsun; yalnız "çalışıyor" durumunda |
 | ADR-070 | "Çalışıyor" ve bekliyor / hata / bitti için ayrı iki balon | Biten oturum, başka oturum çalışırken de tıklanabilsin |
 | ADR-071 | Balon başlığında proje adı, köşede hesap harfi | Worktree'nin rastgele adı yerine proje; hesap bir bakışta |
-| ADR-076 | Tanılama raporu Cloudflare Worker üzerinden gizli depoya | GitHub hesabı olmayan da raporu iletebilsin |
+| ADR-072 | Yanıp sönmede yalnız simge güncellenir; 125 ms zamanlayıcı | Claude çalışırken tray CPU'su |
+| ADR-073 | Ayar okunamıyor ya da saat kaçmışken silme yok; blok önce diske iner | Geçmiş kaybolmasın |
+| ADR-074 | Claude hook'u kabuksuz; `Interrupt`; ek girişler; kaldırınca temizlik | Araç çağrısı başına ~70 ms CPU |
 | ADR-075 | Ağ değişince tray donmaz; boşta animasyon durur; izin / soru yalnız isteyenle kapanır | Günlükte 35 adres değişiminin 18'inde dinleyici geri gelmemiş |
+| ADR-076 | Tanılama raporu Cloudflare Worker üzerinden gizli depoya | GitHub hesabı olmayan da raporu iletebilsin |
 
 ---
 

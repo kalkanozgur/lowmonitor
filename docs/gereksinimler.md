@@ -9,9 +9,10 @@ Windows'ta sürekli çalışan, ölçülebilir derecede düşük tüketimli kayn
 - Şifreli + hash zincirli günlük log, 7 gün ham / 30 gün 1 dk downsample (§5)
 - Named pipe IPC, abone yoksa sıfır akış (§6)
 - Histerezisli alarmlar, tray bildirimi (§7–8)
-- egui UI: canlı, geçmiş, süreçler, olaylar, ayarlar (§9)
-- Müdahale: kill / priority / affinity / EcoQoS, PID reuse koruması, UAC helper (§10)
-- Self-install servis (§11); LAN WebSocket yayını (§16)
+- Tray: taskbar göstergeleri (sistem ızgarası, AI kullanımı), AI etkinlik balonu, telefon sunucusu, ses tekerleği (§8)
+- Slint arayüz: canlı, olaylar, geçmiş, süreçler, AI, ayarlar (§9)
+- Müdahale: sonlandırma, PID reuse koruması, UAC ile yükseltilmiş kopya; priority / affinity / EcoQoS sonra (§10)
+- Setup exe, profiller, GitHub'dan güncelleme (§11); LAN WebSocket yayını (§16)
 
 ## Performans bütçesi (lowmon-svc)
 | Metrik | Hedef |

@@ -30,6 +30,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
 - AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken `agy usage`'dan model havuzları (ADR-0064, ADR-0065, ADR-0066; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
+- Taskbar üzerinde fare tekerleği sistem sesini değiştirir ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; kapatılabilir)
 
 ### Claude
 - Kullanım: 5 saatlik oturum ve haftalık limit, tempoya göre renk (turuncu uyarı, kırmızı kritik, gri eski)
@@ -37,11 +38,12 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster"): taskbar'da hesap başına blok ve harf rozeti; balon ve çalışma rengi, çalışan hesabın bloğunda; balonun köşesinde de aynı harf durur
 - **Claude sekmesi:** bugün / bu hafta / hız token harcaması, model başına grafik, projeler ve oturumlar; üstteki hesap seçiciyle hesaba göre süzme, kalem düğmesiyle hesabı yeniden adlandırma (`ai.toml` `[account_names]`; rozet yeni adı izler)
 - **Canlı sekmesi:** token tüketimi (token/dk), bugünkü toplam ve oturum / hafta limitine kalan süre tahmini
-- Göstergenin üstünde etkinlik balonu (Claude Code ve Antigravity hook'ları tray menüsünden veya Ayarlar'dan kurulur): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
+- Göstergenin üstünde etkinlik balonu (Claude Code ve Antigravity hook'ları tray menüsünden veya Ayarlar'dan kurulur, ek Claude girişlerine de): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
 - Logoda durum renkleri: Claude çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışan oturumun balonu ayrıdır ve tıkı alttaki pencereye geçirir
 - Tam ekran uygulama (oyun, sunum) açıkken balon gizlenir
-- **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa kayar
+- **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa iki tur kayıp durur
+- PC başında 5 dakika kimse yoksa animasyonlar durur (ADR-0075)
 - **Balon şeffaflığı** (Ayarlar ▸ Taskbar göstergeleri): ayarlanabilir zemin; çalışırken balonun üzerine gelince balon saydamlaşır, altındaki yazı okunur. Bekliyor, hata ve bitti balonları saydamlaşmaz
 
 ### Alarmlar ve olaylar
@@ -62,7 +64,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 ## Bileşenler
 | Süreç / crate | Görev |
 |---|---|
-| `lowmon-svc` | Windows servisi (SYSTEM): CPU / RAM / disk / ağ / Top-N toplayıcı, şifreli + zincirli log, saklama, alarmlar, `\\.\pipe\LowMonitor` |
+| `lowmon-svc` | Windows servisi (LocalService): CPU / RAM / disk / ağ / Top-N toplayıcı, şifreli + zincirli log, saklama, alarmlar, `\\.\pipe\LowMonitor` |
 | `lowmon-tray` | Kullanıcı oturumu: tray ikonu, taskbar göstergeleri, Claude kullanımı, telefon sunucusu (`lowmon-deck`), sensör iş parçacığı |
 | `lowmon-ui` | Masaüstü arayüzü (Slint, grafikler tiny-skia ile); veri tray'den loopback ile |
 | `lowmon-net` | İsteğe bağlı LAN HTTP / WebSocket API (`/v1/info`, canlı JSON), token ile |
@@ -85,13 +87,15 @@ lowmonitor/
 ├─ assets/                 # uygulama simgesi
 ├─ scripts/                # install.ps1 (geliştirici kurulumu), soak.ps1, make-icon.ps1
 ├─ .githooks/pre-push      # lokal kalite kapısı
-├─ .github/workflows/      # yalnızca v* tag → release
+├─ .github/workflows/      # ci (her PR), audit (haftalık), release
 └─ docs/
    ├─ spesifikasyon.md     # tek doğruluk kaynağı
    ├─ gereksinimler.md
    ├─ devlog/YYYY-MM.md
-   ├─ kararlar/ADR-*.md    # kararlar (son: ADR-0060)
+   ├─ kararlar/ADR-*.md    # kararlar (özet: spek §14)
    ├─ olcumler/            # performans ölçümleri
+   ├─ rules/               # modül kuralları (Rust, PowerShell, Ar-Ge)
+   ├─ destek/              # uzak PC için salt okunur tanılama betiği
    └─ referans/
 ```
 
@@ -111,7 +115,8 @@ pwsh -File scripts\install.ps1 -Src target\release -UiSrc target\release-ui
 | Build + test | Lokal | `cargo build`, `cargo test --workspace` |
 | Push öncesi | Lokal hook | `fmt --check` + `clippy -D warnings` + `test` |
 | Değişiklik | GitHub | dal → PR → squash merge (ADR-0021); main'e doğrudan push yok |
-| Release | GitHub Actions | `git tag vX.Y.Z && git push --tags` → release build, setup ve exe'ler GitHub Release'e |
+| PR denetimi | GitHub Actions | `fmt`, `clippy`, `test`, `cargo-deny` (ADR-0063); geçmeden merge yok |
+| Release | GitHub Actions | main'de sürümü girip "Run workflow" ya da `vX.Y.Z` tag'i (ADR-0062) → release build, setup ve exe'ler SHA-256 ile GitHub Release'e |
 
 Klon sonrası hook'u bir kez etkinleştir:
 ```powershell
@@ -119,7 +124,7 @@ git config core.hooksPath .githooks
 ```
 
 ## Yapay zeka ajanı devri
-Son durum ve sıradaki adımlar `HANDOFF.md`'de; kurallar `CLAUDE.md`'de.
+`AGENTS.md` ile başla: neyin okunacağını sıralar (kurallar `CLAUDE.md`, son durum ve sıradaki adımlar `HANDOFF.md`).
 
 ## Lisans
 MIT ya da Apache-2.0, seçim sizin ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
