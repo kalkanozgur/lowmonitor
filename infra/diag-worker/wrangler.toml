@@ -2,6 +2,7 @@ name = "lowmonitor-diag"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
+preview_urls = false
 
 [vars]
 REPO = "kalkanozgur/lowmonitor-reports" # gizli depo; rapor günlük satırları ve IP içerir

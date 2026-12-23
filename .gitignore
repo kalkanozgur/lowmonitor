@@ -16,5 +16,8 @@ desktop.ini
 key.bin
 state.bin
 
+# wrangler önbelleği (hesap kimliği içerir)
+.wrangler/
+
 # ajan devri
 _handoff_pack.md

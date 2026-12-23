@@ -16,7 +16,7 @@ use windows_sys::Win32::{
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOG_LINES: usize = 120;
 /// Raporu geliştiriciye ileten sunucu (`infra/diag-worker`, ADR-0076)
-const SEND_HOST: &str = "lowmonitor-diag.{{alt-alan}}.workers.dev";
+const SEND_HOST: &str = "lowmonitor-diag.kalkanozgur.workers.dev";
 /// Sunucunun gövde sınırı
 const SEND_MAX: usize = 60_000;
 
