@@ -2,6 +2,8 @@
 
 Bu klasör, LowMonitor'ün kurulu olduğu bir PC'de sorun ayıklamak için. **Kod değiştirme, ayar değiştirme, servis durdurma yok** — yalnız oku ve raporla. Dil: Türkçe, kısa, tablolu.
 
+LowMonitor açılıyorsa önce onun raporu yeterlidir: tray ▸ Tanılama ya da Ayarlar'dan rapor oluşturulur, "Gönder…" ile iletilir; kullanıcı adı, IP adresleri ve Claude hesap kimliği maskelenir (ADR-0076). Bu betik uygulama açılmıyorsa ya da raporda olmayan taskbar / servis ayrıntısı gerekiyorsa kullanılır; çıktısı **maskelenmez**.
+
 ## 1. Tanılama
 1. `lowmon-diag.ps1`'i çalıştır: `powershell -ExecutionPolicy Bypass -File .\lowmon-diag.ps1`
 2. Çıktı: `Masaüstü\lowmon-diag-<tarih>.txt`. Kullanıcıya dosyanın yolunu söyle.

@@ -16,7 +16,7 @@ Türkçe: [README.tr.md](README.tr.md)
 2. Pick a profile (Basic, Claude user, With phone, Full) and answer a few plain questions; the component list is under Advanced. Parts you leave out are greyed out in the app.
 3. Later updates come from the tray: Update ▸ Update from GitHub (SHA-256 verified, starts setup after you confirm).
 
-User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, `net.toml`); service settings: `%ProgramData%\LowMonitor\config.toml`. Most of them are also on the app's Settings page.
+User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, `deck.toml`, `lowvolume.toml`, `net.toml`); service settings: `%ProgramData%\LowMonitor\config.toml`. Most of them are also on the app's Settings page.
 
 ## Features
 ### Desktop UI
@@ -30,6 +30,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 - System grid (CPU / GPU / MEM / ↑, °C / ↓); cells and size are customisable (tray ▸ Indicators, `taskbar.toml` `[sys]`)
 - AI usage meter: Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (ADR-0064, ADR-0065, ADR-0066; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
+- Mouse wheel over the taskbar changes the system volume ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; can be turned off)
 
 ### Claude
 - Usage: 5 h session and weekly limit, colour by pace (orange warning, red critical, grey stale)
@@ -37,11 +38,12 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 - **All accounts at once** (optional, Settings ▸ AI usage ▸ "Show all Claude accounts"): one taskbar block per account with a letter badge; the bubble and the working colour show on the block of the account that is working, and the bubble carries the same letter in its corner
 - **Claude tab:** token spend today / this week / rate, chart per model, projects and sessions; an account picker at the top filters by account, and the pencil button renames an account (`ai.toml` `[account_names]`; the badge follows the new name)
 - **Live tab:** token rate (tokens/min), today's total and estimated time until the session / weekly limit is reached
-- Activity bubble above the meter (Claude Code & Antigravity hooks installed from the tray menu or Settings): project, safe summary (Bash/`run_command` summary, file name), a `Claude.Input` alarm when Claude waits for you
+- Activity bubble above the meter (Claude Code & Antigravity hooks installed from the tray menu or Settings, for extra Claude sign-ins too): project, safe summary (Bash/`run_command` summary, file name), a `Claude.Input` alarm when Claude waits for you
 - State colours on the logo: Claude working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done/error bubbles stay until clicked
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); sessions still working have their own bubble, which lets clicks through
 - The bubble is hidden while a full-screen app runs (games, presentations)
-- **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in and scrolls when long
+- **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in, and a long one scrolls twice and stops
+- Animations stop when nobody has used the PC for 5 minutes (ADR-0075)
 - **Bubble transparency** (Settings ▸ Taskbar meters): adjustable background; hovering the bubble while Claude works makes it see-through so you can read what is under it. Waiting, error and done bubbles stay solid
 
 ### Alarms and events
@@ -62,7 +64,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 ## Components
 | Process / crate | Role |
 |---|---|
-| `lowmon-svc` | Windows service (SYSTEM): CPU / RAM / disk / network / Top-N collector, encrypted + hash-chained log, retention, alarms, named pipe `\\.\pipe\LowMonitor` |
+| `lowmon-svc` | Windows service (LocalService): CPU / RAM / disk / network / Top-N collector, encrypted + hash-chained log, retention, alarms, named pipe `\\.\pipe\LowMonitor` |
 | `lowmon-tray` | User session: tray icon, taskbar meters, Claude usage, phone server (`lowmon-deck`), sensor thread |
 | `lowmon-ui` | Desktop UI (Slint, charts drawn with tiny-skia); data from the tray over loopback |
 | `lowmon-net` | Optional LAN HTTP / WebSocket API (`/v1/info`, live JSON), token auth |
@@ -85,13 +87,15 @@ lowmonitor/
 ├─ assets/                 # app icon
 ├─ scripts/                # install.ps1 (developer install), soak.ps1, make-icon.ps1
 ├─ .githooks/pre-push      # local quality gate
-├─ .github/workflows/      # release build on v* tags only
+├─ .github/workflows/      # ci (every PR), audit (weekly), release
 └─ docs/
    ├─ spesifikasyon.md     # single source of truth
    ├─ gereksinimler.md
    ├─ devlog/YYYY-MM.md
-   ├─ kararlar/ADR-*.md    # decisions (latest: ADR-0060)
+   ├─ kararlar/ADR-*.md    # decisions (summary: spec §14)
    ├─ olcumler/            # performance measurements
+   ├─ rules/               # module rules (Rust, PowerShell, research)
+   ├─ destek/              # read-only diagnostics script for a remote PC
    └─ referans/
 ```
 
@@ -111,7 +115,8 @@ pwsh -File scripts\install.ps1 -Src target\release -UiSrc target\release-ui
 | Build + test | Local | `cargo build`, `cargo test --workspace` |
 | Before push | Local hook | `fmt --check` + `clippy -D warnings` + `test` |
 | Change | GitHub | branch → PR → squash merge (ADR-0021); no direct push to main |
-| Release | GitHub Actions | `git tag vX.Y.Z && git push --tags` → release build, setup and exes attached to the GitHub Release |
+| PR check | GitHub Actions | `fmt`, `clippy`, `test`, `cargo-deny` (ADR-0063); must pass before merge |
+| Release | GitHub Actions | "Run workflow" on main with the version, or push a `vX.Y.Z` tag (ADR-0062) → release build, setup and exes attached to the GitHub Release with SHA-256 |
 
 Enable the hook once after cloning:
 ```powershell
@@ -119,7 +124,7 @@ git config core.hooksPath .githooks
 ```
 
 ## AI agent handoff
-See `HANDOFF.md` for current state and next steps. Rules live in `CLAUDE.md`.
+Start with `AGENTS.md`: it lists what to read (`CLAUDE.md` for the rules, `HANDOFF.md` for current state and next steps).
 
 ## License
 MIT or Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
