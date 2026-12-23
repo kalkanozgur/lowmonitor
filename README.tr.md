@@ -56,7 +56,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 ### Güncelleme ve gizlilik
 - Tray açılışta ve 24 saatte bir GitHub'ı denetler; yalnız yeni MAJOR.MINOR sürümleri duyurur, yama sürümleri "Güncellemeyi denetle" ile görünür; kapatılabilir
 - Tray menüsünde gizlilik / ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); bildirim ve güncelleme denetimi varsayılan kapalı
-- Tanılama raporu: Not Defteri'nde açılır, yalnız onaylarsanız geliştiriciye gider; GitHub hesabı gerekmez, raporlar herkese açık değildir; token satırları çıkarılır, kullanıcı adı ve IP adresleri maskelenir (ADR-0076)
+- Tanılama raporu: Not Defteri'nde açılır, yalnız onaylarsanız geliştiriciye gider; GitHub hesabı gerekmez, raporlar herkese açık değildir; token satırları çıkarılır, kullanıcı adı, IP adresleri ve Claude hesap kimliği maskelenir (ADR-0076)
 - İngilizce / Türkçe arayüz (`ai.toml` `language`)
 
 ## Bileşenler

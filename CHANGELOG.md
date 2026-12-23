@@ -7,7 +7,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Antigravity veri toplama (ADR-0067 Faz 2 için): tanınmayan araçların adı ve argüman adları tray log'una bir kez yazılır (değerler yazılmaz)
 - AI balonu şeffaflık ayarı (ADR-0069, `[ai] bubble_transparency`, Ayarlar ▸ Taskbar göstergeleri ▸ "Balon şeffaflığı"; varsayılan %45). "Çalışıyor" balonunun üzerine gelince balon saydamlaşır, altındaki yazı okunur; bekliyor / hata / bitti balonu saydamlaşmaz
 - AI balonunda hesap harfi (ADR-0071): birden çok Claude hesabı gösterilirken sağ üst köşede, göstergedeki rozetle aynı
-- Tanılama raporu GitHub hesabı olmadan gönderilir: tray Tanılama ▸ ya da Ayarlar'dan "Gönder…"; rapor önce Not Defteri'nde görünür, onaylanırsa geliştiriciye gider ve herkese açık olmaz. IP adresleri de maskelenir (ADR-0076)
+- Tanılama raporu GitHub hesabı olmadan gönderilir: tray Tanılama ▸ ya da Ayarlar'dan "Gönder…"; rapor önce Not Defteri'nde görünür, onaylanırsa geliştiriciye gider ve herkese açık olmaz. IP adresleri ve Claude hesap kimliği de maskelenir (ADR-0076)
 
 ### Değişti
 - AI balonu başlığı worktree'nin rastgele adı yerine gerçek proje adı; projesiz oturumda oturum başlığı (ADR-0071)
