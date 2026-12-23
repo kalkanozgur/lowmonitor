@@ -159,7 +159,6 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                 diag_open(hwnd);
             }
             ID_DIAG_SEND => diag_send(hwnd),
-            ID_DIAG_ISSUE => diag_issue(hwnd),
             ID_DIAG_DIR => {
                 ShellExecuteW(
                     hwnd,
@@ -410,13 +409,6 @@ fn diag_menu() -> HMENU {
                     "Send report to the developer…",
                 ),
             ),
-            (
-                ID_DIAG_ISSUE,
-                tr(
-                    "Raporu GitHub'a gönder (issue taslağı)…",
-                    "Send report to GitHub (issue draft)…",
-                ),
-            ),
             (ID_DIAG_DIR, tr("Log klasörünü aç", "Open log folder")),
         ] {
             AppendMenuW(sub, MF_STRING, id, wide(text).as_ptr());
@@ -426,11 +418,11 @@ fn diag_menu() -> HMENU {
 }
 
 /// Raporu yazıp Notepad'de gösterir; olmazsa hatayı gösterir, `None`.
-fn diag_open(hwnd: HWND) -> Option<(std::path::PathBuf, String)> {
+fn diag_open(hwnd: HWND) -> Option<std::path::PathBuf> {
     match diag::write_report() {
-        Ok(r) => {
-            open_notepad(hwnd, &r.0);
-            Some(r)
+        Ok(path) => {
+            open_notepad(hwnd, &path);
+            Some(path)
         }
         Err(e) => {
             lowmon_deck::log::write(&format!("tanılama raporu yazılamadı: {e}"));
@@ -443,12 +435,12 @@ fn diag_open(hwnd: HWND) -> Option<(std::path::PathBuf, String)> {
 /// Rapor → Notepad'de göster → onayla → geliştiriciye yolla (ADR-0076). Hesap gerekmez.
 fn diag_send(hwnd: HWND) {
     let title = tr("Tanılama raporu", "Diagnostics report");
-    let Some((path, _)) = diag_open(hwnd) else {
+    let Some(path) = diag_open(hwnd) else {
         return;
     };
     let ask = tr(
-        "Rapor Not Defteri'nde açıldı. Token satırları çıkarıldı, kullanıcı adı maskelendi; ayarlar, IP adresleri ve son günlük satırları içinde.\n\nİstemediğiniz satırları silebilir, en üste sorunu yazabilirsiniz; sonra dosyayı kaydedin.\n\nRapor internetten geliştiriciye gönderilir, herkese açık yayımlanmaz. Gönderilsin mi?",
-        "The report opened in Notepad. Token lines were removed and your user name masked; it contains settings, IP addresses and recent log lines.\n\nYou can delete lines you do not want to share and describe the problem at the top; then save the file.\n\nThe report is sent to the developer over the internet and is not published. Send it?",
+        "Rapor Not Defteri'nde açıldı. Token satırları çıkarıldı, kullanıcı adı ve IP adresleri maskelendi; ayarlar ve son günlük satırları içinde.\n\nİstemediğiniz satırları silebilir, en üste sorunu yazabilirsiniz; sonra dosyayı kaydedin.\n\nRapor internetten geliştiriciye gönderilir, herkese açık yayımlanmaz. Gönderilsin mi?",
+        "The report opened in Notepad. Token lines were removed, your user name and IP addresses masked; it contains settings and recent log lines.\n\nYou can delete lines you do not want to share and describe the problem at the top; then save the file.\n\nThe report is sent to the developer over the internet and is not published. Send it?",
     );
     if msgbox(ask, title, MB_YESNO | MB_ICONQUESTION) != IDYES {
         return;
@@ -474,48 +466,6 @@ fn diag_send(hwnd: HWND) {
             );
         }
     });
-}
-
-/// Rapor → Notepad'de göster + panoya kopyala → onayla → tarayıcıda hazır başlıklı issue sayfası.
-/// Rapor URL'ye girmez; gönderme kullanıcının kendi GitHub hesabıyla, kendi yapıştırmasıyla olur.
-fn diag_issue(hwnd: HWND) {
-    let title = tr("Tanılama raporu", "Diagnostics report");
-    let Some((path, text)) = diag_open(hwnd) else {
-        return;
-    };
-    let copied = diag::copy_to_clipboard(&text);
-    let ask = format!(
-        "{}\n\n{}\n\n{}",
-        if copied {
-            tr(
-                "Rapor panoya kopyalandı ve Not Defteri'nde açıldı.",
-                "The report was copied to the clipboard and opened in Notepad.",
-            )
-        } else {
-            tr(
-                "Rapor Not Defteri'nde açıldı (panoya kopyalanamadı: oradan kopyalayın).",
-                "The report opened in Notepad (clipboard copy failed: copy it from there).",
-            )
-        },
-        tr(
-            "Önce içinde kişisel bilgi olmadığını kontrol edin (token satırları çıkarıldı, kullanıcı adı maskelendi). Devam ederseniz tarayıcıda GitHub'da yeni bir issue sayfası açılır; depo herkese açıktır, gönderdiğiniz issue'yu herkes görebilir. Yapıştırıp Gönder'e siz basarsınız. Açılsın mı?",
-            "First check that it contains nothing personal (token lines removed, user name masked). If you continue, a new GitHub issue page opens in your browser; the repository is public, so anyone can see an issue you submit. You paste and press Submit yourself. Open it?",
-        ),
-        path.display(),
-    );
-    if msgbox(&ask, title, MB_YESNO | MB_ICONQUESTION) == IDYES {
-        // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar.
-        unsafe {
-            ShellExecuteW(
-                hwnd,
-                wide("open").as_ptr(),
-                wide(&diag::issue_url()).as_ptr(),
-                ptr::null(),
-                ptr::null(),
-                SW_SHOWNORMAL,
-            );
-        }
-    }
 }
 
 /// "Telefon ▸ Yerel ağda dinle": `deck.toml` `bind`'i loopback ↔ LAN IP, dinleyici yeniden açılır.

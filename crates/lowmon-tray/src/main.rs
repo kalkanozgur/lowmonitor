@@ -111,7 +111,6 @@ const ID_LAN: usize = lowmon_core::tray::cmd::LAN;
 /// Tanılama ▸ (ADR-0043)
 const ID_DIAG_REPORT: usize = lowmon_core::tray::cmd::DIAG_REPORT;
 const ID_DIAG_DIR: usize = lowmon_core::tray::cmd::DIAG_DIR;
-const ID_DIAG_ISSUE: usize = lowmon_core::tray::cmd::DIAG_ISSUE;
 const ID_DIAG_SEND: usize = lowmon_core::tray::cmd::DIAG_SEND;
 const ID_ALARM_DISMISS: usize = lowmon_core::tray::cmd::ALARM_DISMISS;
 const RATE_MS: u32 = 2_000;

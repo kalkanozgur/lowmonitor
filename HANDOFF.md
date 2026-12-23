@@ -2,9 +2,9 @@
 **Güncelleme:** 2026-12-20 · **Güncelleyen:** Antigravity (Gemini Helium) + Hermes Agent · **Kaynak durumu:** dal `agy/workspace` (`main` `5ec436b` üstü; spek güncellemesi + ADR-0068 Faz 0 eki + Aşama A probu + Faz 1)
 
 ## Devir (2026-12-23) — tanılama raporu girişsiz (dal `feat/diag-send`, ADR-0076)
-**Durum:** sunucu yayında, adres `diag.rs` `SEND_HOST`'ta, GitHub anahtarı Worker'da. PR taslak.
-- Sonra: yeni tray ile bir gerçek rapor gönder, gizli depoda issue'yu gör; PR taslaktan çıkar.
-- `preview_urls = false` canlıya bir sonraki `wrangler deploy` ile geçer.
+**Durum:** bitti; uçtan uca denendi (gerçek rapor gizli `lowmonitor-reports` deposuna issue olarak düştü).
+- IP maskeleme ve issue taslağının kaldırılması çalışan tray'de (`target\r7`) yok; sonraki derlemeyle gelir. Claude hook'ları hâlâ `target\r6`'ya bakıyor.
+- GitHub anahtarının süresi dolunca gönderim `HTTP 502` verir: `infra/diag-worker/README.md` > Bakım. `preview_urls = false` canlıya sonraki `wrangler deploy` ile geçer.
 
 ## Devir (2026-12-22) — performans serileri (dal `claude/sharp-goodall-7bfa3e`)
 **Durum:** üç seri bitti (ADR-0072), PR #135 birleşti. Canlı 12,94 → ~3,0 ms/s, sonra ana thread 3,2 → 2,2. 334 test geçti. Yeni tray bu worktree'nin `target\r4\release`'inden çalışıyor. Büyük dosyalar (`tray/ai.rs`, `tray/main.rs`, `ui/main.rs`, `deck/lib.rs`, `taskbar/bar.rs`) alt modüllere bölündü.

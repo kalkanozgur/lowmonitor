@@ -34,7 +34,6 @@ pub mod cmd {
     pub const LAN: usize = 34;
     pub const DIAG_REPORT: usize = 35;
     pub const DIAG_DIR: usize = 36;
-    pub const DIAG_ISSUE: usize = 37;
     pub const AG_HOOK_SET: usize = 38;
     pub const AG_HOOK_DEL: usize = 39;
     pub const VOL_ENABLED: usize = 40;

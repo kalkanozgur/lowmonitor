@@ -56,7 +56,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 ### Updates and privacy
 - The tray checks GitHub at startup and every 24 h; only new MAJOR.MINOR releases are announced, patch releases appear via "Check for updates"; can be turned off
 - Privacy / network switches in the tray menu (alarm balloons, phone server on the LAN, update check); notifications and update check are off by default
-- Diagnostics report: opens in Notepad and goes to the developer only if you confirm; no GitHub account needed, reports are not public (ADR-0076)
+- Diagnostics report: opens in Notepad and goes to the developer only if you confirm; no GitHub account needed, reports are not public; token lines are removed, user name and IP addresses masked (ADR-0076)
 - English / Turkish UI (`ai.toml` `language`)
 
 ## Components
