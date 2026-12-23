@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.7.0] - 2026-12-23
 ### Eklendi
 - Ayrıntılı AI balonu (ADR-0067, `taskbar.toml` `[ai] bubble_verbose`, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"; varsayılan kapalı): 4 satır proje / durum / `Adım n/m · metin` / son araç. Plan adımı Claude Code'un `update_plan` / `TodoWrite` çağrısından; adım değişince daktilo, uzun adım kayan yazı (çalışırken ≤ 4 balon çizimi/sn); bu görünümde "çalışıyor" balonu solmaz
 - Antigravity veri toplama (ADR-0067 Faz 2 için): tanınmayan araçların adı ve argüman adları tray log'una bir kez yazılır (değerler yazılmaz)

@@ -1,7 +1,7 @@
 # LowMonitor — Proje Spesifikasyonu
 
 > Windows için çok düşük tüketimli kaynak izleme, loglama ve müdahale aracı.
-> Dil: **Rust** · Hedef: `x86_64-pc-windows-msvc` · Durum: v1.6.1 yayında, geliştirme aktif (`main` + ADR-0067/0068)
+> Dil: **Rust** · Hedef: `x86_64-pc-windows-msvc` · Durum: v1.7.0 yayında, geliştirme aktif (`main` + ADR-0067/0068)
 > Tarih: 2026-12-20 (ilk tasarım: 2026-11-14) · Sahip: Ahmet Özgür Kalkan
 
 ---
