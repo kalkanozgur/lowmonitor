@@ -246,28 +246,48 @@ pub(super) fn bubble_key(
     }
 }
 
-/// "Çalışıyor" balonunun metni. Ayrıntılı görünümde plan adımı değişince animasyon baştan başlar; kare
-/// `TIMER_BLINK` tikinde ilerler (≤ 4 çizim/s, ADR-0067).
-fn working_text() -> Option<(lowmon_ai::activity::Kind, String)> {
+/// Plan adımı: (sıra, sayı, metin); adımsız oturumda `None`
+pub(super) type Step = Option<(usize, usize, String)>;
+/// Hatırlanan adım sayısı (aynı anda çalışan oturumlar)
+const STEPS_MAX: usize = 8;
+
+/// Adımın animasyon başlangıcı ve balondaki adımın değişip değişmediği. Birden çok oturum çalışırken balon
+/// aralarında gidip gelir: dönülen adım kaldığı yerden sürer, yoksa kayan yazı hiç durmazdı (ADR-0075).
+pub(super) fn step_start(seen: &mut Vec<(Step, i64)>, step: Step, now_ms: i64) -> (i64, bool) {
+    if let Some((s, t0)) = seen.last()
+        && *s == step
+    {
+        return (*t0, false);
+    }
+    let t0 = match seen.iter().position(|(s, _)| *s == step) {
+        Some(i) => seen.remove(i).1,
+        None => now_ms,
+    };
+    if seen.len() >= STEPS_MAX {
+        seen.remove(0);
+    }
+    seen.push((step, t0));
+    (t0, true)
+}
+
+/// "Çalışıyor" balonunun metni. Ayrıntılı görünümde yeni plan adımında animasyon baştan başlar; kare
+/// `TIMER_BLINK` tikinde ilerler (≤ 4 çizim/s, ADR-0067). İkinci değer: balondaki adım değişti.
+fn working_text() -> (Option<(lowmon_ai::activity::Kind, String)>, bool) {
     use lowmon_ai::activity::FRAME_MS;
     let a = ACTIVITY.with_borrow(|a| a.split(true));
     if !VERBOSE.get() {
-        return a.lines(text::lang());
+        return (a.lines(text::lang()), false);
     }
     let now_ms = lowmon_ai::fetch::now_ms();
     let step = a.shown_step().map(|(i, n, t)| (i, n, t.to_owned()));
-    let mut t0 = ANIM.get().0;
-    if STEP_SEEN.with_borrow(|s| *s != step) {
-        STEP_SEEN.set(step);
-        t0 = now_ms;
-    }
+    let (t0, changed) = STEPS_SEEN.with_borrow_mut(|s| step_start(s, step, now_ms));
     let frame = ((now_ms - t0).max(0) / FRAME_MS) as u32;
     let Some((kind, t, more)) = a.verbose_lines(text::lang(), Some(frame)) else {
         ANIM.set((t0, 0, false));
-        return None;
+        return (None, changed);
     };
     ANIM.set((t0, frame, more));
-    Some((kind, t))
+    (Some((kind, t)), changed)
 }
 
 /// Güncel etkinliği AI bloğunun üstündeki iki balona yazar (etkinlik yoksa / `[ai] bubble = false` → gizler):
@@ -275,16 +295,17 @@ fn working_text() -> Option<(lowmon_ai::activity::Kind, String)> {
 pub(super) fn show_activity() {
     use lowmon_ai::activity::Kind;
     let on = BUBBLE.get();
-    let working = working_text().filter(|_| on);
+    let (working, changed) = working_text();
+    let working = working.filter(|_| on);
     let alert = ACTIVITY
         .with_borrow(|a| bubble_key(&a.split(false)))
         .filter(|_| on);
     // Çalışıyor 10 s sonra solar (ayrıntılı görünümde solmaz: adım görünür kalsın, ADR-0067);
     // bekliyor, bitti, hata tıklanana dek kalır (ADR-0060)
     let fade = (!VERBOSE.get() && working.is_some()).then_some(FADE_AFTER_MS);
-    // kayan yazıda balon daralmaz; adım değişince (kare 0) serbest kalır
+    // kayan yazıda balon daralmaz; adım değişince serbest kalır
     let (_, frame, more) = ANIM.get();
-    let hold = VERBOSE.get() && more && frame > 0;
+    let hold = VERBOSE.get() && more && frame > 0 && !changed;
     let light = lowmon_taskbar::light_theme();
     // "bitti": yazı normal (beyaz), kenar yeşil (kullanıcı, 2026-12-08)
     let edge = matches!(alert, Some((Kind::Done, _))).then(|| done_rgb(light));

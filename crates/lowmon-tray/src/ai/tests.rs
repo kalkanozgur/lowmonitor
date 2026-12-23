@@ -24,6 +24,45 @@ fn blink_is_smooth_and_time_based() {
 }
 
 /// 5 dk girdi yoksa animasyon durur; tik sayacının dönmesi "yok" saydırmaz.
+/// İki oturum balonu sırayla alırken kayan yazı yine iki turda biter: 5 dakikada kare sayısı sınırlı.
+#[test]
+fn scroll_ends_while_two_sessions_alternate() {
+    use lowmon_ai::activity::{FRAME_MS, step_frame};
+    let step = |i: usize| {
+        Some((
+            i,
+            5,
+            format!("{i}. adım: kırk karakterden uzun bir plan adımı metni"),
+        ))
+    };
+    let mut seen = Vec::new();
+    let moving = (0..300_000 / FRAME_MS)
+        .map(|k| k * FRAME_MS)
+        .filter(|now| {
+            let s = step((now / 3000 % 2) as usize); // balon 3 s'de bir el değiştirir
+            let text = s.as_ref().unwrap().2.clone();
+            let (t0, _) = step_start(&mut seen, s, *now);
+            step_frame(&text, Some(((now - t0) / FRAME_MS) as u32)).1
+        })
+        .count();
+    assert!((1..=150).contains(&moving), "{moving} / 1200 kare");
+}
+
+#[test]
+fn step_animation_resumes_and_new_step_starts_over() {
+    let s = |i| Some((i, 9, "adım".to_string()));
+    let mut seen = Vec::new();
+    assert_eq!(step_start(&mut seen, s(0), 10), (10, true));
+    assert_eq!(step_start(&mut seen, s(0), 20), (10, false));
+    assert_eq!(step_start(&mut seen, s(1), 30), (30, true));
+    assert_eq!(step_start(&mut seen, s(0), 40), (10, true));
+    for i in 2..20 {
+        step_start(&mut seen, s(i), 50);
+    }
+    assert!(seen.len() <= 8);
+    assert_eq!(step_start(&mut seen, s(0), 60), (60, true)); // çoktan unutuldu
+}
+
 #[test]
 fn away_after_five_minutes_without_input() {
     assert!(!is_away(1000, 1000 + 299_999));
