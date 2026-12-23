@@ -97,6 +97,7 @@ LowMonitor/
 │  ├─ lowmon-taskbar/        # taskbar gömülü göstergeler ve etkinlik balonu (ADR-0032/0033/0066/0067)
 │  ├─ lowmon-tray/           # tray ikonu, menü, AI/sistem işçisi, güncelleme, tanılama
 │  └─ lowmon-ui/             # PC arayüzü (Slint + tiny-skia, ADR-0031/0054/0055)
+├─ infra/diag-worker/        # tanılama raporunu alan Cloudflare Worker (ADR-0076)
 ├─ docs/
 │  ├─ kararlar/              # mimari karar kayıtları (ADR-0001..ADR-0071)
 │  ├─ devlog/                # aylık gelişim günlükleri (YYYY-MM.md)
@@ -331,6 +332,7 @@ clear    = { below = 85.0, for_s = 30 }
 - Telefon sunucusu (`lowmon-deck`, ADR-0031): ayar `%APPDATA%\LowMonitor\deck.toml` (ilk açılışta LowDeck `agent.cfg`'den taşınır), log `deck.log`. Port kullanımdaysa tray çalışır, telefon pasif (menüde neden). PC'nin adresi değişince dinleyici yeni adreste yeniden açılır; durdurma `CancelIoEx` ile, en çok 2 s (ADR-0075). Medya/ses kontrolü yalnız telefondan (ADR-0031 §6). AI kullanımı `TOPIC_AI` ile telefona ve `lowmon-ui`'a gider (son durum önbellekli, değişince push; ADR-0032). Telefondan güç komutları (uyku / kapat / yeniden başlat, 10 s iptal edilebilir geri sayım; `deck.toml` `power`, varsayılan açık; UAC yok, `SeShutdownPrivilege`; ADR-0044).
 - Taskbar tekerleği → ses (`lowvolume` git bağımlılığı, ADR-0039): imleç taskbar üstündeyken tekerlek `VK_VOLUME_UP/DOWN` gönderir (Windows yerel göstergesi, adım %2), olay yutulur. Hook + worker lowvolume'un kendi thread'lerinde. Ayar `%APPDATA%\LowMonitor\lowvolume.toml`. Menü **Ses (taskbar tekerleği) ▸**: durum, Etkin, ayar dosyasını aç, ayarı yeniden yükle. Standalone `lowvolume.exe` çalışıyorsa (mutex `Local\LowMonitor.Volume`) tray hook kurmaz, menüde neden; "Yeniden yükle" yeniden dener.
 - Servis yoksa ikon gri, 10 s'de bir yeniden bağlanma denemesi.
+- Tanılama ▸ (ADR-0043, ADR-0076): rapor oluştur, geliştiriciye gönder (hesap gerekmez; Not Defteri'nde gösterilir, onayla HTTPS `POST`), log klasörü. Rapordan token satırları çıkarılır; kullanıcı adı ve IP adresleri maskelenir.
 - Otomatik başlatma: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
 ---
@@ -475,6 +477,7 @@ Tam kurulum/güncelleme `scripts\install.ps1` (yönetici, repo kökünden, relea
 | ADR-069 | AI balonu şeffaflık ayarı, üzerine gelince saydamlaşma | Alttaki yazı okunsun; yalnız "çalışıyor" durumunda |
 | ADR-070 | "Çalışıyor" ve bekliyor / hata / bitti için ayrı iki balon | Biten oturum, başka oturum çalışırken de tıklanabilsin |
 | ADR-071 | Balon başlığında proje adı, köşede hesap harfi | Worktree'nin rastgele adı yerine proje; hesap bir bakışta |
+| ADR-076 | Tanılama raporu Cloudflare Worker üzerinden gizli depoya | GitHub hesabı olmayan da raporu iletebilsin |
 | ADR-075 | Ağ değişince tray donmaz; boşta animasyon durur; izin / soru yalnız isteyenle kapanır | Günlükte 35 adres değişiminin 18'inde dinleyici geri gelmemiş |
 
 ---

@@ -56,6 +56,7 @@ User settings: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, 
 ### Updates and privacy
 - The tray checks GitHub at startup and every 24 h; only new MAJOR.MINOR releases are announced, patch releases appear via "Check for updates"; can be turned off
 - Privacy / network switches in the tray menu (alarm balloons, phone server on the LAN, update check); notifications and update check are off by default
+- Diagnostics report: opens in Notepad and goes to the developer only if you confirm; no GitHub account needed, reports are not public; token lines are removed, user name and IP addresses masked (ADR-0076)
 - English / Turkish UI (`ai.toml` `language`)
 
 ## Components
@@ -80,6 +81,7 @@ lowmonitor/
 ├─ crates/                 # lowmon-core, -proto, -svc, -tray, -ui, -net, -deck, -taskbar, -ai, -sensors
 ├─ tools/                  # lwm-dump, lowmon-hook, lowmon-launch
 ├─ installer/              # Inno Setup script (lowmonitor.iss)
+├─ infra/diag-worker/      # receives diagnostics reports (Cloudflare Worker)
 ├─ assets/                 # app icon
 ├─ scripts/                # install.ps1 (developer install), soak.ps1, make-icon.ps1
 ├─ .githooks/pre-push      # local quality gate

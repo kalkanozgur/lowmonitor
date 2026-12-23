@@ -116,7 +116,7 @@ pub fn parse_release(doc: &[u8]) -> Option<Release> {
     })
 }
 
-fn http() -> Http {
+pub fn http() -> Http {
     Http::new(&format!("LowMonitor/{VERSION}"))
 }
 

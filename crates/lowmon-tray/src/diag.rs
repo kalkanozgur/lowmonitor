@@ -1,5 +1,5 @@
 //! "Tanılama ▸ Rapor" (ADR-0043): sorun gideren için tek metin dosyası. Yalnız okur; token içeren
-//! satırlar çıkarılır, kullanıcı adı maskelenir. E-postayı kullanıcı kendisi gönderir (önce Notepad'de görür).
+//! satırlar çıkarılır, kullanıcı adı ve IP adresleri maskelenir. Kullanıcı önce Notepad'de görür; gönderme onayla (ADR-0076).
 use lowmon_ai::win::wide;
 use std::{fmt::Write as _, os::windows::process::CommandExt, path::PathBuf, process::Command};
 use windows_sys::Win32::{
@@ -15,6 +15,10 @@ use windows_sys::Win32::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOG_LINES: usize = 120;
+/// Raporu geliştiriciye ileten sunucu (`infra/diag-worker`, ADR-0076)
+const SEND_HOST: &str = "lowmonitor-diag.kalkanozgur.workers.dev";
+/// Sunucunun gövde sınırı
+const SEND_MAX: usize = 60_000;
 
 /// `%APPDATA%\LowMonitor`
 pub fn dir() -> PathBuf {
@@ -72,7 +76,7 @@ fn tail(text: &str, n: usize) -> String {
 }
 
 /// Sır *değeri* taşıyabilen satırları çıkarır (`token = …`, `Authorization: …`, `sk-ant-…`);
-/// "OAuth token yenilendi" gibi yalnız sözcük geçen satırlar kalır. `user` geçen yerleri maskeler.
+/// "OAuth token yenilendi" gibi yalnız sözcük geçen satırlar kalır. `user` ve IP adreslerini maskeler.
 fn redact(text: &str, user: &str) -> String {
     let mut out: Vec<String> = text
         .lines()
@@ -86,7 +90,52 @@ fn redact(text: &str, user: &str) -> String {
         .collect();
     out.push(String::new());
     let joined = out.join("\n");
-    mask_ci(&joined, user, "<kullanıcı>")
+    mask_ips(&mask_ci(&joined, user, "<kullanıcı>"))
+}
+
+/// IPv4 ve IPv6 adreslerini `<ip>` yapar; port, saat ve sürüm numarası kalır.
+fn mask_ips(text: &str) -> String {
+    let v4 = |r: &str| {
+        let p: Vec<&str> = r.split('.').collect();
+        p.len() == 4 && p.iter().all(|x| (1..=3).contains(&x.len()))
+    };
+    let text = mask_runs(
+        text,
+        |c| c.is_ascii_digit() || c == '.',
+        &['.'],
+        |r, _| v4(r),
+    );
+    // Sözcüğe bitişik olan adres değildir: `std::net` içindeki `d::`
+    let v6 = |r: &str, alone: bool| alone && r != "::" && r.parse::<std::net::Ipv6Addr>().is_ok();
+    mask_runs(&text, |c| c.is_ascii_hexdigit() || c == ':', &[], v6)
+}
+
+/// `part` karakterlerinden oluşan her diziyi (uçlarındaki `trim` hariç) `hit` derse `<ip>` yapar.
+/// `hit`in ikinci değeri: dizi harfe, rakama ya da `_`'ye bitişik değil.
+fn mask_runs(
+    text: &str,
+    part: fn(char) -> bool,
+    trim: &[char],
+    hit: impl Fn(&str, bool) -> bool,
+) -> String {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(part) {
+        let end = rest[i..].find(|c| !part(c)).map_or(rest.len(), |n| i + n);
+        let (run, tail) = (&rest[i..end], &rest[end..]);
+        out.push_str(&rest[..i]);
+        let alone = !word(out.chars().next_back()) && !word(tail.chars().next());
+        let core = run.trim_matches(trim);
+        if hit(core, alone) {
+            out.push_str(&run.replacen(core, "<ip>", 1));
+        } else {
+            out.push_str(run);
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `needle`ı büyük/küçük harf duyarsız (ASCII) değiştirir; `to_ascii_lowercase` bayt konumlarını korur.
@@ -202,73 +251,37 @@ fn report() -> String {
     redact(&s, &std::env::var("USERNAME").unwrap_or_default())
 }
 
-/// Raporu `%APPDATA%\LowMonitor\diag.txt`'e yazar (üzerine); (yol, metin) döner.
-pub fn write_report() -> std::io::Result<(PathBuf, String)> {
+/// Raporu `%APPDATA%\LowMonitor\diag.txt`'e yazar (üzerine); yolu döner.
+pub fn write_report() -> std::io::Result<PathBuf> {
     let path = dir().join("diag.txt");
     std::fs::create_dir_all(dir())?;
-    let text = report();
-    std::fs::write(&path, &text)?;
-    Ok((path, text))
+    std::fs::write(&path, report())?;
+    Ok(path)
 }
 
-/// Yüzde kodlama (RFC 3986 ayrılmamış karakterler dışı).
-fn urlenc(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+/// En çok `max` bayt; karakter ortadan bölünmez. Baş (sürüm, Windows, ayarlar) kalır, günlüğün sonu düşer.
+fn clip(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
-/// Hazır başlıklı "yeni issue" adresi; rapor URL'ye girmez (panodan yapıştırılır): sınır ve sızıntı yok.
-pub fn issue_url() -> String {
-    format!(
-        "https://github.com/kalkanozgur/lowmonitor/issues/new?title={}&body={}",
-        urlenc(&format!(
-            "Tanılama raporu: LowMonitor v{}",
-            crate::update::VERSION
-        )),
-        urlenc(
-            "Tanılama raporu panoya kopyalanmıştı; buraya yapıştırın (Ctrl+V). Göndermeden önce kişisel bilgi olmadığını kontrol edin.\n\nSorun: "
-        ),
-    )
-}
-
-/// Metni panoya (CF_UNICODETEXT) koyar; başarıyı döner.
-pub fn copy_to_clipboard(text: &str) -> bool {
-    use windows_sys::Win32::Foundation::GlobalFree;
-    use windows_sys::Win32::System::{
-        DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
-    };
-    const CF_UNICODETEXT: u32 = 13;
-    let w = wide(text);
-    let bytes = w.len() * 2;
-    // SAFETY: GlobalAlloc bloğu yazılıp kilidi açıldıktan sonra SetClipboardData'ya devredilir (başarıda
-    // pano sahibi olur, başarısızlıkta burada serbest bırakılır); pano her durumda kapatılır.
-    unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return false;
-        }
-        let mut ok = false;
-        let h = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if !h.is_null() {
-            let p = GlobalLock(h);
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(w.as_ptr(), p.cast::<u16>(), w.len());
-                GlobalUnlock(h);
-                EmptyClipboard();
-                ok = !SetClipboardData(CF_UNICODETEXT, h).is_null();
-            }
-            if !ok {
-                GlobalFree(h);
-            }
-        }
-        CloseClipboard();
-        ok
+/// Raporu geliştiriciye yollar (hesap gerekmez). Dosya yeniden okunur: kullanıcı Notepad'de satır silmiş ya da
+/// sorunu yazmış olabilir. Bloklar: UI thread'inden çağrılmaz.
+pub fn send(path: &std::path::Path) -> Result<(), String> {
+    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let text = redact(&String::from_utf8_lossy(&raw), &user);
+    let headers: Vec<u16> = "Content-Type: text/plain; charset=utf-8\r\n"
+        .encode_utf16()
+        .collect();
+    let body = clip(&text, SEND_MAX).as_bytes();
+    let r = crate::update::http().request("POST", SEND_HOST, "/report", &headers, body)?;
+    match r.status {
+        201 => Ok(()),
+        s => Err(format!("HTTP {s}")),
     }
 }
 
@@ -289,6 +302,13 @@ api_key=\"q\"";
     }
 
     #[test]
+    fn clip_keeps_whole_characters() {
+        assert_eq!(clip("abç", 3), "ab");
+        assert_eq!(clip("abç", 4), "abç");
+        assert_eq!(clip("ab", 9), "ab");
+    }
+
+    #[test]
     fn masks_user_case_insensitively() {
         let r = redact("C:\\Users\\Ahmet\\a\nahmet AHMET", "ahmet");
         assert!(!r.to_ascii_lowercase().contains("ahmet"));
@@ -296,21 +316,33 @@ api_key=\"q\"";
     }
 
     #[test]
-    fn redacts_secrets_and_user() {
-        let t = "bind = \"1.2.3.4\"\ntoken = \"abc123\"\nC:\\Users\\ahmet\\x\nSessionKey: z";
-        let r = redact(t, "ahmet");
-        assert!(r.contains("bind = \"1.2.3.4\""));
-        assert!(!r.contains("abc123") && !r.contains("z\n"));
-        assert!(!r.contains("ahmet"));
-        assert!(r.contains(r"C:\Users\<kullanıcı>\x"));
+    fn masks_addresses_only() {
+        for (t, want) in [
+            (
+                "[192.168.1.5:47810, 127.0.0.1:47810]",
+                "[<ip>:47810, <ip>:47810]",
+            ),
+            ("Some(10.0.0.7:51194). 10.0.0.7.", "Some(<ip>:51194). <ip>."),
+            ("ip:010.0.0.7 x10.0.0.7", "ip:<ip> x<ip>"),
+            ("[fe80::1c2:3%12]:80 ::1", "[<ip>%12]:80 <ip>"),
+            ("2001:db8:0:0:0:0:0:1 ::ffff:1.2.3.4", "<ip> ::ffff:<ip>"),
+        ] {
+            assert_eq!(mask_ips(t), want);
+        }
+        // Saat, sürüm, derleme, Rust yolu ve maskelenmiş metin aynen kalır
+        let keep =
+            "2026-12-23 09:25:40.208 v1.6.1 10.0.26300.1 std::net dead::beef_x a :: b <ip> ç";
+        assert_eq!(mask_ips(keep), keep);
     }
 
     #[test]
-    fn issue_url_is_encoded_and_has_no_report() {
-        assert_eq!(urlenc("a b/ç"), "a%20b%2F%C3%A7");
-        let u = issue_url();
-        assert!(u.starts_with("https://github.com/kalkanozgur/lowmonitor/issues/new?title="));
-        assert!(!u.contains(' ') && !u.contains('\n') && u.len() < 600);
+    fn redacts_secrets_and_user() {
+        let t = "bind = \"1.2.3.4\"\ntoken = \"abc123\"\nC:\\Users\\ahmet\\x\nSessionKey: z";
+        let r = redact(t, "ahmet");
+        assert!(r.contains("bind = \"<ip>\""));
+        assert!(!r.contains("abc123") && !r.contains("z\n"));
+        assert!(!r.contains("ahmet"));
+        assert!(r.contains(r"C:\Users\<kullanıcı>\x"));
     }
 
     #[test]

@@ -7,6 +7,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Antigravity veri toplama (ADR-0067 Faz 2 için): tanınmayan araçların adı ve argüman adları tray log'una bir kez yazılır (değerler yazılmaz)
 - AI balonu şeffaflık ayarı (ADR-0069, `[ai] bubble_transparency`, Ayarlar ▸ Taskbar göstergeleri ▸ "Balon şeffaflığı"; varsayılan %45). "Çalışıyor" balonunun üzerine gelince balon saydamlaşır, altındaki yazı okunur; bekliyor / hata / bitti balonu saydamlaşmaz
 - AI balonunda hesap harfi (ADR-0071): birden çok Claude hesabı gösterilirken sağ üst köşede, göstergedeki rozetle aynı
+- Tanılama raporu GitHub hesabı olmadan gönderilir: tray Tanılama ▸ ya da Ayarlar'dan "Gönder…"; rapor önce Not Defteri'nde görünür, onaylanırsa geliştiriciye gider ve herkese açık olmaz. IP adresleri de maskelenir (ADR-0076)
 
 ### Değişti
 - AI balonu başlığı worktree'nin rastgele adı yerine gerçek proje adı; projesiz oturumda oturum başlığı (ADR-0071)
@@ -19,6 +20,9 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Claude Code hook'ları ek girişlere de kurulur (`~/.claude-<ad>`, menüden "yeniden kur"); LowMonitor kaldırılınca hook girdileri silinir (ADR-0074)
 - Ayrıntılı AI balonunda uzun adım iki tur kayar, sonra kesik durur; PC başında 5 dk kimse yoksa yanıp sönme ve kayan yazı durur (ADR-0075)
 - Fare hareket ederken ses tekerleği kancası daha az işlemci harcar: 1000 Hz farede 32,6 → 1,7 ms/s, 125 Hz'de 5,8 → 1,8 (`lowvolume` 0.1.2). Taskbar'a girişten sonraki ilk ~50 ms'de tekerlek yakalanmayabilir
+
+### Kaldırıldı
+- Tanılama raporunu GitHub issue taslağı olarak gönderme; yerini "Gönder…" aldı (ADR-0076)
 
 ### Düzeltildi
 - "Çalışıyor" balonu solmuyor, solma zamanı güncelleme denetimini tetikliyor ya da iptal ediyordu (aynı zamanlayıcı kimliği)
