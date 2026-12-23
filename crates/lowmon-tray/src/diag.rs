@@ -1,5 +1,5 @@
 //! "Tanılama ▸ Rapor" (ADR-0043): sorun gideren için tek metin dosyası. Yalnız okur; token içeren
-//! satırlar çıkarılır, kullanıcı adı maskelenir. E-postayı kullanıcı kendisi gönderir (önce Notepad'de görür).
+//! satırlar çıkarılır, kullanıcı adı maskelenir. Kullanıcı önce Notepad'de görür; gönderme onayla (ADR-0076).
 use lowmon_ai::win::wide;
 use std::{fmt::Write as _, os::windows::process::CommandExt, path::PathBuf, process::Command};
 use windows_sys::Win32::{
@@ -15,6 +15,10 @@ use windows_sys::Win32::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOG_LINES: usize = 120;
+/// Raporu geliştiriciye ileten sunucu (`infra/diag-worker`, ADR-0076)
+const SEND_HOST: &str = "lowmonitor-diag.{{alt-alan}}.workers.dev";
+/// Sunucunun gövde sınırı
+const SEND_MAX: usize = 60_000;
 
 /// `%APPDATA%\LowMonitor`
 pub fn dir() -> PathBuf {
@@ -211,6 +215,32 @@ pub fn write_report() -> std::io::Result<(PathBuf, String)> {
     Ok((path, text))
 }
 
+/// En çok `max` bayt; karakter ortadan bölünmez. Baş (sürüm, Windows, ayarlar) kalır, günlüğün sonu düşer.
+fn clip(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Raporu geliştiriciye yollar (hesap gerekmez). Dosya yeniden okunur: kullanıcı Notepad'de satır silmiş ya da
+/// sorunu yazmış olabilir. Bloklar: UI thread'inden çağrılmaz.
+pub fn send(path: &std::path::Path) -> Result<(), String> {
+    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let text = redact(&String::from_utf8_lossy(&raw), &user);
+    let headers: Vec<u16> = "Content-Type: text/plain; charset=utf-8\r\n"
+        .encode_utf16()
+        .collect();
+    let body = clip(&text, SEND_MAX).as_bytes();
+    let r = crate::update::http().request("POST", SEND_HOST, "/report", &headers, body)?;
+    match r.status {
+        201 => Ok(()),
+        s => Err(format!("HTTP {s}")),
+    }
+}
+
 /// Yüzde kodlama (RFC 3986 ayrılmamış karakterler dışı).
 fn urlenc(s: &str) -> String {
     s.bytes()
@@ -286,6 +316,13 @@ api_key=\"q\"";
         let r = redact(t, "");
         assert!(r.contains("OAuth token yenilendi") && r.contains("token süresi dolmuş"));
         assert!(!r.contains("abc") && !r.contains("zzz") && !r.contains("\"q\""));
+    }
+
+    #[test]
+    fn clip_keeps_whole_characters() {
+        assert_eq!(clip("abç", 3), "ab");
+        assert_eq!(clip("abç", 4), "abç");
+        assert_eq!(clip("ab", 9), "ab");
     }
 
     #[test]

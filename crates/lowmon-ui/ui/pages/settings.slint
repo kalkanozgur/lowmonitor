@@ -469,8 +469,9 @@ export component SettingsPage inherits Rectangle {
                         Group { text: Lang.t("Tanılama", "Diagnostics"); }
                         Row {
                             title: Lang.t("Tanılama raporu", "Diagnostics report");
-                            sub: Lang.t("Notepad'de açılır; issue taslağı panoya kopyalar", "Opens in Notepad; the issue draft copies it to the clipboard");
+                            sub: Lang.t("Notepad'de açılır, onaylarsanız geliştiriciye gider; hesap gerekmez", "Opens in Notepad and goes to the developer if you confirm; no account needed");
                             Button { text: Lang.t("Oluştur", "Create"); enabled: root.on; clicked => { root.cmd(35); } }
+                            Button { text: Lang.t("Gönder…", "Send…"); enabled: root.on; clicked => { root.cmd(43); } }
                             Button { text: Lang.t("Issue taslağı…", "Issue draft…"); enabled: root.on; clicked => { root.cmd(37); } }
                         }
                         Row {

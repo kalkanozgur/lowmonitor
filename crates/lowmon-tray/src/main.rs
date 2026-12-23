@@ -45,10 +45,10 @@ use windows_sys::Win32::{
         Shell::{NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW},
         WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HICON, IDYES,
-            MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MSG, MessageBoxW, PostMessageW,
-            PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-            TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
-            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+            MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_YESNO, MSG, MessageBoxW,
+            PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+            SetForegroundWindow, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE,
+            WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
         },
     },
 };
@@ -112,6 +112,7 @@ const ID_LAN: usize = lowmon_core::tray::cmd::LAN;
 const ID_DIAG_REPORT: usize = lowmon_core::tray::cmd::DIAG_REPORT;
 const ID_DIAG_DIR: usize = lowmon_core::tray::cmd::DIAG_DIR;
 const ID_DIAG_ISSUE: usize = lowmon_core::tray::cmd::DIAG_ISSUE;
+const ID_DIAG_SEND: usize = lowmon_core::tray::cmd::DIAG_SEND;
 const ID_ALARM_DISMISS: usize = lowmon_core::tray::cmd::ALARM_DISMISS;
 const RATE_MS: u32 = 2_000;
 const RETRY: Duration = Duration::from_secs(10);

@@ -155,13 +155,10 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                     );
                 }
             }
-            ID_DIAG_REPORT => match diag::write_report() {
-                Ok((path, _)) => open_notepad(hwnd, &path),
-                Err(e) => {
-                    lowmon_deck::log::write(&format!("tanılama raporu yazılamadı: {e}"));
-                    msgbox(&e.to_string(), tr("Tanılama", "Diagnostics"), MB_ICONERROR);
-                }
-            },
+            ID_DIAG_REPORT => {
+                diag_open(hwnd);
+            }
+            ID_DIAG_SEND => diag_send(hwnd),
             ID_DIAG_ISSUE => diag_issue(hwnd),
             ID_DIAG_DIR => {
                 ShellExecuteW(
@@ -407,6 +404,13 @@ fn diag_menu() -> HMENU {
                 tr("Tanılama raporu oluştur…", "Create diagnostics report…"),
             ),
             (
+                ID_DIAG_SEND,
+                tr(
+                    "Raporu geliştiriciye gönder…",
+                    "Send report to the developer…",
+                ),
+            ),
+            (
                 ID_DIAG_ISSUE,
                 tr(
                     "Raporu GitHub'a gönder (issue taslağı)…",
@@ -421,19 +425,64 @@ fn diag_menu() -> HMENU {
     }
 }
 
+/// Raporu yazıp Notepad'de gösterir; olmazsa hatayı gösterir, `None`.
+fn diag_open(hwnd: HWND) -> Option<(std::path::PathBuf, String)> {
+    match diag::write_report() {
+        Ok(r) => {
+            open_notepad(hwnd, &r.0);
+            Some(r)
+        }
+        Err(e) => {
+            lowmon_deck::log::write(&format!("tanılama raporu yazılamadı: {e}"));
+            msgbox(&e.to_string(), tr("Tanılama", "Diagnostics"), MB_ICONERROR);
+            None
+        }
+    }
+}
+
+/// Rapor → Notepad'de göster → onayla → geliştiriciye yolla (ADR-0076). Hesap gerekmez.
+fn diag_send(hwnd: HWND) {
+    let title = tr("Tanılama raporu", "Diagnostics report");
+    let Some((path, _)) = diag_open(hwnd) else {
+        return;
+    };
+    let ask = tr(
+        "Rapor Not Defteri'nde açıldı. Token satırları çıkarıldı, kullanıcı adı maskelendi; ayarlar, IP adresleri ve son günlük satırları içinde.\n\nİstemediğiniz satırları silebilir, en üste sorunu yazabilirsiniz; sonra dosyayı kaydedin.\n\nRapor internetten geliştiriciye gönderilir, herkese açık yayımlanmaz. Gönderilsin mi?",
+        "The report opened in Notepad. Token lines were removed and your user name masked; it contains settings, IP addresses and recent log lines.\n\nYou can delete lines you do not want to share and describe the problem at the top; then save the file.\n\nThe report is sent to the developer over the internet and is not published. Send it?",
+    );
+    if msgbox(ask, title, MB_YESNO | MB_ICONQUESTION) != IDYES {
+        return;
+    }
+    std::thread::spawn(move || match diag::send(&path) {
+        Ok(()) => {
+            msgbox(
+                tr("Rapor gönderildi, teşekkürler.", "Report sent, thank you."),
+                title,
+                MB_ICONINFORMATION,
+            );
+        }
+        Err(e) => {
+            lowmon_deck::log::write(&format!("tanılama raporu gönderilemedi: {e}"));
+            let text = tr(
+                "Rapor gönderilemedi. Dosyayı başka bir yolla iletebilirsiniz:",
+                "The report could not be sent. You can share the file another way:",
+            );
+            msgbox(
+                &format!("{text}\n{}\n\n{e}", path.display()),
+                title,
+                MB_ICONERROR,
+            );
+        }
+    });
+}
+
 /// Rapor → Notepad'de göster + panoya kopyala → onayla → tarayıcıda hazır başlıklı issue sayfası.
 /// Rapor URL'ye girmez; gönderme kullanıcının kendi GitHub hesabıyla, kendi yapıştırmasıyla olur.
 fn diag_issue(hwnd: HWND) {
     let title = tr("Tanılama raporu", "Diagnostics report");
-    let (path, text) = match diag::write_report() {
-        Ok(r) => r,
-        Err(e) => {
-            lowmon_deck::log::write(&format!("tanılama raporu yazılamadı: {e}"));
-            msgbox(&e.to_string(), title, MB_ICONERROR);
-            return;
-        }
+    let Some((path, text)) = diag_open(hwnd) else {
+        return;
     };
-    open_notepad(hwnd, &path);
     let copied = diag::copy_to_clipboard(&text);
     let ask = format!(
         "{}\n\n{}\n\n{}",

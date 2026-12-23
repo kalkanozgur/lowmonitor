@@ -56,6 +56,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 ### Güncelleme ve gizlilik
 - Tray açılışta ve 24 saatte bir GitHub'ı denetler; yalnız yeni MAJOR.MINOR sürümleri duyurur, yama sürümleri "Güncellemeyi denetle" ile görünür; kapatılabilir
 - Tray menüsünde gizlilik / ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); bildirim ve güncelleme denetimi varsayılan kapalı
+- Tanılama raporu: Not Defteri'nde açılır, yalnız onaylarsanız geliştiriciye gider; GitHub hesabı gerekmez, raporlar herkese açık değildir (ADR-0076)
 - İngilizce / Türkçe arayüz (`ai.toml` `language`)
 
 ## Bileşenler
@@ -80,6 +81,7 @@ lowmonitor/
 ├─ crates/                 # lowmon-core, -proto, -svc, -tray, -ui, -net, -deck, -taskbar, -ai, -sensors
 ├─ tools/                  # lwm-dump, lowmon-hook, lowmon-launch
 ├─ installer/              # Inno Setup betiği (lowmonitor.iss)
+├─ infra/diag-worker/      # tanılama raporlarını alan sunucu (Cloudflare Worker)
 ├─ assets/                 # uygulama simgesi
 ├─ scripts/                # install.ps1 (geliştirici kurulumu), soak.ps1, make-icon.ps1
 ├─ .githooks/pre-push      # lokal kalite kapısı
