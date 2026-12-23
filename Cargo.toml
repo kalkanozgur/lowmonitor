@@ -30,7 +30,7 @@ slint = { version = "1.18.1", default-features = false }  # yalnız lowmon-ui (A
 slint-build = "1.18.1"
 # lowmon-ui grafikleri (ADR-0054); slint → resvg ağacında zaten var
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
-lowvolume = { git = "https://github.com/kalkanozgur/lowvolume", tag = "v0.1.1" }  # lowmon-tray (ADR-0039)
+lowvolume = { git = "https://github.com/kalkanozgur/lowvolume", tag = "v0.1.2" }  # lowmon-tray (ADR-0039)
 
 [profile.release]
 opt-level     = 3        # svc için "s" ile karşılaştırılacak (spek §15)
