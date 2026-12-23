@@ -1,6 +1,6 @@
 # ADR-0031: PC tarafı tek üründe: lowdeck-agent → lowmon-tray, masaüstü → lowmon-ui
 - Tarih: 2026-11-16
-- Durum: Taslak (kullanıcı kararları alındı; uygulama fazlar halinde, her faz ayrı PR). ADR-0029'u değiştirir.
+- Durum: Kabul (kullanıcı kararları, 2026-11-16; uygulandı). ADR-0029'un yerini alır.
 
 ## Bağlam
 Kullanıcı oturumunda bugün iki tepsi ikonu ve iki kurulum var:

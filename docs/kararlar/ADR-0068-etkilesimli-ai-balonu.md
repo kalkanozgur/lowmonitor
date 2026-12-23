@@ -1,6 +1,6 @@
 # ADR-0068 — Etkileşimli AI balonu: alt ajanlar, oturum paneli, hareket
 
-- **Durum:** Kabul (2026-12-20; taslak aynı gün, açık sorular kullanıcıyla kapandı; kod yok, uygulama ayrı oturumda)
+- **Durum:** Kabul (2026-12-20; taslak aynı gün, açık sorular kullanıcıyla kapandı). Faz 0–1 uygulandı (PR #130: alt ajan verisi ve ayar); balonda görünüm Faz 2–3'te, henüz yok
 - **Bağlam:**
   1. Kullanıcı fikri (2026-12-20): balon yalnız oturumları değil ajanları, alt ajanları da göstersin; kullanıcı arkada ne olduğunu görsün; balon etkileşimli olsun, hareket etsin. ADR-0067 Faz 1 elle denendi ("bilgiler çok güzel"); `proje · +1 oturum` satırı yerine daha etkileşimli bir görünüm istendi.
   2. Bugün balon tek oturumu gösterir (öncelik: bekliyor > hata > çalışıyor > bitti), diğerleri `+N oturum` sayısıdır (ADR-0051). ADR-0067 ayrıntılı görünümü plan adımı ve son aracı ekler.

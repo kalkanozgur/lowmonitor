@@ -1,6 +1,6 @@
 # ADR-0061: AMD CPU °C için isteğe bağlı PawnIO
 - Tarih: 2026-12-13
-- Durum: Önerildi
+- Durum: Kabul (v1.6.0'da uygulandı, PR #116). Açık: aygıt izni (madde 3) hâlâ elle verilir
 - İlgili: ADR-0033 (sürücü reddi, ACPI termal bölge), ADR-0048 §4 (HWiNFO yedeği), issue #101
 
 ## Bağlam

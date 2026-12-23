@@ -1,6 +1,6 @@
 # ADR-0053: Uyku / ekran değişiminde explorer kilitlenmesi, tıklama geçirgen balon, gösterge özelleştirme
 - Tarih: 2026-12-12
-- Durum: Kabul (kullanıcı, 2026-12-12: soru kartları "Balon: hep tıklama geçirgen", "Kısayol: tray kapalıysa yalnız tray", "Özelleştirme: tray menüsü", "Kaybolan: tüm taskbar"); ADR-0049'un "tray + arayüz birlikte" ve ADR-0051'in "bitti / hata balonu tıklanana dek kalır, balon tıklanabilir" kısımlarının yerini alır
+- Durum: Kabul (kullanıcı, 2026-12-12: soru kartları "Balon: hep tıklama geçirgen", "Kısayol: tray kapalıysa yalnız tray", "Özelleştirme: tray menüsü", "Kaybolan: tüm taskbar"); ADR-0049'un "tray + arayüz birlikte" ve ADR-0051'in "bitti / hata balonu tıklanana dek kalır, balon tıklanabilir" kısımlarının yerini alır; madde 8'in (balon: hep geçirgen, ~%55 opak, 30 s solma) yerini ADR-0056, ADR-0060 ve ADR-0069 aldı
 - İlgili: ADR-0032 / ADR-0033 (taskbar alt pencereleri), ADR-0034 / ADR-0051 (balon; 0051'in "balon tıklanana dek kalır, tıklanabilir" kısmının yerini alır), ADR-0040 (UIA worker), ADR-0049 (başlatıcı)
 
 ## Bağlam

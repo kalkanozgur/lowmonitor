@@ -987,12 +987,12 @@ mod tests {
 
     #[test]
     fn org_is_validated() {
-        let ok = br#"{"hook_event_name":"UserPromptSubmit","session_id":"c","org":"5f5115f2-e842-4666-ae95-95eff7fdc135"}"#;
+        let ok = br#"{"hook_event_name":"UserPromptSubmit","session_id":"c","org":"11111111-2222-4333-8444-555555555555"}"#;
         assert_eq!(
             parse_hook(ok).unwrap().org,
-            "5f5115f2-e842-4666-ae95-95eff7fdc135"
+            "11111111-2222-4333-8444-555555555555"
         );
-        let bad = br#"{"hook_event_name":"UserPromptSubmit","session_id":"c","org":"../../x-e842-4666-ae95-95eff7fdc135"}"#;
+        let bad = br#"{"hook_event_name":"UserPromptSubmit","session_id":"c","org":"../../x-2222-4333-8444-555555555555"}"#;
         assert_eq!(parse_hook(bad).unwrap().org, "");
     }
 

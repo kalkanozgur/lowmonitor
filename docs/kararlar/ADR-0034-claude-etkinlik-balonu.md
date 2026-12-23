@@ -1,6 +1,6 @@
 # ADR-0034: Claude Code etkinlik durumu: taskbar'da konuşma balonu (`lowmon-ai` etkinlik + `lowmon-hook`)
 - Tarih: 2026-11-17
-- Durum: Taslak (kullanıcı kararları alındı; uygulama parçalar halinde, her parça ayrı PR ve tek oturumda bitecek boyutta).
+- Durum: Kabul (kullanıcı kararları, 2026-11-17; uygulandı). Balon davranışı sonra ADR-0051, ADR-0056, ADR-0060, ADR-0070 ile değişti
 
 ## Bağlam
 Claude Code çalışırken ne yaptığı ("düşünüyor", "Bash çalışıyor", "girdi bekliyor") token harcamadan görünsün. Kaynak: Claude Code **hook**'ları; harness çalıştırır, modele bir şey gitmez. İlk plan: `~/.claude/plans/claude-thinking.md` (2026-11-17 02:48); bu ADR onun güncel hâli.

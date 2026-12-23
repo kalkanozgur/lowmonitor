@@ -1,6 +1,6 @@
 # ADR-0047: Codex ve Gemini (Antigravity) kullanım verisi kaynakları
 - Tarih: 2026-12-01
-- Durum: Kabul (kullanıcı, 2026-12-01: araştırma sonuçlarına göre); **doğrulama bekliyor** — alan adları ve yanıt şekli üçüncü taraf araştırmadan alındı, bu makinede Codex kurulu değil, Antigravity RPC'si canlı denenmedi
+- Durum: Kabul (kullanıcı, 2026-12-01: araştırma sonuçlarına göre); Codex alan adları 2026-12-01'de gerçek dosyayla doğrulandı (ücretli plan çıktısı görülmedi); madde 2'nin (Antigravity / Gemini) yerini ADR-0064 ve ADR-0065 aldı
 - İlgili: ADR-0046 (sağlayıcı arayüzü), ADR-0032 (Claude kaynağı: OAuth + sessionKey), `docs/referans/ai-saglayicilari-arastirma.md`
 
 ## Bağlam

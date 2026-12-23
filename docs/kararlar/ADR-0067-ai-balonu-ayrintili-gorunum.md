@@ -1,6 +1,6 @@
 # ADR-0067 — AI balonu ayrıntılı (verbose) görünüm
 
-- **Durum:** Kabul (2026-12-19; taslak aynı gün, açık sorular kullanıcıyla kapandı)
+- **Durum:** Kabul (2026-12-19; taslak aynı gün, açık sorular kullanıcıyla kapandı); Faz 1 uygulandı. Uzun adımın sürekli kayması ADR-0075 ile iki tura indi
 - **Bağlam:**
   1. Etkinlik balonu (ADR-0066, `lowmon-ai/src/activity.rs`) `Label::Thinking` durumunda yalnız "Düşünüyor…" yazar; `detail` yalnız `Tool` / `ToolFailed` / `ApiError` etiketlerinde taşınır. Uzun turlarda (ör. Claude masaüstünde "Thinking 5m 9s") kullanıcı ajanın ne yaptığını görmüyor.
   2. Kullanıcı isteği (2026-12-19): ayrıntılı görünümde "Thinking" yerine animasyonlu, açıklayıcı yazı: ajan ne düşünüyor, ne kodluyor.
