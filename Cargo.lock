@@ -2652,8 +2652,8 @@ dependencies = [
 
 [[package]]
 name = "lowvolume"
-version = "0.1.1"
-source = "git+https://github.com/kalkanozgur/lowvolume?tag=v0.1.1#9683da1602c69b31db275d5db2fb703921cebfa7"
+version = "0.1.2"
+source = "git+https://github.com/kalkanozgur/lowvolume?tag=v0.1.2#0deb0b09ecf25c63523c5635f26c299c99e7dd71"
 dependencies = [
  "serde",
  "toml",
