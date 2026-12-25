@@ -547,7 +547,8 @@ fn codex_message(
 ) -> Option<Vec<u8>> {
     let event: &[u8] = match field(doc, "hook_event_name")? {
         b"PermissionRequest" => b"Notification",
-        b"Stop" if child => b"SessionEnd",
+        // OpenCode alt ajanında da "bitti": tray onu kısa süre sonra kendisi kaldırır (ADR-0081)
+        b"Stop" if child && source == "codex" => b"SessionEnd",
         e => e,
     };
     let mut out = format!("{{\"source\":\"{source}\",").into_bytes();

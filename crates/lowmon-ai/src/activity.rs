@@ -9,6 +9,8 @@ use crate::text::{Lang, pick};
 const WORKING_STALE_SEC: i64 = 10 * 60;
 /// "Bekliyor" daha uzun yaşar (kullanıcı uzaklaşmış olabilir) ama sonsuza dek değil.
 const WAITING_STALE_SEC: i64 = 60 * 60;
+/// OpenCode "bitti"si bu kadar saniye görünür, sonra simgesiyle birlikte kalkar (ADR-0081).
+pub const OC_DONE_SEC: i64 = 20;
 const MAX_SESSIONS: usize = 16;
 const LABEL_MAX: usize = 24;
 /// Balonun ayrıntı satırı en fazla bu kadar karakter.
@@ -366,7 +368,8 @@ impl Agent {
 impl Session {
     fn stale(&self, now: i64) -> bool {
         match self.kind {
-            Kind::Done | Kind::Error => false,
+            Kind::Done => self.source == Source::OpenCode && now - self.at >= OC_DONE_SEC,
+            Kind::Error => false,
             Kind::Working => now - self.at >= WORKING_STALE_SEC,
             Kind::Waiting => now - self.at >= WAITING_STALE_SEC,
         }
@@ -1371,5 +1374,17 @@ mod tests {
         a.apply(&parse_hook(ask).unwrap(), 11);
         assert_eq!(a.current(), Some((Kind::Waiting, &Label::Question)));
         assert!(a.any_waiting());
+    }
+
+    #[test]
+    fn opencode_done_lingers_then_drops() {
+        let mut a = Activity::default();
+        let mut stop = ev("oc", Hook::Stop, "");
+        stop.source = Source::OpenCode;
+        a.apply(&stop, 100);
+        a.apply(&ev("cl", Hook::Stop, ""), 100);
+        assert!(!a.has_stale(100 + OC_DONE_SEC - 1));
+        assert!(a.prune(100 + OC_DONE_SEC));
+        assert_eq!(a.shown_source(), Some(Source::Claude));
     }
 }

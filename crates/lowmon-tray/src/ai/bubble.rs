@@ -49,6 +49,8 @@ const WAVE_STEPS: i64 = 8;
 pub const TIMER_FADE: usize = 0xA4;
 /// Balonun üzerine gelme geçişi (~200 ms); yalnız geçiş sürerken kurulu (ADR-0069)
 pub const TIMER_HOVER: usize = 0xA6;
+/// OpenCode "bitti" süresi dolunca tek seferlik çizim (30 s'lik tur beklenmez, ADR-0081)
+pub const TIMER_LINGER: usize = 0xA8;
 const HOVER_STEP_MS: u32 = 15;
 const FADE_AFTER_MS: u32 = 10_000;
 const FADE_STEP_MS: u32 = 30;

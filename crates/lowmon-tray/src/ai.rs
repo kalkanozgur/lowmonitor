@@ -392,6 +392,15 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
     }
+    let done = ACTIVITY.with_borrow(|a| {
+        a.kinds_for(lowmon_ai::activity::Source::OpenCode)
+            .any(|(k, _)| k == lowmon_ai::activity::Kind::Done)
+    });
+    if done && changed {
+        let ms = (lowmon_ai::activity::OC_DONE_SEC + 1) as u32 * 1000;
+        // SAFETY: kendi penceremiz.
+        unsafe { SetTimer(OWNER.get() as HWND, TIMER_LINGER, ms, None) };
+    }
     if changed {
         show_activity();
         render(); // simge rengi (render içindeki prune bir şey düşürmezse buraya dönmez)
@@ -472,6 +481,13 @@ pub fn render() {
             }
         });
     });
+}
+
+/// `TIMER_LINGER`: süresi dolan "bitti" düşer (`render` içindeki prune).
+pub fn linger_tick(hwnd: HWND) {
+    // SAFETY: kendi zamanlayıcımız.
+    unsafe { KillTimer(hwnd, TIMER_LINGER) };
+    render();
 }
 
 /// `TIMER_ROT`: `rotate` modunda sıradaki sağlayıcıya geçer.
