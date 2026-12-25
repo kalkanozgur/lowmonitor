@@ -23,6 +23,7 @@ Modül kuralları: @docs/rules/research.md @docs/rules/rust.md @docs/rules/power
   - PR açıklaması: ne değişti, lokal test sonucu (`cargo test --workspace` özeti), açık kalanlar.
   - Otomatik merge (kullanıcı, 2026-12-20): PR açılınca `gh pr merge --auto --squash --delete-branch`; `main-pr-only` ruleset'i `check` + `deny` CI kontrollerini zorunlu tutar, yeşil olunca GitHub merge eder. Kırmızı CI / çakışma → kullanıcıya sor.
 - Sürümleme: SemVer, `vMAJOR.MINOR.PATCH` git tag; tag öncesi CHANGELOG güncellenir.
+- Sürüm yayınlanıp kurulduktan sonra **ilk iş** 24 saatlik soak (kullanıcı, 2026-12-25): `pwsh -File scripts\soak.ps1 -Install -Name vX.Y.Z` (yeniden başlatmaya dayanıklı; rapor `docs/olcumler/soak/vX.Y.Z/report.md`, bitince commit edilir).
 
 ## Ar-Ge / ölçüm
 - Performans ölçümleri: `docs/olcumler/YYYY-MM-DD_<konu>.md` (düzenek, araç, süre, sonuç).

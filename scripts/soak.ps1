@@ -1,22 +1,126 @@
-# lowmon-svc soak ölçümü (spek §12 Performans). Admin olarak çalıştır: servis sürecinin CPU zamanını okumak için.
-# Kullanım: pwsh -File scripts\soak.ps1 -Out docs\olcumler\YYYY-MM-DD_soak.csv [-Hours 24] [-IntervalSec 300]
+﻿# LowMonitor soak ölçümü (spek §12 Performans). Yönetici hakkı istemez; yeniden başlatmaya dayanıklıdır:
+# sürekli çalışan bir süreç yoktur, zamanlanmış görev her aralıkta tek örnek alıp çıkar.
+#   Başlat : pwsh -File scripts\soak.ps1 -Install -Name v1.7.1 [-Hours 24] [-IntervalMin 5]
+#   Rapor  : pwsh -File scripts\soak.ps1 -Report -Name v1.7.1
+#   Durdur : pwsh -File scripts\soak.ps1 -Uninstall -Name v1.7.1
+#   Sınama : pwsh -File scripts\soak.ps1 -SelfTest
+# Veri docs\olcumler\soak\<ad>\ altında. Süre "ölçülen süre"dir: kapalı / uykuda geçen zaman sayılmaz,
+# yeniden başlatma yalnız bir aralık kaybettirir. Hedef süre dolunca görev kendini kaldırır.
 param(
-    [Parameter(Mandatory)][string]$Out,
+    [switch]$Install, [switch]$Sample, [switch]$Report, [switch]$Uninstall, [switch]$SelfTest,
+    [string]$Name,
+    [string]$Dir,
     [double]$Hours = 24,
-    [int]$IntervalSec = 300
+    [int]$IntervalMin = 5
 )
-"ts,cpu_s,priv_ws_kb,private_kb,ws_kb,handles,threads" | Set-Content -Encoding utf8 $Out
-$end = (Get-Date).AddHours($Hours)
-while ((Get-Date) -lt $end) {
-    $p = Get-Process lowmon-svc -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($p) {
-        $pws = (Get-Counter "\Process(lowmon-svc)\Working Set - Private" -ErrorAction SilentlyContinue).CounterSamples[0].CookedValue
-        # Invariant: tr-TR ondalık virgülü CSV sütunlarını kaydırır
-        [string]::Format([cultureinfo]::InvariantCulture, "{0},{1:F3},{2},{3},{4},{5},{6}", (Get-Date -Format s), $p.TotalProcessorTime.TotalSeconds,
-            [int]($pws / 1KB), [int]($p.PrivateMemorySize64 / 1KB), [int]($p.WorkingSet64 / 1KB),
-            $p.HandleCount, $p.Threads.Count) | Add-Content $Out
-    } else {
-        "$(Get-Date -Format s),NA,,,,," | Add-Content $Out  # servis çalışmıyor → çökme/yeniden başlatma izi
+$ErrorActionPreference = 'Stop'
+
+# Ardışık iki örnek arası en çok 1,5 aralık ve aynı açılış ise ölçülmüş sayılır
+function Get-Summary($rows, [int]$intervalSec) {
+    $valid = 0.0
+    $times = @($rows | Group-Object ts | Sort-Object Name | ForEach-Object { $_.Group[0] })
+    for ($i = 1; $i -lt $times.Count; $i++) {
+        $dt = ([datetime]$times[$i].ts - [datetime]$times[$i - 1].ts).TotalSeconds
+        if ($dt -gt 0 -and $dt -le 1.5 * $intervalSec -and $times[$i].boot -eq $times[$i - 1].boot) { $valid += $dt }
     }
-    Start-Sleep $IntervalSec
+    $procs = foreach ($g in @($rows | Where-Object name | Group-Object { "$($_.name)|$($_.path)" })) {
+        $list = @($g.Group | Sort-Object ts)
+        $cpu = 0.0; $sec = 0.0
+        $prev = @{}
+        foreach ($r in $list) {
+            $key = "$($r.pid)|$($r.start)"
+            $p = $prev[$key]
+            if ($p) {
+                $dt = ([datetime]$r.ts - [datetime]$p.ts).TotalSeconds
+                if ($dt -gt 0 -and $dt -le 1.5 * $intervalSec) { $cpu += [long]$r.cpu_ms - [long]$p.cpu_ms; $sec += $dt }
+            }
+            $prev[$key] = $r
+        }
+        $m = $list | ForEach-Object { [long]$_.private_kb / 1024 } | Measure-Object -Average -Maximum
+        [pscustomobject]@{
+            name = $list[0].name; path = $list[0].path; samples = $list.Count; pids = $prev.Count
+            cpu_ms_s = if ($sec) { [math]::Round($cpu / $sec, 2) } else { $null }
+            private_mb_avg = [math]::Round($m.Average, 1); private_mb_max = [math]::Round($m.Maximum, 1)
+            private_ws_kb_last = $list[-1].private_ws_kb
+            handles_first = $list[0].handles; handles_last = $list[-1].handles
+        }
+    }
+    [pscustomobject]@{ valid_sec = $valid; procs = @($procs) }
 }
+
+function Write-Report([string]$d) {
+    $cfg = Get-Content -LiteralPath "$d\config.json" -Raw | ConvertFrom-Json
+    $s = Get-Summary (Import-Csv -LiteralPath "$d\samples.csv") ($cfg.interval_min * 60)
+    $cores = [Environment]::ProcessorCount
+    $md = @("# Soak: $(Split-Path -Leaf $d)", '',
+        "Ölçülen süre: $([math]::Round($s.valid_sec / 3600, 2)) / $($cfg.hours) sa · aralık $($cfg.interval_min) dk · $cores mantıksal çekirdek", '',
+        '| Süreç | Yol | Örnek | Yeniden açılış | CPU ms/s | Toplam CPU % | Private MB ort / en çok | Private WS KB (son) | Handle ilk → son |',
+        '|---|---|---|---|---|---|---|---|---|')
+    foreach ($p in $s.procs) {
+        $pct = if ($null -ne $p.cpu_ms_s) { [math]::Round($p.cpu_ms_s / 10 / $cores, 4) }
+        $md += "| $($p.name) | $($p.path) | $($p.samples) | $($p.pids - 1) | $($p.cpu_ms_s) | $pct | $($p.private_mb_avg) / $($p.private_mb_max) | $($p.private_ws_kb_last) | $($p.handles_first) → $($p.handles_last) |"
+    }
+    $md | Set-Content -LiteralPath "$d\report.md" -Encoding UTF8
+    $s
+}
+
+if ($SelfTest) {
+    function Row($ts, $boot, $procId, $cpu) {
+        [pscustomobject]@{ ts = $ts; boot = $boot; name = 't'; path = 'x'; pid = $procId; start = $procId; cpu_ms = $cpu; private_kb = 1024; private_ws_kb = 1; handles = 1 }
+    }
+    # iki ölçülen aralık, arada yeniden başlatma (yeni açılış, yeni pid): o aralık sayılmaz
+    $s = Get-Summary @(
+        (Row '2026-01-01T10:00:00' 'a' 1 0), (Row '2026-01-01T10:05:00' 'a' 1 600),
+        (Row '2026-01-01T11:00:00' 'b' 2 100), (Row '2026-01-01T11:05:00' 'b' 2 700)) 300
+    if ($s.valid_sec -ne 600 -or $s.procs[0].cpu_ms_s -ne 2 -or $s.procs[0].pids -ne 2) { throw "SelfTest: $($s | ConvertTo-Json -Depth 3)" }
+    'SelfTest tamam'
+    return
+}
+
+if (-not $Dir) {
+    if (-not $Name) { throw '-Name gerekli' }
+    $Dir = Join-Path (Split-Path -Parent $PSScriptRoot) "docs\olcumler\soak\$Name"
+}
+$task = "LowMonitor-soak-$(Split-Path -Leaf $Dir)"
+
+if ($Install) {
+    if (Test-Path -LiteralPath "$Dir\samples.csv") { throw "$Dir zaten veri içeriyor; başka -Name ver" }
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    @{ hours = $Hours; interval_min = $IntervalMin } | ConvertTo-Json | Set-Content -LiteralPath "$Dir\config.json" -Encoding UTF8
+    # Kopya: dal değişse de görev aynı betiği bulur
+    Copy-Item -LiteralPath $PSCommandPath -Destination "$Dir\soak.ps1"
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$Dir\soak.ps1`" -Sample -Dir `"$Dir`""
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(5) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMin)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings | Out-Null
+    "Başladı: $task → $Dir"
+    return
+}
+
+if ($Sample) {
+    $now = Get-Date -Format s
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s')
+    $ws = @{}
+    Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name like 'lowmon%'" | ForEach-Object { $ws[[int]$_.IDProcess] = [long]($_.WorkingSetPrivate / 1KB) }
+    $rows = @(Get-CimInstance Win32_Process -Filter "Name like 'lowmon%'" | ForEach-Object {
+            [pscustomobject]@{
+                ts = $now; boot = $boot; name = $_.Name; pid = $_.ProcessId
+                start = "$($_.CreationDate.Ticks)"
+                cpu_ms = [long](($_.KernelModeTime + $_.UserModeTime) / 10000)
+                private_kb = [long]($_.PrivatePageCount / 1KB); private_ws_kb = $ws[[int]$_.ProcessId]
+                handles = $_.HandleCount; threads = $_.ThreadCount; path = $_.ExecutablePath
+            }
+        })
+    # Hiç süreç yoksa boş ad: ölçüm sürüyor ama LowMonitor çalışmıyor izi
+    if (-not $rows) { $rows = @([pscustomobject]@{ ts = $now; boot = $boot; name = ''; pid = ''; start = ''; cpu_ms = ''; private_kb = ''; private_ws_kb = ''; handles = ''; threads = ''; path = '' }) }
+    $rows | Export-Csv -LiteralPath "$Dir\samples.csv" -Append -NoTypeInformation -Encoding UTF8
+    $s = Write-Report $Dir
+    if ($s.valid_sec -ge (Get-Content -LiteralPath "$Dir\config.json" -Raw | ConvertFrom-Json).hours * 3600) {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    }
+    return
+}
+
+if ($Report) { $null = Write-Report $Dir; Get-Content -LiteralPath "$Dir\report.md" -Encoding UTF8; return }
+if ($Uninstall) { Unregister-ScheduledTask -TaskName $task -Confirm:$false; "Kaldırıldı: $task"; return }
+throw 'Bir eylem seç: -Install, -Report, -Uninstall ya da -SelfTest'
