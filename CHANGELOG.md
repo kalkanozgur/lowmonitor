@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Değişti
+- Antigravity kapalıyken kota boş görünmez: son okunan değer kalır, eskiyince soluklaşır ve "N dk önce" yazar; sıfırlanan pencere düşer. `agy` alt ajanı bitince (Antigravity hook'u kuruluysa) kota bir kez daha okunur (ADR-0077)
 
 ## [1.7.0] - 2026-12-23
 ### Eklendi

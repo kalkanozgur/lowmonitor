@@ -542,7 +542,15 @@ fn render_quotas(ui: &MainWindow, now: i64) {
                         )
                         .into()
                     } else {
-                        format!("{} {}", qs.len(), tr("havuz", "pools")).into()
+                        // Saklı değer olabilir (ADR-0077): yaşı yazılır
+                        format!(
+                            "{} {} · {} {}",
+                            qs.len(),
+                            tr("havuz", "pools"),
+                            (now - qs[0].fetched_at).max(0) / 60,
+                            tr("dk önce", "min ago")
+                        )
+                        .into()
                     },
                 },
                 peak_stat(tr("En yüksek (S)", "Peak (5 h)"), qs, |s| s.five_hour),

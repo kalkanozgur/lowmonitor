@@ -28,7 +28,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / ↓); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
-- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken `agy usage`'dan model havuzları (ADR-0064, ADR-0065, ADR-0066; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
+- AI kullanım göstergesi: Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken (ve Antigravity `Stop` hook'undan sonra bir kez) `agy usage`'dan model havuzları; ikisi de kapalıyken son değer kalır, eskidikçe soluklaşır (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
 - Taskbar üzerinde fare tekerleği sistem sesini değiştirir ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; kapatılabilir)
 

@@ -6,10 +6,12 @@
 //! Dış ağ isteği ve OAuth belirteci okuması yoktur (ADR-0047).
 //! Yedek (ADR-0065): hub yoksa / RPC başarısızsa ve `agy.exe` çalışıyorsa `agy usage` çıktısı
 //! (TSV) okunur; `refresh_sec` başına en çok bir kez.
+//! Son başarılı sonuç `ai\antigravity-last.tsv`'de saklanır; kaynak kapalıyken o gösterilir (ADR-0077).
 use crate::api::{Snapshot, Window, parse_iso8601};
 use crate::json::{self, Span, str_member};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_HUB_FILE: u64 = 4096;
@@ -17,6 +19,14 @@ const RPC_PATH: &str = "/exa.language_server_pb.LanguageServerService/RetrieveUs
 const RPC_BODY: &[u8] = br#"{"forceRefresh":false}"#;
 const SHORT_MAX_SEC: i64 = 12 * 3600;
 const LONG_MIN_SEC: i64 = 24 * 3600;
+const LAST_FILE: &str = "antigravity-last.tsv";
+
+/// Antigravity turu bitti (`Stop` hook'u): `agy` kapanmış olsa da bir sorgu daha yapılır.
+static TURN_ENDED: AtomicBool = AtomicBool::new(false);
+
+pub fn turn_ended() {
+    TURN_ENDED.store(true, Ordering::Relaxed);
+}
 
 /// Bir Antigravity kota grubu (ör. "Gemini Models", "Claude/GPT Models").
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -340,21 +350,108 @@ pub fn parse_agy_usage(text: &str, now: i64) -> Vec<QuotaGroup> {
     out
 }
 
-/// Kota gruplarını okur: önce Antigravity yerel RPC, olmazsa çalışan `agy` (ADR-0065).
-/// İkisi de yoksa `Ok(vec![])`. `refresh_sec`: `agy usage` en çok bu aralıkta bir çalışır.
+/// Satır: `ad \t okunma \t kaynak \t S% \t S sıfırlanma \t W% \t W sıfırlanma` (yoksa boş).
+fn encode_last(groups: &[QuotaGroup]) -> String {
+    let win = |w: Option<Window>| match w {
+        Some(w) => format!(
+            "{}\t{}",
+            w.utilization,
+            w.resets_at.map_or(String::new(), |r| r.to_string())
+        ),
+        None => "\t".into(),
+    };
+    groups
+        .iter()
+        .map(|g| {
+            format!(
+                "{}\t{}\t{}\t{}\t{}\n",
+                g.name.replace(['\t', '\r', '\n'], " "),
+                g.fetched_at,
+                g.source,
+                win(g.snapshot.five_hour),
+                win(g.snapshot.seven_day)
+            )
+        })
+        .collect()
+}
+
+/// Sıfırlanma anı geçmiş pencere düşer (grup kalır: blok sayısı değişmez).
+fn decode_last(text: &str, now: i64) -> Vec<QuotaGroup> {
+    let win = |pct: &str, reset: &str| {
+        let utilization = pct.parse::<f64>().ok().filter(|v| v.is_finite())?;
+        let resets_at = reset.parse::<i64>().ok();
+        (!resets_at.is_some_and(|r| r <= now)).then_some(Window {
+            utilization: utilization.clamp(0.0, 100.0),
+            resets_at,
+        })
+    };
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            let [name, fetched_at, source, s, s_reset, w, w_reset] = f.as_slice() else {
+                return None;
+            };
+            Some(QuotaGroup {
+                name: (*name).into(),
+                fetched_at: fetched_at.parse().ok()?,
+                source: if *source == "agy" {
+                    "agy"
+                } else {
+                    "antigravity"
+                },
+                snapshot: Snapshot {
+                    five_hour: win(s, s_reset),
+                    seven_day: win(w, w_reset),
+                    ..Default::default()
+                },
+            })
+        })
+        .collect()
+}
+
+/// Canlı sonuç varsa saklar; boş ya da hatalıysa son saklananı döndürür.
+// shortcut: saklı değer varken sorgu hatası çağırana iletilmez, yalnız yaş büyür; hata ayıklamak
+// gerekirse sonucu ve hatayı birlikte döndür.
+fn or_last(
+    live: Result<Vec<QuotaGroup>, String>,
+    path: &Path,
+    now: i64,
+) -> Result<Vec<QuotaGroup>, String> {
+    let stored = fs::read_to_string(path).unwrap_or_default();
+    match live {
+        Ok(groups) if !groups.is_empty() => {
+            let text = encode_last(&groups);
+            if text != stored {
+                // Yazılamazsa yalnız "son değer" eksik kalır; canlı sonuç yine döner
+                if let Some(dir) = path.parent() {
+                    let _ = fs::create_dir_all(dir);
+                }
+                let _ = lowmon_core::fs::write_atomic(path, text.as_bytes());
+            }
+            Ok(groups)
+        }
+        live => {
+            let last = decode_last(&stored, now);
+            if last.is_empty() { live } else { Ok(last) }
+        }
+    }
+}
+
+/// Kota gruplarını okur: önce Antigravity yerel RPC, olmazsa `agy` (ADR-0065); ikisi de yoksa
+/// son saklanan değer (ADR-0077). `refresh_sec`: `agy usage` en çok bu aralıkta bir çalışır.
 #[cfg(windows)]
 pub fn fetch_groups(refresh_sec: u64) -> Result<Vec<QuotaGroup>, String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let rpc = fetch_rpc(now);
-    if rpc.as_ref().is_ok_and(|g| !g.is_empty()) {
-        return rpc;
-    }
-    match agy::fetch(now, refresh_sec) {
-        Some(r) => r,
-        None => rpc,
-    }
+    let live = if rpc.as_ref().is_ok_and(|g| !g.is_empty()) {
+        TURN_ENDED.store(false, Ordering::Relaxed);
+        rpc
+    } else {
+        agy::fetch(now, refresh_sec).unwrap_or(rpc)
+    };
+    or_last(live, &crate::data_dir().join(LAST_FILE), now)
 }
 
 #[cfg(windows)]
@@ -399,6 +496,7 @@ mod agy {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -414,16 +512,23 @@ mod agy {
             .join("agy.exe")
     }
 
-    /// agy kurulu ve çalışmıyorsa None (sorgu yok, ADR-0032).
+    /// agy kurulu değilse ya da çalışmıyor ve biten tur sorgusu beklemiyorsa None (ADR-0032/0077).
     pub fn fetch(now: i64, refresh_sec: u64) -> Option<Result<Vec<QuotaGroup>, String>> {
         let exe = exe();
-        if !exe.is_file() || !crate::win::process_running("agy.exe") {
+        if !exe.is_file() {
             return None;
         }
+        let running = crate::win::process_running("agy.exe");
         // Kilit çalıştırma boyunca tutulur: tray ve UI aynı anda iki agy başlatmasın
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         // Hata da aralığı bekler: başarısız agy her turda yeniden başlatılmasın. abs: saat geri alınabilir
-        if last.0 == 0 || (now - last.0).abs() >= refresh_sec as i64 {
+        let due = last.0 == 0 || (now - last.0).abs() >= refresh_sec as i64;
+        // Biten tur: aralık dolana dek bayrak bekler, sonra agy kapalıyken de bir kez sorulur
+        if !running && !(due && super::TURN_ENDED.load(Ordering::Relaxed)) {
+            return None;
+        }
+        if due {
+            super::TURN_ENDED.store(false, Ordering::Relaxed);
             *last = (now, run(&exe).map(|out| parse_agy_usage(&out, now)));
         }
         Some(last.1.clone())
@@ -593,6 +698,42 @@ mod tests {
         assert_eq!(hubs[0].port, 51611);
         assert_eq!(hubs[0].pid, 101);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_last_value() {
+        let dir = std::env::temp_dir().join(format!("lowmon-aglast-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join(LAST_FILE);
+        // Saklı değer yokken canlı sonuç olduğu gibi döner
+        assert_eq!(or_last(Ok(Vec::new()), &path, 100), Ok(Vec::new()));
+        assert_eq!(or_last(Err("x".into()), &path, 100), Err("x".into()));
+
+        let win = |utilization, resets_at| {
+            Some(Window {
+                utilization,
+                resets_at,
+            })
+        };
+        let live = vec![QuotaGroup {
+            name: "Claude and GPT".into(),
+            snapshot: Snapshot {
+                five_hour: win(6.5, Some(200)),
+                seven_day: win(2.0, None),
+                ..Default::default()
+            },
+            fetched_at: 90,
+            source: "agy",
+        }];
+        assert_eq!(or_last(Ok(live.clone()), &path, 100), Ok(live.clone()));
+        assert_eq!(or_last(Ok(Vec::new()), &path, 100), Ok(live.clone()));
+        assert_eq!(or_last(Err("x".into()), &path, 100), Ok(live.clone()));
+        // Sıfırlanan pencere düşer, grup kalır
+        let late = or_last(Ok(Vec::new()), &path, 200).unwrap();
+        assert_eq!(late[0].snapshot.five_hour, None);
+        assert_eq!(late[0].snapshot.seven_day, live[0].snapshot.seven_day);
+        assert!(decode_last("bozuk\tsatır\n", 0).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
