@@ -131,6 +131,8 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
             ai::ID_VIEW_SIDE => ai::set_view(hwnd, lowmon_taskbar::AiMode::Side),
             ai::ID_VIEW_ROT => ai::set_view(hwnd, lowmon_taskbar::AiMode::Rotate),
             ai::ID_VIEW_LONG => ai::toggle_long(hwnd),
+            ai::ID_OC_HOOK_SET => ai::oc_hooks(hwnd, true),
+            ai::ID_OC_HOOK_DEL => ai::oc_hooks(hwnd, false),
             id @ ai::ID_PROV..=ai::ID_PROV_LAST => {
                 ai::toggle_provider(hwnd, lowmon_taskbar::Provider::ALL[id - ai::ID_PROV]);
             }

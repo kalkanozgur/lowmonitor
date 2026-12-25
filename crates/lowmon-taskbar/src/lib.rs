@@ -43,6 +43,8 @@ pub enum Provider {
     Claude,
     Codex,
     Gemini,
+    /// Yalnız etkinlik simgesi (ADR-0081): `ALL` içinde yok, kotası / menü kutusu yok
+    OpenCode,
 }
 
 impl Provider {
@@ -53,6 +55,7 @@ impl Provider {
         match self {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
+            Provider::OpenCode => "opencode",
             Provider::Gemini => "gemini",
         }
     }
@@ -61,6 +64,7 @@ impl Provider {
         match self {
             Provider::Claude => "Claude",
             Provider::Codex => "Codex",
+            Provider::OpenCode => "OpenCode",
             Provider::Gemini => "Antigravity",
         }
     }
@@ -71,6 +75,7 @@ impl Provider {
             Provider::Claude => Some(include_bytes!("claude.a8")),
             Provider::Gemini => Some(include_bytes!("antigravity.a8")),
             Provider::Codex => Some(include_bytes!("chatgpt.a8")),
+            Provider::OpenCode => Some(include_bytes!("opencode.a8")),
         }
     }
 }

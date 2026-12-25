@@ -269,6 +269,12 @@ pub fn menu() -> HMENU {
                 ID_AG_HOOK_DEL,
                 "Antigravity",
             ),
+            (
+                lowmon_ai::hooks::oc_plugin_path().exists(),
+                ID_OC_HOOK_SET,
+                ID_OC_HOOK_DEL,
+                "OpenCode",
+            ),
         ] {
             let f = MF_STRING | if on { MF_CHECKED } else { 0 };
             let t = format!("{}: {name}", tr("Etkinlik balonu", "Activity bubble"));

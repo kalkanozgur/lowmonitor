@@ -6,6 +6,7 @@ enum HookTarget {
     Claude,
     Antigravity,
     Codex,
+    OpenCode,
 }
 
 fn hook_exe() -> Result<std::path::PathBuf, String> {
@@ -25,6 +26,29 @@ fn write_hooks(
     install: bool,
     when: impl FnOnce(&str) -> bool,
 ) -> Result<bool, String> {
+    // Eklenti dosyası bütünüyle bizim: yazılır / silinir, birleştirme ve yedek yok
+    if matches!(target, HookTarget::OpenCode) {
+        let old = std::fs::read_to_string(path).unwrap_or_default();
+        if !when(&old) {
+            return Ok(false);
+        }
+        if !install {
+            return match std::fs::remove_file(path) {
+                Ok(()) => Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e.to_string()),
+            };
+        }
+        let new = lowmon_ai::hooks::oc_plugin(&hook_exe()?);
+        if new == old {
+            return Ok(false);
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        lowmon_ai::win::write_atomic(path, new.as_bytes()).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -36,6 +60,7 @@ fn write_hooks(
     let out = if install {
         let exe = hook_exe()?;
         match target {
+            HookTarget::OpenCode => return Ok(false),
             HookTarget::Claude => {
                 lowmon_ai::hooks::install(&text, &lowmon_ai::hooks::command(&exe))?
             }
@@ -50,6 +75,7 @@ fn write_hooks(
         let res = match target {
             HookTarget::Claude | HookTarget::Codex => lowmon_ai::hooks::uninstall(&text)?,
             HookTarget::Antigravity => lowmon_ai::hooks::ag_uninstall(&text)?,
+            HookTarget::OpenCode => None,
         };
         match res {
             Some(t) => t,
@@ -79,6 +105,7 @@ fn files(target: HookTarget, installing: bool) -> Vec<std::path::PathBuf> {
         HookTarget::Claude => lowmon_ai::settings_files(installing),
         HookTarget::Antigravity => vec![lowmon_ai::hooks::ag_config_path()],
         HookTarget::Codex => vec![lowmon_ai::hooks::codex_config_path()],
+        HookTarget::OpenCode => vec![lowmon_ai::hooks::oc_plugin_path()],
     }
 }
 
@@ -130,6 +157,7 @@ fn target_of(p: Provider) -> HookTarget {
         Provider::Claude => HookTarget::Claude,
         Provider::Gemini => HookTarget::Antigravity,
         Provider::Codex => HookTarget::Codex,
+        Provider::OpenCode => HookTarget::OpenCode,
     }
 }
 
@@ -140,6 +168,7 @@ fn present(target: HookTarget) -> bool {
         HookTarget::Claude => files(target, false).into_iter().any(|p| dir(p, 1)),
         HookTarget::Antigravity => dir(lowmon_ai::hooks::ag_config_path(), 2),
         HookTarget::Codex => dir(lowmon_ai::hooks::codex_config_path(), 1),
+        HookTarget::OpenCode => dir(lowmon_ai::hooks::oc_plugin_path(), 2),
     }
 }
 
@@ -175,7 +204,13 @@ pub(super) fn sync_hooks(providers: &[Provider]) {
         && now != old
         && crate::autostart::installed("Claude")
     {
-        install_selected(providers, &off);
+        // OpenCode barda seçilen bir sağlayıcı değil: ajan varsa kurulur
+        let all: Vec<Provider> = providers
+            .iter()
+            .copied()
+            .chain([Provider::OpenCode])
+            .collect();
+        install_selected(&all, &off);
         save_state(&now, &off);
         return;
     }
@@ -233,6 +268,7 @@ pub fn remove_hooks() -> bool {
         HookTarget::Claude,
         HookTarget::Antigravity,
         HookTarget::Codex,
+        HookTarget::OpenCode,
     ]
     .map(|t| write_all(t, false).1.is_none())
     .iter()
@@ -244,6 +280,7 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
     // Menüden kaldırılan otomatik kurulmaz; yeniden işaretlenince listeden çıkar
     let key = Provider::ALL
         .into_iter()
+        .chain([Provider::OpenCode])
         .find(|&p| target_of(p) as u8 == target as u8)
         .map_or("", Provider::key);
     let (m, mut off) = state();
@@ -256,6 +293,7 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
         HookTarget::Claude => "Claude Code",
         HookTarget::Antigravity => "Antigravity",
         HookTarget::Codex => "Codex",
+        HookTarget::OpenCode => "OpenCode",
     };
     match err {
         None => {
@@ -280,6 +318,10 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
                 (HookTarget::Codex, true, _) => tr(
                     "Codex hook'ları kuruldu. Codex yeni hook'ları onaylanana kadar çalıştırmaz: Codex'te Settings > Hooks (CLI: /hooks) içinden lowmon-hook girdilerine güven verin.",
                     "Codex hooks installed. Codex skips new hooks until trusted: review the lowmon-hook entries in Codex under Settings > Hooks (CLI: /hooks).",
+                ).into(),
+                (HookTarget::OpenCode, true, _) => tr(
+                    "OpenCode eklentisi kuruldu. Yeni OpenCode oturumlarında etkin olur.",
+                    "OpenCode plugin installed. Active in new OpenCode sessions.",
                 ).into(),
                 (_, false, true) => format!(
                     "{name} {}",
@@ -314,6 +356,11 @@ pub fn hooks(hwnd: HWND, install: bool) {
 /// Codex hook'larını kur / kaldır (`~/.codex/hooks.json`, ADR-0079).
 pub fn codex_hooks(hwnd: HWND, install: bool) {
     install_hooks(hwnd, HookTarget::Codex, install);
+}
+
+/// OpenCode eklentisini kur / kaldır (ADR-0081).
+pub fn oc_hooks(hwnd: HWND, install: bool) {
+    install_hooks(hwnd, HookTarget::OpenCode, install);
 }
 
 /// Antigravity hook'larını kur / kaldır (`~/.gemini/config/hooks.json`, ADR-0066).

@@ -167,3 +167,28 @@ fn cost() {
         }
     });
 }
+
+#[test]
+fn icon_only_block_has_room_for_the_icon() {
+    let cfg = Config::default();
+    let mut token = 0;
+    let input = GdiplusStartupInput {
+        GdiplusVersion: 1,
+        ..Default::default()
+    };
+    // SAFETY: girdi geçerli; jeton aşağıda kapatılır.
+    unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
+    let empty = || crate::Line {
+        text: String::new(),
+        rgb: 0,
+    };
+    let grid = Grid::lines([empty(), empty()]).with_icon(crate::Provider::OpenCode, 0);
+    let fam = draw::font_family(&cfg.font);
+    let w = draw::draw(&grid, 40, 96, &cfg, fam, &mut Vec::new()).map_or(0, |i| i.w);
+    // SAFETY: yukarıda alınanlar, bir kez.
+    unsafe {
+        GdipDeleteFontFamily(fam);
+        GdiplusShutdown(token);
+    }
+    assert!(w >= 18, "genişlik {w}");
+}

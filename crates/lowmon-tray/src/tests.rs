@@ -91,6 +91,7 @@ fn timer_ids_are_distinct() {
         ai::TIMER_FADE,
         ai::TIMER_ROT,
         ai::TIMER_HOVER,
+        ai::TIMER_LINGER,
         TIMER_UPDATE,
         TIMER_DISPLAY,
     ];

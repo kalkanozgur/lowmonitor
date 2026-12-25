@@ -57,19 +57,39 @@ pub(super) fn provider_grid(
 }
 
 /// Gösterge yuvaları (ADR-0059, ADR-0064): sağlayıcı sırası; Claude giriş sayısı, Gemini havuz sayısı kadar.
+/// OpenCode oturumu var mı (simge yalnız o sürece görünür, ADR-0081).
+pub(super) fn opencode_on() -> bool {
+    use lowmon_ai::activity::Source;
+    ACTIVITY.with_borrow(|a| a.kinds_for(Source::OpenCode).next().is_some())
+}
+
+/// Yalnız simge (kota yok).
+pub(super) fn opencode_grid(light: bool) -> Grid {
+    let rgb = opencode_activity(light).unwrap_or_else(|| color(Level::Dim, light));
+    let empty = || Line {
+        text: String::new(),
+        rgb,
+    };
+    Grid::lines([empty(), empty()]).with_icon(Provider::OpenCode, rgb)
+}
+
 pub(super) fn slots_of(provs: &[Provider]) -> Vec<(Provider, usize)> {
     let claude_n = LABELS.with_borrow(Vec::len).max(1);
     let gemini_n = gemini_len().max(1);
+    // shortcut: dönüşümlü görünümde OpenCode simgesi yok
+    let oc = (MODE.get() == AiMode::Side && opencode_on()).then_some((Provider::OpenCode, 0));
     provs
         .iter()
         .flat_map(|&p| {
             let count = match p {
                 Provider::Claude => claude_n,
                 Provider::Gemini => gemini_n,
-                Provider::Codex => 1,
+                Provider::Codex | Provider::OpenCode => 1,
             };
             (0..count).map(move |i| (p, i))
         })
+        // en dış uca eklenir: diğer bloklar kaymaz
+        .chain(oc)
         .collect()
 }
 

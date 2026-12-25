@@ -9,6 +9,8 @@ use crate::text::{Lang, pick};
 const WORKING_STALE_SEC: i64 = 10 * 60;
 /// "Bekliyor" daha uzun yaşar (kullanıcı uzaklaşmış olabilir) ama sonsuza dek değil.
 const WAITING_STALE_SEC: i64 = 60 * 60;
+/// OpenCode "bitti"si bu kadar saniye görünür, sonra simgesiyle birlikte kalkar (ADR-0081).
+pub const OC_DONE_SEC: i64 = 60;
 const MAX_SESSIONS: usize = 16;
 const LABEL_MAX: usize = 24;
 /// Balonun ayrıntı satırı en fazla bu kadar karakter.
@@ -71,6 +73,7 @@ pub enum Source {
     Claude,
     Antigravity,
     Codex,
+    OpenCode,
 }
 
 /// Plan adımı işlemi (ADR-0067; `lowmon-hook` `step` alanı).
@@ -172,6 +175,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
     let source = match field("source").as_deref() {
         Some("antigravity") => Source::Antigravity,
         Some("codex") => Source::Codex,
+        Some("opencode") => Source::OpenCode,
         _ => Source::Claude,
     };
     Some(Event {
@@ -364,7 +368,8 @@ impl Agent {
 impl Session {
     fn stale(&self, now: i64) -> bool {
         match self.kind {
-            Kind::Done | Kind::Error => false,
+            Kind::Done => self.source == Source::OpenCode && now - self.at >= OC_DONE_SEC,
+            Kind::Error => false,
             Kind::Working => now - self.at >= WORKING_STALE_SEC,
             Kind::Waiting => now - self.at >= WAITING_STALE_SEC,
         }
@@ -484,6 +489,12 @@ impl Activity {
         }
         let (kind, label) = match ev.hook {
             Hook::SessionEnd => {
+                // `codex exec` `Stop`'tan hemen sonra `SessionEnd` yollar: "bitti" tıklanana dek kalsın
+                if ev.source == Source::Codex
+                    && pos.is_some_and(|i| self.sessions[i].kind == Kind::Done)
+                {
+                    return;
+                }
                 if let Some(i) = pos {
                     self.sessions.remove(i);
                 }
@@ -1369,5 +1380,35 @@ mod tests {
         a.apply(&parse_hook(ask).unwrap(), 11);
         assert_eq!(a.current(), Some((Kind::Waiting, &Label::Question)));
         assert!(a.any_waiting());
+    }
+
+    #[test]
+    fn opencode_done_lingers_then_drops() {
+        let mut a = Activity::default();
+        let mut stop = ev("oc", Hook::Stop, "");
+        stop.source = Source::OpenCode;
+        a.apply(&stop, 100);
+        a.apply(&ev("cl", Hook::Stop, ""), 100);
+        assert!(!a.has_stale(100 + OC_DONE_SEC - 1));
+        assert!(a.prune(100 + OC_DONE_SEC));
+        assert_eq!(a.shown_source(), Some(Source::Claude));
+    }
+
+    #[test]
+    fn codex_done_survives_session_end() {
+        let mut a = Activity::default();
+        let cx = |hook| {
+            let mut e = ev("cx", hook, "");
+            e.source = Source::Codex;
+            e
+        };
+        a.apply(&cx(Hook::UserPromptSubmit), 1);
+        a.apply(&cx(Hook::Stop), 2);
+        a.apply(&cx(Hook::SessionEnd), 3);
+        assert_eq!(a.current().map(|c| c.0), Some(Kind::Done));
+        // çalışırken gelen `SessionEnd` (alt ajan bitişi) oturumu düşürür
+        a.apply(&cx(Hook::UserPromptSubmit), 4);
+        a.apply(&cx(Hook::SessionEnd), 5);
+        assert!(a.is_empty());
     }
 }

@@ -180,6 +180,23 @@ pub fn codex_install(text: &str, cmd: &str) -> Result<String, String> {
     Ok(to_text(&root))
 }
 
+// ---------------- OpenCode eklentisi (`~/.config/opencode/plugins/lowmon.js`, ADR-0081) ----------------
+
+pub fn oc_plugin_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())
+        .join(".config")
+        .join("opencode")
+        .join("plugins")
+        .join("lowmon.js")
+}
+
+/// Eklenti metni: oturum meşgul / boşta / izin / hata olaylarını `lowmon-hook.exe opencode`'a yollar.
+/// Alt oturumlar (`parentID`) sayılmaz. `spawnSync`: `opencode run` boşta olayından hemen sonra kapanır.
+pub fn oc_plugin(exe: &std::path::Path) -> String {
+    let exe = Value::from(command(exe)).to_string();
+    include_str!("opencode-plugin.js").replace("\"__EXE__\"", &exe)
+}
+
 // ---------------- Antigravity hooks.json (`~/.gemini/config/hooks.json`, ADR-0066) ----------------
 
 const AG_NAME: &str = "lowmonitor";
@@ -315,6 +332,14 @@ mod tests {
         assert!(once.contains("orca.cmd") && installed(&once));
         let off = uninstall(&once).unwrap().unwrap();
         assert!(off.contains("orca.cmd") && !installed(&off));
+    }
+
+    #[test]
+    fn oc_plugin_quotes_exe_path() {
+        let js = oc_plugin(std::path::Path::new(
+            r"C:\Program Files\LowMonitor\lowmon-hook.exe",
+        ));
+        assert!(js.contains(&format!("const EXE = \"{CMD}\"")));
     }
 
     #[test]
