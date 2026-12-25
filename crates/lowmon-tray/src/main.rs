@@ -10,6 +10,7 @@ mod ai;
 mod autostart;
 mod diag;
 mod prefs;
+mod shell;
 mod single;
 mod sys;
 mod update;
@@ -357,6 +358,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DEFER if wp == DEFER_MENU => menu(hwnd),
         WM_DEFER if wp == DEFER_THEME => {
+            shell::theme_menu();
             ai::render();
             sys::render();
             ai::theme_changed();
@@ -528,7 +530,9 @@ fn main() {
         DECK.set(Some(deck));
         deck_reload(false);
         watch_ip();
+        shell::theme_menu();
         notify(hwnd, NIM_ADD);
+        shell::promote_icon();
         ai::start(hwnd);
         volume::start();
         schedule_update(hwnd);

@@ -5,6 +5,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ### Eklendi
 - AI simgelerinin üstünde oturum sayaçları: süren, soru bekleyen, biten (ADR-0082)
 - Sistem göstergesi hücreleri Ayarlar'da sürükle-bırakla yeniden sıralanır (ADR-0083). Sıra değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
+- Tepsi simgesi ilk açılışta saatin yanında görünür; sağ tık menüsü sistem temasını izler (ADR-0085)
 - AI sekmesi tek pano oldu: Claude, Codex, Antigravity ve OpenCode token harcaması, proje / model sıralaması, ısı haritası, kota kartları (ADR-0084)
 - Menü sırası Canlı, Geçmiş, Süreçler, AI; Olaylar sağ üstteki zilde
 - AI panosu: kota çubuğunda zaman işareti ve dolma tahmini, grafik sütunu / model / proje ile süzme, oturum ayrıntısı, "ne değişti" satırları
