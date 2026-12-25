@@ -25,7 +25,7 @@
 ## Yapılacaklar
 - [ ] ADR-0079'u dene: Codex hook'larını kur, Codex'te güven ver, balon + simge nabzı + kısa satırlar
 - [ ] ADR-0080'i dene: ilk açılışta hook'lar, menü kutuları, Kısa / Uzun
-- [ ] OpenCode geçici etkinlik simgesi (devlog 2026-12-25; önce `opencode run` olaylarını ölç)
+- [ ] ADR-0081'i dene: OpenCode çağrısında simge belirip kalkıyor mu, kırpışma rahatsız ediyor mu
 - [ ] ADR-0077'yi ekranda dene: Antigravity ve `agy` kapalıyken soluk son değer; `agy -p` bitince yenilenme
 - [ ] OpenCode token / model verisi AI sekmesine (`opencode db --format json`)
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği (ikinci monitör, gizlenen taskbar), arayüzden port değiştirme, kurulumu iptal, USB "Güvenle kaldır", Esc, açık tema, GitHub'dan güncelleme

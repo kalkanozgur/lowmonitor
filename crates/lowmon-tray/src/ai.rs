@@ -46,6 +46,8 @@ pub const ID_CODEX_HOOK_DEL: usize = lowmon_core::tray::cmd::CODEX_HOOK_DEL;
 pub const ID_VIEW_SIDE: usize = lowmon_core::tray::cmd::VIEW_SIDE;
 pub const ID_VIEW_ROT: usize = lowmon_core::tray::cmd::VIEW_ROT;
 pub const ID_VIEW_LONG: usize = lowmon_core::tray::cmd::VIEW_LONG;
+pub const ID_OC_HOOK_SET: usize = lowmon_core::tray::cmd::OC_HOOK_SET;
+pub const ID_OC_HOOK_DEL: usize = lowmon_core::tray::cmd::OC_HOOK_DEL;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
 pub const ID_PROV: usize = lowmon_core::tray::cmd::PROV;
 pub const ID_PROV_LAST: usize = ID_PROV + Provider::ALL.len() - 1;
@@ -58,8 +60,8 @@ const HOOK_MAGIC: usize = 0x4C4D_4831;
 /// Hook iletisi üst sınırı (kısa alanlar + plan adımları, ADR-0067: 20 × 120 bayt); büyüğü yok sayılır.
 const HOOK_MAX: u32 = 4096;
 
-/// Son çizilen animasyon: Claude rengi, Antigravity fazı, Codex rengi
-type BlinkKey = (Option<u32>, Option<u8>, Option<u32>);
+/// Son çizilen animasyon: Claude rengi, Antigravity fazı, Codex ve OpenCode rengi
+type BlinkKey = (Option<u32>, Option<u8>, Option<u32>, Option<u32>);
 
 thread_local! {
     static AI: RefCell<Option<(Config, Running)>> = const { RefCell::new(None) };
@@ -376,10 +378,16 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
     let (changed, wait) = ACTIVITY.with_borrow_mut(|a| {
         let keys =
             |a: &lowmon_ai::activity::Activity| [true, false].map(|w| bubble_key(&a.split(w)));
-        let (before, waited) = (keys(a), a.any_waiting());
+        // OpenCode simgesi balondaki öncelikli oturum değişmese de belirip kalkmalı (ADR-0081)
+        let oc = |a: &lowmon_ai::activity::Activity| {
+            a.kinds_for(lowmon_ai::activity::Source::OpenCode)
+                .next()
+                .is_some()
+        };
+        let (before, waited, had) = (keys(a), a.any_waiting(), oc(a));
         f(a);
         let wait = (a.any_waiting() != waited).then_some(!waited);
-        (keys(a) != before, wait)
+        (keys(a) != before || oc(a) != had, wait)
     });
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
@@ -453,6 +461,7 @@ pub fn render() {
                 Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
                 Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
                 Provider::Gemini => gemini_grid(i, cfg, now, light),
+                Provider::OpenCode => opencode_grid(light),
             };
             if side {
                 for (k, &s) in slots.iter().enumerate() {

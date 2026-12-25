@@ -537,9 +537,10 @@ fn valid_tool_id(id: &[u8]) -> bool {
             .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
-/// Codex hook'u (`lowmon-hook.exe codex`, ADR-0079): Claude ile aynı alanlar; izin istemi "bekliyor" olur,
+/// Codex hook'u (`lowmon-hook.exe codex`, ADR-0079) ve OpenCode eklentisi (`opencode`, ADR-0081): Claude ile aynı alanlar; izin istemi "bekliyor" olur,
 /// Claude'un başlattığı `codex exec` "bitti" balonu bırakmaz (ADR-0078 ile aynı kural).
 fn codex_message(
+    source: &str,
     doc: &[u8],
     window: impl FnOnce() -> Option<usize>,
     child: bool,
@@ -549,7 +550,7 @@ fn codex_message(
         b"Stop" if child => b"SessionEnd",
         e => e,
     };
-    let mut out = b"{\"source\":\"codex\",".to_vec();
+    let mut out = format!("{{\"source\":\"{source}\",").into_bytes();
     out.extend_from_slice(&message_as(event, doc, window, None, None)?[1..]);
     Some(out)
 }
@@ -769,11 +770,15 @@ fn main() {
     let (head, tail) = read_stdin(&mut stdin);
     // Claude Code alt süreçlerine geçer; `agy` / `codex` hook'u da miras alır
     let child = std::env::var_os("CLAUDECODE").is_some();
-    let (msg, reply) = if std::env::args().nth(1).as_deref() == Some("codex") {
+    let arg = std::env::args().nth(1);
+    let (msg, reply) = if let Some(source @ ("codex" | "opencode")) = arg.as_deref() {
         // `Stop` çıkış 0 ise stdout JSON ister
         let reply: &'static [u8] = b"{}\n";
         let stop = field(&head, "hook_event_name") == Some(b"Stop");
-        (codex_message(&head, window, child), stop.then_some(reply))
+        (
+            codex_message(source, &head, window, child),
+            stop.then_some(reply),
+        )
     } else {
         parse_message(
             &head,
@@ -807,7 +812,8 @@ mod tests {
     fn codex_events() {
         let m = |ev: &str, child| {
             let doc = format!(r#"{{"session_id":"s","hook_event_name":"{ev}"}}"#);
-            String::from_utf8(codex_message(doc.as_bytes(), || None, child).unwrap()).unwrap()
+            String::from_utf8(codex_message("codex", doc.as_bytes(), || None, child).unwrap())
+                .unwrap()
         };
         assert_eq!(
             m("PermissionRequest", false),

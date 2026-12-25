@@ -43,6 +43,8 @@ pub mod cmd {
     pub const CODEX_HOOK_SET: usize = 44;
     pub const CODEX_HOOK_DEL: usize = 45;
     pub const VIEW_LONG: usize = 46;
+    pub const OC_HOOK_SET: usize = 47;
+    pub const OC_HOOK_DEL: usize = 48;
     /// Aktif alarmları kapat (ADR-0056)
     pub const ALARM_DISMISS: usize = 80;
     /// + sağlayıcı sırası (Claude, Codex, Gemini)

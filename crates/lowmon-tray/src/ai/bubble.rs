@@ -93,6 +93,21 @@ pub(super) fn codex_activity(light: bool) -> Option<u32> {
     })
 }
 
+/// OpenCode simgesi: çalışırken metin rengi ↔ şeftali nabzı.
+pub(super) fn opencode_activity(light: bool) -> Option<u32> {
+    use lowmon_ai::activity::{Kind, Source};
+    let kind = ACTIVITY.with_borrow(|a| a.kinds_for(Source::OpenCode).map(|(k, _)| k).min())?;
+    Some(if kind == Kind::Working {
+        opencode_pulse(color(Level::Normal, light), anim_ms())
+    } else {
+        kind_rgb(kind, light)
+    })
+}
+
+fn opencode_pulse(base: u32, now_ms: i64) -> u32 {
+    pulse(base, 0xFAB283, now_ms)
+}
+
 fn codex_pulse(base: u32, now_ms: i64) -> u32 {
     pulse(base, 0x10A37F, now_ms)
 }
@@ -143,11 +158,12 @@ fn pulse(base: u32, to: u32, now_ms: i64) -> u32 {
 /// Yanıp sönme zamanlayıcısı yalnız Claude ya da Antigravity "çalışıyor" ve ilgili blok görünürken kurulu.
 pub(super) fn sync_blink() {
     use lowmon_ai::activity::Source;
-    let (c_work, ag_work, cx_work) = ACTIVITY.with_borrow(|a| {
+    let (c_work, ag_work, cx_work, oc_work) = ACTIVITY.with_borrow(|a| {
         (
             a.has_working(Source::Claude),
             a.has_working(Source::Antigravity),
             a.has_working(Source::Codex),
+            a.has_working(Source::OpenCode),
         )
     });
     let visible = |target| {
@@ -167,7 +183,8 @@ pub(super) fn sync_blink() {
     };
     let active = (c_work && visible(Provider::Claude))
         || (ag_work && visible(Provider::Gemini))
-        || (cx_work && visible(Provider::Codex));
+        || (cx_work && visible(Provider::Codex))
+        || (oc_work && MODE.get() == AiMode::Side);
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
     unsafe {
@@ -196,6 +213,7 @@ pub(super) fn recolor(light: bool) -> bool {
                 Provider::Claude => (activity_rgb(light), None),
                 Provider::Gemini => ag_activity(light),
                 Provider::Codex => (codex_activity(light), None),
+                Provider::OpenCode => (opencode_activity(light), None),
             };
             rgb.is_none_or(|rgb| b.recolor(BLOCK + k, rgb, wave))
         })
@@ -205,11 +223,12 @@ pub(super) fn recolor(light: bool) -> bool {
 /// `TIMER_BLINK`: Claude rengi ya da Antigravity dalga fazı değiştiyse yeniden çizer (≤ 4 çizim/s, ADR-0051/0066).
 pub fn blink_tick() {
     use lowmon_ai::activity::Source;
-    let (c_work, ag_work, cx_work) = ACTIVITY.with_borrow(|a| {
+    let (c_work, ag_work, cx_work, oc_work) = ACTIVITY.with_borrow(|a| {
         (
             a.has_working(Source::Claude),
             a.has_working(Source::Antigravity),
             a.has_working(Source::Codex),
+            a.has_working(Source::OpenCode),
         )
     });
     let away = user_away();
@@ -221,7 +240,8 @@ pub fn blink_tick() {
     let c = c_work.then(|| blink(color(Level::Normal, false), anim_ms()));
     let w = ag_work.then(|| wave_phase(anim_ms()));
     let x = cx_work.then(|| codex_pulse(color(Level::Normal, false), anim_ms()));
-    if BLINK_LAST.replace(Some((c, w, x))) != Some((c, w, x)) {
+    let o = oc_work.then(|| opencode_pulse(color(Level::Normal, false), anim_ms()));
+    if BLINK_LAST.replace(Some((c, w, x, o))) != Some((c, w, x, o)) {
         let (at, light) = RENDERED.get();
         // Tam tur sürer: Codex / Gemini okuması ve süre metinleri `render`'da
         if !(0..RENDER_EVERY_MS).contains(&(now_ms - at)) || !recolor(light) {
@@ -451,6 +471,8 @@ pub(super) fn bubble_block(working: bool) -> usize {
         (Provider::Gemini, 0)
     } else if a.shown_source() == Some(lowmon_ai::activity::Source::Codex) {
         (Provider::Codex, 0)
+    } else if a.shown_source() == Some(lowmon_ai::activity::Source::OpenCode) {
+        (Provider::OpenCode, 0)
     } else {
         (
             Provider::Claude,
