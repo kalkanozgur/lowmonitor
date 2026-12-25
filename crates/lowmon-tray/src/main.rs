@@ -117,8 +117,6 @@ const ID_ALARM_DISMISS: usize = lowmon_core::tray::cmd::ALARM_DISMISS;
 const RATE_MS: u32 = 2_000;
 const RETRY: Duration = Duration::from_secs(10);
 const MUTE_MS: u64 = 3_600_000;
-// shortcut: sabit 16 px; yüksek DPI'da kabuk ölçekler (bulanık), SM_CXSMICON + DPI manifest M4'te
-const N: usize = 16;
 
 static LATEST: Mutex<Option<Live>> = Mutex::new(None);
 static HWND_: AtomicUsize = AtomicUsize::new(0);
@@ -132,7 +130,7 @@ static MUTE_UNTIL: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     static ICON: Cell<HICON> = const { Cell::new(ptr::null_mut()) };
     /// `ICON`'un pikselleri; kabuk simgeyi almadıysa `None`
-    static ICON_PX: Cell<Option<[u32; N * N]>> = const { Cell::new(None) };
+    static ICON_PX: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
     /// Toplam RAM, açılışta bir kez (simge + sistem ızgarası).
     pub(crate) static TOTAL_KB: Cell<u64> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
