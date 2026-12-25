@@ -41,6 +41,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - Göstergenin üstünde etkinlik balonu (Claude Code ve Antigravity hook'ları tray menüsünden veya Ayarlar'dan kurulur, ek Claude girişlerine de): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
 - Logoda durum renkleri: Claude çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
 - Her AI simgesinin üstünde oturum sayaçları: süren (sarı), seni bekleyen (turuncu), bitip henüz tıklanmamış (yeşil)
+- Sistem göstergesi yerleşimi: Ayarlar ▸ Taskbar göstergeleri'nde hücreleri sürükleyip bırakın (ya da ikisine tıklayın)
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışan oturumun balonu ayrıdır ve tıkı alttaki pencereye geçirir
 - Tam ekran uygulama (oyun, sunum) açıkken balon gizlenir
 - **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa iki tur kayıp durur
