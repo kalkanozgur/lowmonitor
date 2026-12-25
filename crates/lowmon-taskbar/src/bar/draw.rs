@@ -115,6 +115,10 @@ pub(super) fn draw(
                 .collect::<Vec<i32>>()
         });
         drop(g);
+        // Metinsiz blok (yalnız simge, ADR-0081): boş dizge 0 yükseklik ölçer, simge de 0 kalırdı
+        if lh == 0.0 {
+            lh = px * 4.0 / 3.0;
+        }
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
         let col_gap = scale(cfg.col_gap_px, dpi);
