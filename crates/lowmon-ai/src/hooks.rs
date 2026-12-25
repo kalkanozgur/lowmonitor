@@ -138,6 +138,48 @@ pub fn uninstall(text: &str) -> Result<Option<String>, String> {
     Ok(strip(&mut root).then(|| to_text(&root)))
 }
 
+// ---------------- Codex hooks.json (`~/.codex/hooks.json`, ADR-0079) ----------------
+
+const CODEX_EVENTS: [&str; 7] = [
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PermissionRequest",
+    "Stop",
+    "Interrupt",
+    "SessionEnd",
+];
+
+pub fn codex_config_path() -> std::path::PathBuf {
+    crate::codex::home_dir().join("hooks.json")
+}
+
+/// Codex `args` tanımıyor: tırnaklı yol + `codex`.
+pub fn codex_command(exe: &std::path::Path) -> String {
+    format!("\"{}\" codex", exe.to_string_lossy())
+}
+
+/// Claude ile aynı biçim: bizim eski girdiler silinir, başkalarınınki kalır. Kaldırma: [`uninstall`].
+pub fn codex_install(text: &str, cmd: &str) -> Result<String, String> {
+    let mut root = parse(text)?;
+    strip(&mut root);
+    let hooks = root
+        .entry("hooks")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Value::Object(hooks) = hooks else {
+        return Err("\"hooks\" nesne değil".into());
+    };
+    for ev in CODEX_EVENTS {
+        let Value::Array(groups) = hooks.entry(ev).or_insert_with(|| json!([])) else {
+            return Err(format!("\"hooks.{ev}\" dizi değil"));
+        };
+        // `SessionEnd` her zaman eşzamanlı
+        let h = json!({ "type": "command", "command": cmd, "async": ev != "SessionEnd" });
+        groups.push(json!({ "hooks": [h] }));
+    }
+    Ok(to_text(&root))
+}
+
 // ---------------- Antigravity hooks.json (`~/.gemini/config/hooks.json`, ADR-0066) ----------------
 
 const AG_NAME: &str = "lowmonitor";
@@ -263,6 +305,17 @@ mod tests {
     use super::*;
 
     const CMD: &str = "C:/Program Files/LowMonitor/lowmon-hook.exe";
+
+    #[test]
+    fn codex_install_keeps_others_and_uninstalls() {
+        let src = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"orca.cmd"}]}]}}"#;
+        let cmd = codex_command(std::path::Path::new(r"C:\x\lowmon-hook.exe"));
+        let once = codex_install(src, &cmd).unwrap();
+        assert_eq!(codex_install(&once, &cmd).unwrap(), once);
+        assert!(once.contains("orca.cmd") && installed(&once));
+        let off = uninstall(&once).unwrap().unwrap();
+        assert!(off.contains("orca.cmd") && !installed(&off));
+    }
 
     #[test]
     fn command_uses_forward_slashes() {

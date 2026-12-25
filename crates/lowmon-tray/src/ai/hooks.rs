@@ -5,6 +5,7 @@ use super::*;
 enum HookTarget {
     Claude,
     Antigravity,
+    Codex,
 }
 
 fn hook_exe() -> Result<std::path::PathBuf, String> {
@@ -41,10 +42,13 @@ fn write_hooks(
             HookTarget::Antigravity => {
                 lowmon_ai::hooks::ag_install(&text, &lowmon_ai::hooks::ag_command(&exe))?
             }
+            HookTarget::Codex => {
+                lowmon_ai::hooks::codex_install(&text, &lowmon_ai::hooks::codex_command(&exe))?
+            }
         }
     } else {
         let res = match target {
-            HookTarget::Claude => lowmon_ai::hooks::uninstall(&text)?,
+            HookTarget::Claude | HookTarget::Codex => lowmon_ai::hooks::uninstall(&text)?,
             HookTarget::Antigravity => lowmon_ai::hooks::ag_uninstall(&text)?,
         };
         match res {
@@ -71,6 +75,7 @@ fn files(target: HookTarget, installing: bool) -> Vec<std::path::PathBuf> {
     match target {
         HookTarget::Claude => lowmon_ai::settings_files(installing),
         HookTarget::Antigravity => vec![lowmon_ai::hooks::ag_config_path()],
+        HookTarget::Codex => vec![lowmon_ai::hooks::codex_config_path()],
     }
 }
 
@@ -129,10 +134,14 @@ fn write_all(target: HookTarget, install: bool) -> (bool, Option<(std::path::Pat
 
 /// `--hooks off` (kaldırma programı): silinen exe'yi çağıran girdi kalmasın; pencere açmaz.
 pub fn remove_hooks() -> bool {
-    [HookTarget::Claude, HookTarget::Antigravity]
-        .map(|t| write_all(t, false).1.is_none())
-        .iter()
-        .all(|ok| *ok)
+    [
+        HookTarget::Claude,
+        HookTarget::Antigravity,
+        HookTarget::Codex,
+    ]
+    .map(|t| write_all(t, false).1.is_none())
+    .iter()
+    .all(|ok| *ok)
 }
 
 fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
@@ -140,6 +149,7 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
     let name = match target {
         HookTarget::Claude => "Claude Code",
         HookTarget::Antigravity => "Antigravity",
+        HookTarget::Codex => "Codex",
     };
     match err {
         None => {
@@ -160,6 +170,10 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
                 (HookTarget::Antigravity, true, _) => tr(
                     "Antigravity hook'ları kuruldu. Yeni tur / araç çağrılarında etkin olur.\n\nAI bloğunun üstündeki deneme balonu olayların görüneceği yer.",
                     "Antigravity hooks installed. Active on new turns / tool calls.\n\nThe test bubble above the AI block is where events will appear.",
+                ).into(),
+                (HookTarget::Codex, true, _) => tr(
+                    "Codex hook'ları kuruldu. Codex yeni hook'ları onaylanana kadar çalıştırmaz: Codex'te Settings > Hooks (CLI: /hooks) içinden lowmon-hook girdilerine güven verin.",
+                    "Codex hooks installed. Codex skips new hooks until trusted: review the lowmon-hook entries in Codex under Settings > Hooks (CLI: /hooks).",
                 ).into(),
                 (_, false, true) => format!(
                     "{name} {}",
@@ -189,6 +203,11 @@ fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
 /// Claude Code hook'larını kur / kaldır (ADR-0034 Parça 4).
 pub fn hooks(hwnd: HWND, install: bool) {
     install_hooks(hwnd, HookTarget::Claude, install);
+}
+
+/// Codex hook'larını kur / kaldır (`~/.codex/hooks.json`, ADR-0079).
+pub fn codex_hooks(hwnd: HWND, install: bool) {
+    install_hooks(hwnd, HookTarget::Codex, install);
 }
 
 /// Antigravity hook'larını kur / kaldır (`~/.gemini/config/hooks.json`, ADR-0066).

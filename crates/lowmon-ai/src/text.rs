@@ -135,9 +135,47 @@ pub fn lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
     ]
 }
 
+/// Taskbar satırları (ADR-0079): etiketsiz, tek birimli geri sayım; üst kısa, alt uzun pencere.
+pub fn bar_lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
+    let one = |w: &Option<Window>| match w {
+        None => "—".into(),
+        Some(w) => match w.resets_at {
+            None => pct(lang, w.utilization),
+            Some(r) => {
+                let left = remaining(lang, r - now);
+                // "3g05s" → "3g": ikinci sayı başlamadan kes
+                let unit = left.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+                let end = left[unit..]
+                    .find(|c: char| c.is_ascii_digit())
+                    .map_or(left.len(), |i| unit + i);
+                let first = &left[..end];
+                format!("{} · {first}", pct(lang, w.utilization))
+            }
+        },
+    };
+    [one(&s.five_hour), one(&s.seven_day)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bar_lines_are_short() {
+        let w = |u, r| {
+            Some(Window {
+                utilization: u,
+                resets_at: Some(r),
+            })
+        };
+        let s = Snapshot {
+            five_hour: w(8.0, 2 * 3600 + 14 * 60),
+            seven_day: w(51.0, 3 * 86_400 + 5 * 3600),
+            ..Default::default()
+        };
+        assert_eq!(bar_lines(&s, 0, Lang::Tr), ["%8 · 2s", "%51 · 3g"]);
+        assert_eq!(bar_lines(&Default::default(), 0, Lang::Tr), ["—", "—"]);
+    }
 
     #[test]
     fn formats() {

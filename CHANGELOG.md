@@ -2,9 +2,13 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken yeşil nabız (ADR-0079)
+
 ### Düzeltildi
 - Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
 ### Değişti
+- Taskbar AI satırları kısaldı: `S %8 · 4s16dk` yerine `%8 · 4s` (ADR-0079)
 - Claude Code'un alt ajan / konsey olarak çalıştırdığı `agy` bitince yeşil "Bitti" balonu kalmaz; hata balonu kalır (ADR-0078)
 - Üstteki balon alttaki "çalışıyor" balonu küçülünce ya da kapanınca geri iner; imleç üstündeyken yerinde kalır (ADR-0078)
 - Antigravity kapalıyken kota boş görünmez: son okunan değer kalır, eskiyince soluklaşır ve "N dk önce" yazar; sıfırlanan pencere düşer. `agy` alt ajanı bitince (Antigravity hook'u kuruluysa) kota bir kez daha okunur (ADR-0077)

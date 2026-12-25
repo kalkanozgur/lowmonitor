@@ -65,13 +65,12 @@ impl Provider {
         }
     }
 
-    /// 64×64 alfa maskesi (renksiz simge); Codex için henüz yok (baş harf çizilir).
-    // shortcut: Codex logosu gelene kadar baş harf çizilir
+    /// 64×64 alfa maskesi (renksiz simge).
     pub fn mask(self) -> Option<&'static [u8; 64 * 64]> {
         match self {
             Provider::Claude => Some(include_bytes!("claude.a8")),
             Provider::Gemini => Some(include_bytes!("antigravity.a8")),
-            _ => None,
+            Provider::Codex => Some(include_bytes!("chatgpt.a8")),
         }
     }
 }

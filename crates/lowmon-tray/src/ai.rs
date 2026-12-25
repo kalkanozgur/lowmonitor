@@ -41,6 +41,8 @@ pub const ID_HOOK_SET: usize = lowmon_core::tray::cmd::HOOK_SET;
 pub const ID_HOOK_DEL: usize = lowmon_core::tray::cmd::HOOK_DEL;
 pub const ID_AG_HOOK_SET: usize = lowmon_core::tray::cmd::AG_HOOK_SET;
 pub const ID_AG_HOOK_DEL: usize = lowmon_core::tray::cmd::AG_HOOK_DEL;
+pub const ID_CODEX_HOOK_SET: usize = lowmon_core::tray::cmd::CODEX_HOOK_SET;
+pub const ID_CODEX_HOOK_DEL: usize = lowmon_core::tray::cmd::CODEX_HOOK_DEL;
 pub const ID_VIEW_SIDE: usize = lowmon_core::tray::cmd::VIEW_SIDE;
 pub const ID_VIEW_ROT: usize = lowmon_core::tray::cmd::VIEW_ROT;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
@@ -54,6 +56,9 @@ const BLOCK: usize = 1;
 const HOOK_MAGIC: usize = 0x4C4D_4831;
 /// Hook iletisi üst sınırı (kısa alanlar + plan adımları, ADR-0067: 20 × 120 bayt); büyüğü yok sayılır.
 const HOOK_MAX: u32 = 4096;
+
+/// Son çizilen animasyon: Claude rengi, Antigravity fazı, Codex rengi
+type BlinkKey = (Option<u32>, Option<u8>, Option<u32>);
 
 thread_local! {
     static AI: RefCell<Option<(Config, Running)>> = const { RefCell::new(None) };
@@ -91,7 +96,7 @@ thread_local! {
     /// Son tam `render`: (an ms, açık tema); arada kareler yalnız simgeyi boyar (`recolor`)
     static RENDERED: std::cell::Cell<(i64, bool)> = const { std::cell::Cell::new((0, false)) };
     /// Son çizilen yanıp sönme kademesi / dalga fazı: değişmeyen tikte çizim atlanır
-    static BLINK_LAST: std::cell::Cell<Option<(Option<u32>, Option<u8>)>> = const { std::cell::Cell::new(None) };
+    static BLINK_LAST: std::cell::Cell<Option<BlinkKey>> = const { std::cell::Cell::new(None) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)

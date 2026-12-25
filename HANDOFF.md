@@ -23,7 +23,7 @@
 - MQTT köprüsü, `wss://`, 64'ten çok çekirdek, kod imzalama: spek §15
 
 ## Yapılacaklar
-- [ ] ADR-0078'i ekranda dene (dev hook kurulu olmalı: menüden Antigravity hook'larını yeniden kur): alt ajan bitince balon yok, üst balon alttakini izliyor
+- [ ] ADR-0079'u dene: Codex hook'larını kur, Codex'te güven ver, balon + simge nabzı + kısa satırlar
 - [ ] ADR-0077'yi ekranda dene: Antigravity ve `agy` kapalıyken soluk son değer; `agy -p` bitince yenilenme
 - [ ] OpenCode token / model verisi AI sekmesine (`opencode db --format json`)
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği (ikinci monitör, gizlenen taskbar), arayüzden port değiştirme, kurulumu iptal, USB "Güvenle kaldır", Esc, açık tema, GitHub'dan güncelleme
