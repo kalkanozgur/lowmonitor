@@ -2,8 +2,9 @@
 //! `%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl` içindeki son
 //! `event_msg` / `token_count` satırının `rate_limits.primary|secondary` nesneleri okunur
 //! (`used_percent`, `window_minutes`, `resets_at` Unix s).
-//! Eşleme pencere süresine göredir (ücretsiz planda `primary` 30 günlük, `secondary` yok):
-//! ≤ 12 sa → `S` (`five_hour`), ≥ 1 gün → `W` (`seven_day`). Süresi dolmuş pencere (`resets_at` geçmiş) atlanır.
+//! İki pencere varsa `primary` → `S` (`five_hour`), `secondary` → `W` (`seven_day`): ücretsiz planda ikisi de
+//! günlük olabiliyor (1439 / 1440 dk, 2026-12-25). Tek pencere süresine göre: ≤ 12 sa → `S`, uzunu → `W`.
+//! Süresi dolmuş pencere (`resets_at` geçmiş) atlanır.
 //! shortcut: belgesiz dosya biçimi; alan adı değişirse "veri yok" (gri) olur, hata vermez.
 use crate::{
     State,
@@ -20,9 +21,8 @@ use std::{
 const TAIL: u64 = 256 * 1024;
 /// Bakılan en yeni dosya sayısı (yeni gün klasörü boşsa / `rate_limits: null` ise geriye gider)
 const MAX_FILES: usize = 3;
-/// `S` penceresi üst sınırı (dk) ve `W` alt sınırı (dk)
+/// Tek pencereli planda `S` üst sınırı (dk)
 const SHORT_MAX_MIN: i64 = 12 * 60;
-const LONG_MIN_MIN: i64 = 24 * 60;
 /// Son kayıt bundan eskiyse (sn) Codex "etkin değil" sayılır → gri
 const ACTIVE_SEC: i64 = 600;
 
@@ -49,6 +49,7 @@ pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
     }
     let rl = p.get("rate_limits").filter(|r| r.is_object())?;
     let mut s = Snapshot::default();
+    let pair = rl.get("secondary").is_some_and(|w| w.is_object());
     for key in ["primary", "secondary"] {
         let Some(w) = rl.get(key).filter(|w| w.is_object()) else {
             continue;
@@ -67,10 +68,15 @@ pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
             utilization: used.clamp(0.0, 100.0),
             resets_at: resets,
         };
-        if mins <= SHORT_MAX_MIN {
-            s.five_hour.get_or_insert(win);
-        } else if mins >= LONG_MIN_MIN {
-            s.seven_day.get_or_insert(win);
+        let short = if pair {
+            key == "primary"
+        } else {
+            mins <= SHORT_MAX_MIN
+        };
+        if short {
+            s.five_hour = Some(win);
+        } else {
+            s.seven_day = Some(win);
         }
     }
     Some(s)
@@ -190,6 +196,17 @@ mod tests {
         assert_eq!(s.five_hour, None);
         let w = s.seven_day.unwrap();
         assert_eq!((w.utilization, w.resets_at), (1.0, Some(1_798_730_154)));
+    }
+
+    #[test]
+    fn two_daily_windows_fill_both() {
+        // gerçek biçim (2026-12-25, ücretsiz plan): iki günlük pencere
+        let l = line(
+            r#"{"primary":{"used_percent":8.0,"window_minutes":1439,"resets_at":1798003600},"secondary":{"used_percent":51.0,"window_minutes":1440,"resets_at":1798003660}}"#,
+        );
+        let s = parse_line(&l, NOW).unwrap();
+        assert_eq!(s.five_hour.unwrap().utilization, 8.0);
+        assert_eq!(s.seven_day.unwrap().utilization, 51.0);
     }
 
     #[test]

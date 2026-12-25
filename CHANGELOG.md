@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Düzeltildi
+- Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
 ### Değişti
 - Claude Code'un alt ajan / konsey olarak çalıştırdığı `agy` bitince yeşil "Bitti" balonu kalmaz; hata balonu kalır (ADR-0078)
 - Üstteki balon alttaki "çalışıyor" balonu küçülünce ya da kapanınca geri iner; imleç üstündeyken yerinde kalır (ADR-0078)
