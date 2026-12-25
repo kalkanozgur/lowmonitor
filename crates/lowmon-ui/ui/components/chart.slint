@@ -30,6 +30,7 @@ export component Chart inherits Rectangle {
     in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
     in property <string> tip-text; // `track` kutucuğu (metin Rust'ta hazır)
     callback clicked();
+    callback clicked-at(float); // tıklanan x oranı
     // Boyut yerleşimden; çizilen görüntünün boyutu geri beslenmesin (kartlar eşit kalsın)
     preferred-width: 0px;
     preferred-height: 0px;
@@ -50,7 +51,10 @@ export component Chart inherits Rectangle {
         font-size: 11px;
     }
     ta := TouchArea {
-        clicked => { root.clicked(); }
+        clicked => {
+            root.clicked();
+            root.clicked-at(clamp(self.mouse-x / max(1px, root.width), 0, 1));
+        }
         changed mouse-x => {
             if root.track && self.has-hover {
                 Charts.cursor-moved(root.slot, clamp(self.mouse-x / max(1px, root.width), 0, 1));

@@ -63,7 +63,14 @@ pub fn render(slot: &Slot, style: &Style) -> Image {
         if let Some(r) = tiny_skia::Rect::from_xywh(a, top, (b - a).max(1.0), bot - top) {
             pm.fill_rect(
                 r,
-                &paint(style.bars[color.min(3)]),
+                &paint({
+                    // 4 ve üstü = aynı rengin soluğu (seçili olmayan sütun)
+                    let mut c = style.bars[color % 4];
+                    if color >= 4 {
+                        c[3] /= 4;
+                    }
+                    c
+                }),
                 Transform::identity(),
                 None,
             );

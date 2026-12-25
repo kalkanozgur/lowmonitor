@@ -10,12 +10,12 @@ import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
 import { HistoryPage, Hist } from "pages/history.slint";
 import { ProcessesPage, Procs, ProcRow, ProcDetail } from "pages/processes.slint";
-import { AiPage, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow } from "pages/ai.slint";
+import { AiPage, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight } from "pages/ai.slint";
 import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.slint";
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
+export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
 
 export component MainWindow inherits Window {
     // Tek örnek: ikinci kopya bu başlıkla pencereyi bulup öne getirir.
