@@ -9,6 +9,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- ChatGPT simgesi Codex etkinliğinde beyaz kalıyordu; artık çalışırken sarı yanıp söner, beklerken turuncu, bitince yeşil
 - Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
 ### Değişti
 - Taskbar AI satırları kısaldı: `S %8 · 4s16dk` yerine `%8 · 4s` (ADR-0079)
