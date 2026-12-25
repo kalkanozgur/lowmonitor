@@ -273,6 +273,36 @@ pub(super) fn draw(
                 }
             }
         }
+        // Sayaçlar (ADR-0082): simgenin üstünde üç sabit yuva, blok genişlemez
+        if let Some(ic) = grid.icon.filter(|i| i.counts.iter().any(|&(n, _)| n > 0)) {
+            let mut bitmap: *mut GpBitmap = null_mut();
+            GdipCreateBitmapFromScan0(w, h, w * 4, PARGB, bits.cast(), &mut bitmap);
+            let bitmap = Gp(bitmap.cast::<GpImage>(), GdipDisposeImage);
+            let mut g = null_mut();
+            GdipGetImageGraphicsContext(bitmap.0, &mut g);
+            let g = Gp(g, GdipDeleteGraphics);
+            GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
+            let mut small = null_mut();
+            GdipCreateFont(fam, px * 0.75, FontStyleBold, UnitPixel, &mut small);
+            let small = Gp(small, GdipDeleteFont);
+            GdipSetStringFormatAlign(fmt.0, StringAlignmentCenter);
+            let slot = (isz + igap) as f32 / 3.0;
+            let high = px;
+            let y = ((h - isz) as f32 / 2.0 - high + 2.0).max(0.0);
+            for (k, &(n, rgb)) in ic.counts.iter().enumerate().filter(|(_, c)| c.0 > 0) {
+                let mut brush: *mut GpSolidFill = null_mut();
+                GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);
+                let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
+                let t = [u16::from(b'0' + n.min(9))];
+                let rect = RectF {
+                    X: ix as f32 + slot * k as f32 - slot,
+                    Y: y,
+                    Width: slot * 3.0,
+                    Height: high,
+                };
+                GdipDrawString(g.0, t.as_ptr(), 1, small.0, &rect, fmt.0, brush.0);
+            }
+        }
         // Hesap rozeti (ADR-0059): maske DIB'e doğrudan yazıldığından üstüne ayrı GDI+ geçişiyle
         if let Some((badge, rgb)) = grid.icon.and_then(|i| Some((i.badge?, i.rgb))) {
             let mut bitmap: *mut GpBitmap = null_mut();
