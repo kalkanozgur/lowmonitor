@@ -1,21 +1,30 @@
-﻿# LowMonitor uygulama simgesi (ADR-0050): koyu zemin üzerinde tray simgesinin çift çubuğu.
-# Sol çubuk beyaz (daha boş), sağ çubuk turuncu (daha dolu), gri iz. Çıktı: assets\lowmonitor.ico (PNG girdili).
+﻿# LowMonitor uygulama simgesi (ADR-0050, ADR-0086): koyu zemin üzerinde tepsi simgesinin bölmeli çubukları.
+# Solda CPU (beyaz), sağda ortadan yarık RAM (turuncu), ortada AI moru. Çıktı: assets\lowmonitor.ico (PNG girdili).
 # Kullanım (repo kökünden): powershell -NoProfile -File scripts\make-icon.ps1 [-Preview]
 param([switch]$Preview)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
-$bg     = [System.Drawing.ColorTranslator]::FromHtml('#1C1C1C')   # arayüz yüzeyi
-$track  = [System.Drawing.Color]::FromArgb(97, 0x8A, 0x8A, 0x8A)  # soluk, %38 (tray izi)
-$white  = [System.Drawing.ColorTranslator]::FromHtml('#E6E6E6')   # arayüz metni / tray normal
-$orange = [System.Drawing.ColorTranslator]::FromHtml('#F0A030')   # tray uyarı
+function Get-Color([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
+$bg     = Get-Color '#1C1C1C'                                     # arayüz yüzeyi
+$track  = [System.Drawing.Color]::FromArgb(56, 0xF4, 0xF4, 0xF4)  # boş bölme
+$white  = Get-Color '#F4F4F4'
+$orange = Get-Color '#FF8A1F'
+$violet = Get-Color '#C77DFF'
 $sizes  = 16, 20, 24, 32, 40, 48, 64, 256
+
+function Add-Rect($g, $color, $x, $y, $w, $h) {
+    if ($w -le 0 -or $h -le 0) { return }
+    $brush = New-Object System.Drawing.SolidBrush $color
+    $g.FillRectangle($brush, [int]$x, [int]$y, [int]$w, [int]$h)
+    $brush.Dispose()
+}
 
 function New-IconPng([int]$s) {
     $bmp = New-Object System.Drawing.Bitmap $s, $s, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.Clear([System.Drawing.Color]::Transparent)
-    # Zemin: yuvarlak köşe (kenar yumuşatmalı); çubuklar piksel hizalı (küçük boyutta keskin kalsın)
+    # Zemin: yuvarlak köşe (kenar yumuşatmalı); bölmeler piksel hizalı (küçük boyutta keskin kalsın)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $r = [Math]::Max(2, [Math]::Round($s * 0.2)); $d = 2 * $r
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -24,13 +33,43 @@ function New-IconPng([int]$s) {
     $p.CloseFigure()
     $g.FillPath((New-Object System.Drawing.SolidBrush $bg), $p)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::None
-    $w = [Math]::Max(2, [Math]::Round($s * 0.25)); $gap = [Math]::Max(1, [Math]::Round($s * 0.10))
-    $x0 = [Math]::Floor(($s - (2 * $w + $gap)) / 2)
-    $top = [Math]::Round($s * 0.15); $h = $s - 2 * $top
-    foreach ($bar in @(@($x0, 0.45, $white), @(($x0 + $w + $gap), 0.80, $orange))) {
-        $x = $bar[0]; $fill = [Math]::Max(1, [Math]::Round($h * $bar[1]))
-        $g.FillRectangle((New-Object System.Drawing.SolidBrush $track), $x, $top, $w, $h)
-        $g.FillRectangle((New-Object System.Drawing.SolidBrush $bar[2]), $x, $top + $h - $fill, $w, $fill)
+
+    $pad = if ($s -le 24) { 2 } else { [Math]::Round($s * 0.15) }
+    $c = $s - 2 * $pad
+    $gap = [Math]::Max(1, [Math]::Round($c / 16))
+    $cellH = [Math]::Floor(($c - 3 * $gap) / 4)
+    $height = 4 * $cellH + 3 * $gap
+    $top = [Math]::Floor(($s - $height) / 2)
+    $barW = [Math]::Floor($c * 6 / 16)
+    $left = $pad; $right = $s - $pad - $barW
+    $slit = [Math]::Max(1, [Math]::Round($barW / 3))
+    $half = [Math]::Floor(($barW - $slit) / 2)
+
+    # Doluluk (bölme sayısı): CPU 2,4 · RAM 3,3
+    foreach ($bar in @(@($left, 2.4, $white, $false), @($right, 3.3, $orange, $true))) {
+        $x = $bar[0]
+        # [x, genişlik] listesi; RAM iki parça (yarık)
+        $parts = New-Object System.Collections.ArrayList
+        if ($bar[3]) {
+            [void]$parts.Add(@($x, $half)); [void]$parts.Add(@(($x + $barW - $half), $half))
+        }
+        else { [void]$parts.Add(@($x, $barW)) }
+        for ($k = 0; $k -lt 4; $k++) {
+            $y = $top + $height - ($k + 1) * $cellH - $k * $gap
+            $f = [Math]::Min(1.0, [Math]::Max(0.0, $bar[1] - $k))
+            $fh = [Math]::Round($cellH * $f)
+            foreach ($part in $parts) {
+                Add-Rect $g $track $part[0] $y $part[1] ($cellH - $fh)
+                Add-Rect $g $bar[2] $part[0] ($y + $cellH - $fh) $part[1] $fh
+            }
+        }
+    }
+    # AI çizgisi (16 px'te boşluk dar kalır: yalnız 20 px ve üstü)
+    $mid = $right - ($left + $barW)
+    if ($s -ge 20) {
+        $lw = [Math]::Max(1, [Math]::Round($mid / 3))
+        if (($mid - $lw) % 2) { $lw++ }
+        Add-Rect $g $violet ($left + $barW + ($mid - $lw) / 2) $top $lw $height
     }
     $g.Dispose()
     $ms = New-Object System.IO.MemoryStream
@@ -72,6 +111,6 @@ if ($Preview) {
         $z = [Math]::Min(4, [Math]::Floor(256 / $sizes[$i])); $g.DrawImage($img, $x, 10, $sizes[$i] * $z, $sizes[$i] * $z)
         $x += $sizes[$i] * $z + 12
     }
-    $prev.Save((Join-Path $env:TEMP 'lowmonitor-icon-preview.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-    Write-Host (Join-Path $env:TEMP 'lowmonitor-icon-preview.png')
+    $prev.Save((Join-Path $root 'target\icon-preview.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    Write-Host (Join-Path $root 'target\icon-preview.png')
 }
