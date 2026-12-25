@@ -15,9 +15,9 @@ use crate::json::{self, Span, num_member, str_member};
 use lowmon_core::time::civil;
 use std::collections::HashMap;
 
-const CACHE_READ_WEIGHT: f64 = 0.1;
-const CACHE_WRITE_WEIGHT: f64 = 2.0;
-const OUTPUT_WEIGHT: f64 = 5.0;
+pub(crate) const CACHE_READ_WEIGHT: f64 = 0.1;
+pub(crate) const CACHE_WRITE_WEIGHT: f64 = 2.0;
+pub(crate) const OUTPUT_WEIGHT: f64 = 5.0;
 const IMAGE_TOKENS: f64 = 800.0;
 const BYTES_PER_TOKEN: f64 = 4.0;
 
@@ -168,6 +168,11 @@ pub struct Spend {
     pub at: i64,
     pub model: String,
     pub effective: f64,
+    /// Ham sayaçlar (ADR-0084); eski özetlerde 0
+    pub input: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+    pub output: f64,
 }
 
 pub const BUCKET_SEC: i64 = 600;
@@ -183,7 +188,13 @@ pub fn merge_spend<'a>(parts: impl IntoIterator<Item = &'a Spend>) -> Vec<Spend>
 fn add_spend<'a>(out: &mut Vec<Spend>, parts: impl IntoIterator<Item = &'a Spend>) {
     for p in parts {
         match out.iter_mut().find(|o| o.at == p.at && o.model == p.model) {
-            Some(o) => o.effective += p.effective,
+            Some(o) => {
+                o.effective += p.effective;
+                o.input += p.input;
+                o.cache_read += p.cache_read;
+                o.cache_write += p.cache_write;
+                o.output += p.output;
+            }
             None => out.push(p.clone()),
         }
     }
@@ -467,6 +478,10 @@ impl Analyzer {
                 at: ts - ts.rem_euclid(BUCKET_SEC),
                 model: p.model.clone(),
                 effective: eff_in + eff_out,
+                input: p.input,
+                cache_read: p.cache_read,
+                cache_write: p.cache_write,
+                output: p.output,
             };
             add_spend(&mut self.meta.spend, [&s]);
         }
@@ -554,11 +569,22 @@ pub fn to_summary_json(r: &Session) -> String {
             )
         })
         .collect();
-    // [kova, "model", efektif]
+    // [kova, "model", efektif, girdi, okuma, yazma, çıktı]
     let spend: Vec<String> = r
         .spend
         .iter()
-        .map(|b| format!("[{},{},{:.0}]", b.at, json::quote(&b.model), b.effective))
+        .map(|b| {
+            format!(
+                "[{},{},{:.0},{:.0},{:.0},{:.0},{:.0}]",
+                b.at,
+                json::quote(&b.model),
+                b.effective,
+                b.input,
+                b.cache_read,
+                b.cache_write,
+                b.output
+            )
+        })
         .collect();
     format!(
         "{{\"session\":{},\"proje\":{},\"baslangic\":{},\"bitis\":{},\"istek_sayisi\":{},\"toplam_efektif\":{:.1},\"gruplar\":[{}],\"modeller\":[{}],\"harcama\":[{}]}}",
@@ -616,19 +642,21 @@ pub fn parse_summary_json(doc: &[u8]) -> Option<Session> {
                 json::elements(doc, arr)
                     .filter_map(|b| {
                         let v: Vec<Span> = json::elements(doc, b).collect();
-                        let [at, model, eff] = v.as_slice() else {
+                        let [at, model, eff, rest @ ..] = v.as_slice() else {
                             return None;
                         };
+                        let num = |s: &Span| -> Option<f64> {
+                            std::str::from_utf8(&doc[s.begin..s.end]).ok()?.parse().ok()
+                        };
+                        let part = |i: usize| rest.get(i).and_then(num).unwrap_or(0.0);
                         Some(Spend {
-                            at: std::str::from_utf8(&doc[at.begin..at.end])
-                                .ok()?
-                                .parse()
-                                .ok()?,
+                            at: num(at)? as i64,
                             model: json::as_string(doc, *model)?,
-                            effective: std::str::from_utf8(&doc[eff.begin..eff.end])
-                                .ok()?
-                                .parse()
-                                .ok()?,
+                            effective: num(eff)?,
+                            input: part(0),
+                            cache_read: part(1),
+                            cache_write: part(2),
+                            output: part(3),
                         })
                     })
                     .collect()

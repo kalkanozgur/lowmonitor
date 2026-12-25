@@ -46,6 +46,12 @@ fn restyle(ui: &MainWindow) {
             rgba(t.get_series1()),
             rgba(t.get_series2()),
         ],
+        bars: [
+            rgba(t.get_p0()),
+            rgba(t.get_p1()),
+            rgba(t.get_p2()),
+            rgba(t.get_p3()),
+        ],
     };
     CHARTS.with_borrow_mut(|(_, s)| *s = style);
 }

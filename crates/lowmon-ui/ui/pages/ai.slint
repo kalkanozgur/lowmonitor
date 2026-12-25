@@ -1,5 +1,5 @@
-// AI sekmesi (ADR-0054): token harcaması (bugün / hafta / hız), zamana göre yığılmış sütun (tiny-skia, yuva 13), model başına token,
-// araç grubu dökümü, proje özeti (tıkla → oturumlar süzülür). Veri dosyalardan (sekme açılınca / Yenile), timer yok.
+// AI panosu (ADR-0084): tek sayfa; sağlayıcı bir süzgeç. Kotalar, yığılmış harcama grafiği, proje / model
+// sıralaması, gün × saat ısı haritası, oturumlar. Veri dosyalardan (sekme açılınca / Yenile), timer yok.
 import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Lang } from "../lang.slint";
@@ -7,68 +7,41 @@ import { Chart } from "../components/chart.slint";
 import { Chip, IconButton } from "../components/controls.slint";
 
 export struct AiStat { label: string, value: string, note: string }
-export struct QuotaRow { name: string, detail: string, session: string, week: string, fill: float, level: int }
-export struct ModelRow { name: string, requests: string, tokens: string, detail: string, fill: float }
+// pct < 0 = o pencere yok
+export struct QuotaCard { name: string, color: int, s-pct: float, s-text: string, s-level: int, w-pct: float, w-text: string, w-level: int, note: string }
+// parts: sağlayıcı başına dolgu payı (yığılmış çubuk)
+export struct RankRow { name: string, value: string, note: string, parts: [float], selected: bool }
+export struct LegendItem { name: string, color: int }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
-export struct ProjRow { name: string, sessions: string, requests: string, tokens: string, pct: string, fill: float, selected: bool }
 // Hesap seçici (ADR-0059): label = giriş adı (anahtar; "?" = eşlemesiz eski oturumlar), name = görünen ad
 export struct AcctChip { label: string, name: string }
-export struct SessRow { end: string, project: string, requests: string, tokens: string, top: string }
+export struct SessRow { end: string, project: string, model: string, color: int, tokens: string }
 
 export global Ai {
     in property <[AiStat]> stats;
-    in property <[string]> legend; // grafik serileri (model adları)
+    in property <[QuotaCard]> quotas;
+    in property <[LegendItem]> legend;
     in property <string> scale; // grafik üst sınırı
-    in-out property <int> view: 2; // 0 Son oturum, 1 Bugün, 2 Bu hafta
-    in property <string> status;
-    in property <string> sub;
-    in property <string> total; // görünümdeki toplam ham token
-    in property <[ModelRow]> models;
-    in property <[GroupRow]> groups;
-    in property <[ProjRow]> projects;
+    in property <string> bin; // sütun genişliği metni
+    in property <[RankRow]> projects;
+    in property <[RankRow]> models;
     in property <[SessRow]> sessions;
+    in property <[GroupRow]> groups; // yalnız Claude süzgecinde
+    in property <[float]> heat; // 7 gün (Pzt önce) × 24 saat, 0..1
+    in property <[string]> heat-tips;
+    in property <string> status;
+    in-out property <int> provider: 0; // 0 = tümü, 1.. = Claude, Codex, Antigravity, OpenCode
+    in-out property <int> range: 1; // 0 = 24 sa, 1 = 7 gün, 2 = 30 gün
     in-out property <string> project; // "" = tümü
-    in property <[AcctChip]> accounts; // hesap seçici (ADR-0059); boş = gizli
+    in property <[AcctChip]> accounts; // boş = gizli
     in-out property <string> account; // seçili label; "" = tümü
-    in-out property <int> provider: 0; // 0 = Claude, 1 = Antigravity, 2 = Codex
-    in property <[AiStat]> ag-stats;
-    in property <string> ag-note;
-    in property <[QuotaRow]> antigravity; // Antigravity model havuzları (yerel RPC / agy)
-    in property <string> codex-status;
-    in property <[QuotaRow]> codex;
     callback rename(string, string); // label, yeni ad ("" = giriş adına dön)
     callback report(bool); // true = dosyalardan yeniden kur
 }
 
-// Hesap sekmesi: seçiliyken vurgu zemini + alttaki vurgu çizgisi
-component AcctTab inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    in property <bool> dim;
-    callback clicked();
-    height: 34px;
-    min-width: t.preferred-width + 28px;
-    horizontal-stretch: 0;
-    border-radius: Theme.radius-small;
-    background: root.active ? Theme.subtle : ta.has-hover ? Theme.subtle.with-alpha(0.5) : transparent;
-    accessible-role: tab;
-    accessible-label: root.text;
-    ta := TouchArea { clicked => { root.clicked(); } }
-    t := Text {
-        text: root.text;
-        color: root.dim ? Theme.dim : Theme.text;
-        font-size: Theme.font-body;
-        font-weight: root.active ? 600 : 400;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    if root.active: Rectangle {
-        y: parent.height - 3px;
-        x: (parent.width - 20px) / 2;
-        width: 20px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: Theme.accent;
+global Pal {
+    pure public function pick(i: int) -> color {
+        return i == 0 ? Theme.p0 : i == 1 ? Theme.p1 : i == 2 ? Theme.p2 : Theme.p3;
     }
 }
 
@@ -80,7 +53,7 @@ component Card inherits Rectangle {
     border-width: 1px;
     border-color: Theme.stroke;
     VerticalLayout {
-        padding: 16px;
+        padding: 14px;
         spacing: 8px;
         HorizontalLayout {
             spacing: 8px;
@@ -91,356 +64,277 @@ component Card inherits Rectangle {
     }
 }
 
-component Bar inherits Rectangle {
-    in property <float> frac;
-    in property <brush> fill: Theme.accent;
-    height: 4px;
-    border-radius: 2px;
-    background: Theme.subtle;
+// Kota penceresi satırı: kısa ad, çubuk (seviye rengi), yüzde / sıfırlanma metni
+component Meter inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> pct;
+    in property <int> level;
+    in property <string> text;
+    in property <color> tint;
+    spacing: 6px;
+    height: 16px;
+    Text { text: root.label; color: Theme.dim; font-size: 11px; width: 14px; vertical-alignment: center; }
     Rectangle {
-        x: 0;
-        width: parent.width * clamp(root.frac, 0, 1);
-        border-radius: 2px;
-        background: root.fill;
+        horizontal-stretch: 1;
+        height: 6px;
+        y: (parent.height - 6px) / 2;
+        border-radius: 3px;
+        background: Theme.subtle;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.pct, 0, 1);
+            border-radius: 3px;
+            background: root.level == 2 ? Theme.critical : root.level == 1 ? Theme.caution : root.tint;
+        }
+    }
+    Text { text: root.text; color: Theme.text; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; min-width: 34px; }
+}
+
+component Quotas inherits Rectangle {
+    property <int> cols: self.width >= 640px ? max(1, min(4, Ai.quotas.length)) : 2;
+    property <int> lines: Ai.quotas.length == 0 ? 0 : floor((Ai.quotas.length - 1) / self.cols) + 1;
+    height: self.lines * 96px + max(0, self.lines - 1) * Theme.gap;
+    for q[i] in Ai.quotas: Rectangle {
+        x: mod(i, parent.cols) * (self.width + Theme.gap);
+        y: floor(i / parent.cols) * (96px + Theme.gap);
+        width: (parent.width - (parent.cols - 1) * Theme.gap) / parent.cols;
+        height: 96px;
+        background: Theme.surface;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(q.color); }
+                Text { text: q.name; color: Theme.text; font-size: Theme.font-body; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
+            }
+            if q.s-pct >= 0: Meter { label: "S"; pct: q.s-pct; level: q.s-level; text: q.s-text; tint: Pal.pick(q.color); }
+            if q.w-pct >= 0: Meter { label: "W"; pct: q.w-pct; level: q.w-level; text: q.w-text; tint: Pal.pick(q.color); }
+            Text { text: q.note; color: Theme.dim; font-size: 11px; overflow: elide; vertical-stretch: 1; vertical-alignment: bottom; }
+        }
     }
 }
 
-component Stat inherits Card {
-    in property <AiStat> st;
-    title: st.label;
-    horizontal-stretch: 1;
-    Text { text: root.st.value != "" ? root.st.value : "—"; color: Theme.text; font-size: 28px; font-weight: 600; }
-    Text { text: root.st.note; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+component Stats inherits Rectangle {
+    property <int> cols: self.width >= 640px ? 4 : 2;
+    height: (self.cols == 4 ? 1 : 2) * 78px + (self.cols == 4 ? 0 : Theme.gap);
+    for st[i] in Ai.stats: Rectangle {
+        x: mod(i, parent.cols) * (self.width + Theme.gap);
+        y: floor(i / parent.cols) * (78px + Theme.gap);
+        width: (parent.width - (parent.cols - 1) * Theme.gap) / parent.cols;
+        height: 78px;
+        background: Theme.surface;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        VerticalLayout {
+            padding: 10px;
+            Text { text: st.label; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+            Text { text: st.value != "" ? st.value : "—"; color: Theme.text; font-size: 22px; font-weight: 600; overflow: elide; }
+            Text { text: st.note; color: Theme.dim; font-size: 11px; overflow: elide; }
+        }
+    }
 }
 
-component Head inherits Text {
-    color: Theme.dim;
-    font-size: Theme.font-caption;
-    vertical-alignment: center;
+// Sıralama satırı: ad, değer, altında sağlayıcı renkli yığılmış çubuk
+component Rank inherits Rectangle {
+    in property <RankRow> item;
+    in property <bool> clickable;
+    callback clicked();
+    height: 34px;
+    border-radius: Theme.radius-small;
+    background: root.item.selected ? Theme.subtle : ta.has-hover && root.clickable ? Theme.surface-hover : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 3px;
+        padding-bottom: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.item.name; color: Theme.text; font-size: Theme.font-body; horizontal-stretch: 1; overflow: elide; }
+            Text { text: ta.has-hover && root.item.note != "" ? root.item.note : ""; color: Theme.dim; font-size: 11px; vertical-alignment: center; overflow: elide; }
+            Text { text: root.item.value; color: Theme.text; font-size: Theme.font-body; horizontal-alignment: right; }
+        }
+        Rectangle {
+            height: 5px;
+            border-radius: 2px;
+            background: Theme.subtle;
+            clip: true;
+            // Parçalar mutlak konumda (yerleşim genişliğe geri beslenmesin)
+            for part[i] in root.item.parts: Rectangle {
+                x: parent.width * ((i > 0 ? root.item.parts[0] : 0) + (i > 1 ? root.item.parts[1] : 0) + (i > 2 ? root.item.parts[2] : 0));
+                width: parent.width * clamp(part, 0, 1);
+                background: Pal.pick(i);
+            }
+        }
+    }
+}
+
+component Projects inherits Card {
+    title: Lang.t("Projeler", "Projects");
+    note: Ai.project != "" ? Lang.t("süzgeç açık · tekrar tıkla", "filtered · click again") : Lang.t("tıkla → süz", "click → filter");
+    for p in Ai.projects: Rank {
+        item: p;
+        clickable: true;
+        clicked => { Ai.project = p.selected ? "" : p.name; Ai.report(false); }
+    }
+    if Ai.projects.length == 0: Text { text: "—"; color: Theme.dim; }
+    Rectangle { vertical-stretch: 1; }
+}
+
+component Models inherits Card {
+    title: Lang.t("Modeller", "Models");
+    note: Lang.t("üzerine gel → ham sayaçlar", "hover → raw counters");
+    for m in Ai.models: Rank { item: m; }
+    if Ai.models.length == 0: Text { text: "—"; color: Theme.dim; }
+    Rectangle { vertical-stretch: 1; }
+}
+
+component Heatmap inherits Card {
+    property <int> over: -1;
+    title: Lang.t("Ne zaman? (son 30 gün)", "When? (last 30 days)");
+    note: self.over >= 0 && self.over < Ai.heat-tips.length ? Ai.heat-tips[self.over] : "";
+    grid := Rectangle {
+        property <length> label: 30px;
+        property <length> step-x: (self.width - self.label) / 24;
+        height: 7 * 15px + 14px;
+        for d[i] in [Lang.t("Pzt", "Mon"), Lang.t("Sal", "Tue"), Lang.t("Çar", "Wed"), Lang.t("Per", "Thu"), Lang.t("Cum", "Fri"), Lang.t("Cmt", "Sat"), Lang.t("Paz", "Sun")]: Text {
+            x: 0;
+            y: i * 15px;
+            height: 13px;
+            text: d;
+            color: Theme.dim;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        for v[i] in Ai.heat: Rectangle {
+            x: grid.label + mod(i, 24) * grid.step-x;
+            y: floor(i / 24) * 15px;
+            width: max(2px, grid.step-x - 2px);
+            height: 13px;
+            border-radius: 2px;
+            background: v <= 0 ? Theme.subtle : Theme.p0.with-alpha(0.18 + 0.82 * v);
+            TouchArea { changed has-hover => { root.over = self.has-hover ? i : -1; } }
+        }
+        for h in [0, 6, 12, 18]: Text {
+            x: grid.label + h * grid.step-x;
+            y: 7 * 15px;
+            text: h;
+            color: Theme.dim;
+            font-size: 10px;
+        }
+    }
 }
 
 export component AiPage inherits ScrollView {
     property <bool> editing;
+    property <bool> wide: self.width >= 640px;
     VerticalLayout {
-        spacing: 12px;
+        spacing: 10px;
         padding-right: 12px; // kaydırma çubuğu payı
-        // Sağlayıcı alt sekmeleri (Claude · Antigravity · Codex)
-        Rectangle {
-            height: 48px;
-            background: Theme.surface;
-            border-radius: Theme.radius;
-            border-width: 1px;
-            border-color: Theme.stroke;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 8px;
-                spacing: 6px;
-                Text { text: Lang.t("Sağlayıcı", "Provider"); color: Theme.dim; font-size: Theme.font-body; vertical-alignment: center; }
-                Rectangle { width: 6px; }
-                for name[i] in ["Claude", "Antigravity", "Codex"]: AcctTab {
-                    text: name;
-                    active: Ai.provider == i;
-                    clicked => { Ai.provider = i; Ai.report(false); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
-                    alignment: center;
-                    IconButton { icon: "\u{E72C}"; tip: Lang.t("Yenile", "Refresh"); clicked => { Ai.report(true); } }
-                }
-            }
-        }
-        if Ai.provider == 0: VerticalLayout {
-        spacing: 12px;
-        // Hesap seçici: birden çok Claude hesabının oturumu varken üstte, sekme gibi
-        if Ai.accounts.length > 0: Rectangle {
-            height: 48px;
-            background: Theme.surface;
-            border-radius: Theme.radius;
-            border-width: 1px;
-            border-color: Theme.stroke;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 8px;
-                spacing: 6px;
-                Text { text: Lang.t("Hesap", "Account"); color: Theme.dim; font-size: Theme.font-body; vertical-alignment: center; }
-                Rectangle { width: 6px; }
-                AcctTab {
-                    text: Lang.t("Tümü", "All");
-                    active: Ai.account == "";
-                    clicked => { Ai.account = ""; root.editing = false; Ai.report(false); }
-                }
-                for a in Ai.accounts: AcctTab {
-                    text: a.label == "?" ? Lang.t("Bilinmiyor", "Unknown") : a.name;
-                    dim: a.label == "?";
-                    active: Ai.account == a.label;
-                    clicked => { Ai.account = a.label; root.editing = false; Ai.report(false); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if root.editing: VerticalLayout {
-                    alignment: center;
-                    LineEdit {
-                        width: 160px;
-                        placeholder-text: Lang.t("Görünen ad (boş = giriş adı)", "Display name (empty = login name)");
-                        accepted(t) => { Ai.rename(Ai.account, t); root.editing = false; }
-                        init => { self.focus(); }
-                    }
-                }
-                if Ai.account != "" && Ai.account != "?": VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        icon: root.editing ? "\u{E711}" : "\u{E70F}";
-                        tip: root.editing ? Lang.t("Vazgeç", "Cancel") : Lang.t("Hesabı yeniden adlandır", "Rename account");
-                        clicked => { root.editing = !root.editing; }
-                    }
-                }
-            }
-        }
+        alignment: start;
+
+        // Süzgeçler
         HorizontalLayout {
-            spacing: Theme.gap;
-            for st in Ai.stats: Stat { st: st; }
-        }
-        HorizontalLayout {
-            spacing: Theme.gap;
-            for l[i] in [Lang.t("Son oturum", "Last session"), Lang.t("Bugün", "Today"), Lang.t("Bu hafta", "This week")]: Chip {
+            spacing: 6px;
+            for name[i] in [Lang.t("Tümü", "All"), "Claude", "Codex", root.wide ? "Antigravity" : "AG", root.wide ? "OpenCode" : "OC"]: Chip {
+                label: name;
+                active: Ai.provider == i;
+                clicked => { Ai.provider = i; Ai.project = ""; root.editing = false; Ai.report(false); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            for l[i] in [Lang.t("24 sa", "24 h"), Lang.t("7 g", "7 d"), Lang.t("30 g", "30 d")]: Chip {
                 label: l;
-                active: Ai.view == i;
-                clicked => {
-                    Ai.view = i;
-                    Ai.report(false);
-                }
-            }
-            Text {
-                text: Ai.status != "" ? Ai.status : Ai.sub;
-                color: Ai.status != "" ? Theme.warn : Theme.dim;
-                font-size: Theme.font-caption;
-                vertical-alignment: center;
-                horizontal-alignment: right;
-                horizontal-stretch: 1;
-                overflow: elide;
+                active: Ai.range == i;
+                clicked => { Ai.range = i; Ai.report(false); }
             }
             IconButton { icon: "\u{E72C}"; tip: Lang.t("Yenile", "Refresh"); clicked => { Ai.report(true); } }
         }
+        // Claude hesapları (ADR-0059)
+        if Ai.provider == 1 && Ai.accounts.length > 0: HorizontalLayout {
+            spacing: 6px;
+            Chip { label: Lang.t("Tüm hesaplar", "All accounts"); active: Ai.account == ""; clicked => { Ai.account = ""; root.editing = false; Ai.report(false); } }
+            for a in Ai.accounts: Chip {
+                label: a.label == "?" ? Lang.t("Bilinmiyor", "Unknown") : a.name;
+                active: Ai.account == a.label;
+                clicked => { Ai.account = a.label; root.editing = false; Ai.report(false); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.editing: LineEdit {
+                width: 180px;
+                placeholder-text: Lang.t("Görünen ad (boş = giriş adı)", "Display name (empty = login name)");
+                accepted(t) => { Ai.rename(Ai.account, t); root.editing = false; }
+                init => { self.focus(); }
+            }
+            if Ai.account != "" && Ai.account != "?": IconButton {
+                icon: root.editing ? "\u{E711}" : "\u{E70F}";
+                tip: root.editing ? Lang.t("Vazgeç", "Cancel") : Lang.t("Hesabı yeniden adlandır", "Rename account");
+                clicked => { root.editing = !root.editing; }
+            }
+        }
+        if Ai.status != "": Text { text: Ai.status; color: Theme.warn; font-size: Theme.font-caption; }
+
+        Quotas { }
+        Stats { }
         Card {
-            title: Lang.t("Token harcaması", "Token spend");
-            note: Lang.t("efektif token · ", "effective tokens · ") + (Ai.view == 0 ? Lang.t("10 dk sütun", "10 min bars") : Ai.view == 1 ? Lang.t("saatlik", "hourly") : Lang.t("günlük", "daily"));
+            title: Lang.t("Zaman içinde harcama", "Spend over time");
+            note: Lang.t("efektif token · ", "effective tokens · ") + Ai.bin;
             HorizontalLayout {
                 spacing: 12px;
                 alignment: start;
                 height: 16px;
-                for l[i] in Ai.legend: HorizontalLayout {
+                for l in Ai.legend: HorizontalLayout {
                     spacing: 6px;
-                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: i == 0 ? Theme.series0 : i == 1 ? Theme.series1 : Theme.series2; }
-                    Text { text: l; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
+                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(l.color); }
+                    Text { text: l.name; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
                 }
             }
-            Chart { slot: 11; kind: 20; scale: Ai.scale; height: 160px; }
+            Chart { slot: 11; kind: 20; scale: Ai.scale; height: 170px; }
         }
-        HorizontalLayout {
+        if root.wide: HorizontalLayout {
             spacing: Theme.gap;
-            Card {
-                title: Lang.t("Modeller", "Models");
-                note: Ai.total;
-                horizontal-stretch: 1;
-                for m in Ai.models: VerticalLayout {
-                    spacing: 3px;
-                    vertical-stretch: 0;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: m.name; color: Theme.text; font-size: Theme.font-body; horizontal-stretch: 1; overflow: elide; }
-                        Text { text: m.requests; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
-                        Text { text: m.tokens; color: Theme.text; font-size: Theme.font-body; width: 72px; horizontal-alignment: right; }
-                    }
-                    Bar { frac: m.fill; fill: Theme.series0; }
-                    Text { text: m.detail; color: Theme.dim; font-size: 11px; overflow: elide; }
+            Projects { horizontal-stretch: 1; preferred-width: 100px; }
+            Models { horizontal-stretch: 1; preferred-width: 100px; }
+        }
+        if !root.wide: Projects { }
+        if !root.wide: Models { }
+        Heatmap { }
+        if Ai.groups.length > 0: Card {
+            title: Lang.t("Claude bağlamını ne dolduruyor", "What fills Claude's context");
+            note: Lang.t("efektif token, oturum toplamları", "effective tokens, whole sessions");
+            for g in Ai.groups: HorizontalLayout {
+                spacing: 8px;
+                height: 20px;
+                Text { text: g.name; color: Theme.text; font-size: Theme.font-caption; width: 150px; overflow: elide; vertical-alignment: center; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 4px;
+                    y: (parent.height - 4px) / 2;
+                    border-radius: 2px;
+                    background: Theme.subtle;
+                    Rectangle { x: 0; width: parent.width * clamp(g.fill, 0, 1); border-radius: 2px; background: Theme.p0; }
                 }
-                if Ai.models.length == 0: Text { text: "—"; color: Theme.dim; }
-                Rectangle { vertical-stretch: 1; }
-            }
-            Card {
-                title: Lang.t("Araç grupları", "Tool groups");
-                note: Lang.t("efektif token", "effective tokens");
-                horizontal-stretch: 1;
-                for g in Ai.groups: HorizontalLayout {
-                    spacing: 8px;
-                    height: 22px;
-                    Text { text: g.name; color: g.active ? Theme.text : Theme.disabled; font-size: Theme.font-caption; width: 120px; overflow: elide; vertical-alignment: center; }
-                    Bar { frac: g.fill; fill: Theme.series1; horizontal-stretch: 1; y: (parent.height - 4px) / 2; }
-                    Text { text: g.pct; color: Theme.text; font-size: Theme.font-caption; width: 44px; horizontal-alignment: right; vertical-alignment: center; }
-                    Text { text: g.tokens; color: Theme.dim; font-size: Theme.font-caption; width: 56px; horizontal-alignment: right; vertical-alignment: center; }
-                }
-                Rectangle { vertical-stretch: 1; }
+                Text { text: g.pct; color: Theme.text; font-size: Theme.font-caption; width: 44px; horizontal-alignment: right; vertical-alignment: center; }
+                Text { text: g.tokens; color: Theme.dim; font-size: Theme.font-caption; width: 56px; horizontal-alignment: right; vertical-alignment: center; }
             }
         }
         Card {
-            title: Lang.t("Projeler", "Projects");
-            note: Ai.project != "" ? Lang.t("Süzgeç: ", "Filter: ") + Ai.project + Lang.t("  ·  kaldırmak için tekrar tıkla", "  ·  click again to clear") : Lang.t("Tıkla → oturumları süz", "Click → filter sessions");
-            HorizontalLayout {
-                spacing: 8px;
-                padding-left: 8px;
-                padding-right: 8px;
-                Head { text: Lang.t("Proje", "Project"); horizontal-stretch: 1; }
-                Head { text: Lang.t("Oturum", "Sess."); width: 52px; horizontal-alignment: right; }
-                Head { text: Lang.t("İstek", "Req."); width: 52px; horizontal-alignment: right; }
-                Head { text: Lang.t("Efektif", "Eff."); width: 64px; horizontal-alignment: right; }
-                Head { text: Lang.t("Pay", "Share"); width: 96px; horizontal-alignment: right; }
-            }
-            for p in Ai.projects: Rectangle {
-                height: 30px;
-                border-radius: Theme.radius-small;
-                background: p.selected ? Theme.subtle : pta.has-hover ? Theme.surface-hover : transparent;
-                pta := TouchArea {
-                    clicked => {
-                        Ai.project = p.selected ? "" : p.name;
-                        Ai.report(false);
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    Text { text: p.name; color: Theme.text; font-size: Theme.font-body; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
-                    Text { text: p.sessions; color: Theme.dim; font-size: Theme.font-caption; width: 52px; horizontal-alignment: right; vertical-alignment: center; }
-                    Text { text: p.requests; color: Theme.dim; font-size: Theme.font-caption; width: 52px; horizontal-alignment: right; vertical-alignment: center; }
-                    Text { text: p.tokens; color: Theme.text; font-size: Theme.font-body; width: 64px; horizontal-alignment: right; vertical-alignment: center; }
-                    HorizontalLayout {
-                        width: 96px;
-                        spacing: 6px;
-                        Bar { frac: p.fill; horizontal-stretch: 1; y: (parent.height - 4px) / 2; }
-                        Text { text: p.pct; color: Theme.dim; font-size: Theme.font-caption; width: 40px; horizontal-alignment: right; vertical-alignment: center; }
-                    }
-                }
-            }
-            if Ai.projects.length == 0: Text { text: "—"; color: Theme.dim; }
-        }
-        Card {
-            title: Lang.t("Oturumlar", "Sessions");
-            HorizontalLayout {
-                spacing: 8px;
-                padding-left: 8px;
-                padding-right: 8px;
-                Head { text: Lang.t("Bitiş", "Ended"); width: 84px; }
-                Head { text: Lang.t("Proje", "Project"); horizontal-stretch: 1; }
-                Head { text: Lang.t("İstek", "Req."); width: 52px; horizontal-alignment: right; }
-                Head { text: Lang.t("Efektif", "Eff."); width: 64px; horizontal-alignment: right; }
-                Head { text: Lang.t("En büyük grup", "Largest group"); width: 150px; }
-            }
+            title: Lang.t("En pahalı oturumlar", "Costliest sessions");
             for s in Ai.sessions: HorizontalLayout {
                 spacing: 8px;
-                padding-left: 8px;
-                padding-right: 8px;
-                height: 26px;
+                height: 24px;
+                Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(s.color); }
                 Text { text: s.end; color: Theme.dim; font-size: Theme.font-caption; width: 84px; vertical-alignment: center; }
                 Text { text: s.project; color: Theme.text; font-size: Theme.font-body; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
-                Text { text: s.requests; color: Theme.text; font-size: Theme.font-caption; width: 52px; horizontal-alignment: right; vertical-alignment: center; }
+                if root.wide: Text { text: s.model; color: Theme.dim; font-size: Theme.font-caption; width: 150px; overflow: elide; vertical-alignment: center; }
                 Text { text: s.tokens; color: Theme.text; font-size: Theme.font-caption; width: 64px; horizontal-alignment: right; vertical-alignment: center; }
-                Text { text: s.top; color: Theme.dim; font-size: Theme.font-caption; width: 150px; overflow: elide; vertical-alignment: center; }
             }
             if Ai.sessions.length == 0: Text { text: "—"; color: Theme.dim; }
-        }
-        }
-
-        // Antigravity alt sekmesi
-        if Ai.provider == 1: VerticalLayout {
-            spacing: 12px;
-            HorizontalLayout {
-                spacing: Theme.gap;
-                for st in Ai.ag-stats: Stat { st: st; }
-            }
-            Card {
-                title: Lang.t("Model havuzları", "Model pools");
-                note: Ai.ag-note;
-                if Ai.antigravity.length > 0: HorizontalLayout {
-                    spacing: 10px;
-                    Head { text: Lang.t("Havuz", "Pool"); width: 170px; }
-                    Rectangle { horizontal-stretch: 1; }
-                    Head { text: Lang.t("5 saatlik (S)", "5-hour (S)"); width: 120px; horizontal-alignment: right; }
-                    Head { text: Lang.t("Haftalık (W)", "Weekly (W)"); width: 120px; horizontal-alignment: right; }
-                }
-                for q in Ai.antigravity: HorizontalLayout {
-                    spacing: 10px;
-                    min-height: 36px;
-                    VerticalLayout {
-                        width: 170px;
-                        alignment: center;
-                        spacing: 1px;
-                        Text { text: q.name; color: Theme.text; font-size: Theme.font-body; overflow: elide; }
-                        if q.detail != "": Text { text: q.detail; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
-                    }
-                    Bar {
-                        frac: q.fill;
-                        fill: q.level == 2 ? Theme.critical : q.level == 1 ? Theme.caution : Theme.accent;
-                        horizontal-stretch: 1;
-                        y: (parent.height - 4px) / 2;
-                    }
-                    Text { text: q.session; color: Theme.dim; font-size: Theme.font-caption; width: 120px; horizontal-alignment: right; vertical-alignment: center; }
-                    Text { text: q.week; color: Theme.text; font-size: Theme.font-caption; width: 120px; horizontal-alignment: right; vertical-alignment: center; }
-                }
-                if Ai.antigravity.length == 0: Text {
-                    text: Lang.t(
-                        "Antigravity veya agy açık değil; kota yalnız istemci çalışırken yerel RPC / agy üzerinden okunur.",
-                        "Antigravity or agy is not running; quota is only read while a client is open via local RPC / agy."
-                    );
-                    color: Theme.dim;
-                    font-size: Theme.font-body;
-                    wrap: word-wrap;
-                }
-            }
-            Card {
-                title: Lang.t("Taskbar görünümü", "Taskbar visibility");
-                Text {
-                    text: Lang.t(
-                        "Gemini ve Claude / GPT havuzlarının taskbar blokları Ayarlar ▸ AI kullanımı ▸ Antigravity bölümünden ayrı ayrı açılıp kapatılabilir.",
-                        "Taskbar blocks for the Gemini and Claude / GPT pools can be toggled individually under Settings ▸ AI usage ▸ Antigravity."
-                    );
-                    color: Theme.dim;
-                    font-size: Theme.font-caption;
-                    wrap: word-wrap;
-                }
-            }
-        }
-
-        // Codex alt sekmesi
-        if Ai.provider == 2: VerticalLayout {
-            spacing: 12px;
-            Card {
-                title: "Codex";
-                note: Ai.codex-status;
-                if Ai.codex.length > 0: HorizontalLayout {
-                    spacing: 10px;
-                    Head { text: Lang.t("Kaynak", "Source"); width: 170px; }
-                    Rectangle { horizontal-stretch: 1; }
-                    Head { text: Lang.t("5 saatlik (S)", "5-hour (S)"); width: 120px; horizontal-alignment: right; }
-                    Head { text: Lang.t("Haftalık (W)", "Weekly (W)"); width: 120px; horizontal-alignment: right; }
-                }
-                for q in Ai.codex: HorizontalLayout {
-                    spacing: 10px;
-                    min-height: 36px;
-                    VerticalLayout {
-                        width: 170px;
-                        alignment: center;
-                        spacing: 1px;
-                        Text { text: q.name; color: Theme.text; font-size: Theme.font-body; overflow: elide; }
-                        if q.detail != "": Text { text: q.detail; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
-                    }
-                    Bar {
-                        frac: q.fill;
-                        fill: q.level == 2 ? Theme.critical : q.level == 1 ? Theme.caution : Theme.accent;
-                        horizontal-stretch: 1;
-                        y: (parent.height - 4px) / 2;
-                    }
-                    Text { text: q.session; color: Theme.dim; font-size: Theme.font-caption; width: 120px; horizontal-alignment: right; vertical-alignment: center; }
-                    Text { text: q.week; color: Theme.text; font-size: Theme.font-caption; width: 120px; horizontal-alignment: right; vertical-alignment: center; }
-                }
-                if Ai.codex.length == 0: Text {
-                    text: Lang.t(
-                        "Yerel Codex oturum kaydı (~/.codex/sessions) bulunamadı.",
-                        "No local Codex session logs (~/.codex/sessions) found."
-                    );
-                    color: Theme.dim;
-                    font-size: Theme.font-body;
-                    wrap: word-wrap;
-                }
-            }
         }
     }
 }

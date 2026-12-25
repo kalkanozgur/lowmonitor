@@ -102,7 +102,7 @@ fn cache_key(t: &Transcript) -> String {
     // v4: subagent dökümleri de anahtarda (ana döküm değişmeden büyürler); eski satırlar eşleşmez → bir kez
     // yeniden ayrıştırılır
     format!(
-        "v4|{}|{}|{}|{n}|{bytes}|{newest}",
+        "v5|{}|{}|{}|{n}|{bytes}|{newest}",
         t.path.display(),
         ms(t.mtime),
         t.size
@@ -256,6 +256,14 @@ fn load_summaries(dir: &Path, out: &mut Vec<Session>) {
     }
 }
 
+/// Önbellek satırındaki döküm yolu (JSON kaçışlı, tırnaksız).
+fn cached_path(line: &str) -> Option<&str> {
+    let start = line.find('|')? + 1;
+    let end = start + line[start..].find('|')?;
+    // anahtarın içindeki parça, tırnaksız kaçışlı hali
+    line.get(start..end)
+}
+
 /// Raporu kurar. Dosya okur (ilk seferde onlarca MB döküm): arayüz iş parçacığında çağrılmaz.
 pub fn build(p: &Paths, max_sessions: usize, now: i64) -> Data {
     let cache_file = p.data_dir.join("breakdown-cache.jsonl");
@@ -291,11 +299,33 @@ pub fn build(p: &Paths, max_sessions: usize, now: i64) -> Data {
         );
         d.sessions.push(s);
     }
+    // Liste kesildiyse (dar istek: Canlı bandı, telefon) geniş isteğin (AI panosu) kayıtları korunur
+    let truncated = d.sessions.len() >= max_sessions;
     tails.retain(|p, _| active.iter().any(|(f, dir)| p == f || p.starts_with(dir)));
     *TAILS.lock().unwrap_or_else(|e| e.into_inner()) = tails;
     // Önbellek yazılamazsa rapor yine çıkar; sonraki sefer yeniden ayrıştırılır. Yeni ayrıştırma yoksa
     // yazılmaz (Canlı bandı birkaç dakikada bir kurar); listeden düşen eski kayıtlar zararsız kalır.
-    if d.parsed > 0 || old.len() != d.sessions.len() {
+    if d.parsed > 0 || (!truncated && old.len() != d.sessions.len()) {
+        if truncated {
+            let seen: std::collections::HashSet<&str> =
+                cache.lines().filter_map(cached_path).collect();
+            let keep: String = old
+                .iter()
+                .filter(|(k, _)| {
+                    k.split('|')
+                        .nth(1)
+                        .is_some_and(|p| !seen.contains(json::quote(p).trim_matches('"')))
+                })
+                .map(|(k, r)| {
+                    format!(
+                        "{{\"k\":{},\"r\":{}}}\n",
+                        json::quote(k),
+                        to_summary_json(r)
+                    )
+                })
+                .collect();
+            cache.push_str(&keep);
+        }
         let _ =
             std::fs::create_dir_all(&p.data_dir).and_then(|()| std::fs::write(&cache_file, cache));
     }

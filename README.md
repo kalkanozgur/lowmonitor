@@ -20,7 +20,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 
 ## Features
 ### Desktop UI
-- Windows 11 style (system theme and accent colour); tabs: Live, Events, History, Processes, AI (Claude / Antigravity / Codex sub-tabs), Settings
+- Windows 11 style (system theme and accent colour); tabs: Live, History, Processes, AI, Settings; events behind the bell at the top right. The AI tab is one dashboard for Claude, Codex, Antigravity and OpenCode: quota cards, spend over time, projects, models, a day × hour heatmap and the costliest sessions (read from local files only)
 - `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size and last tab are remembered
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures); click a Live card to open it large in History
 - Processes: grouped table, details, two-step kill

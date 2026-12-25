@@ -12,6 +12,7 @@ pub mod creds;
 pub mod fetch;
 pub mod hooks;
 pub mod json;
+pub mod ledger;
 pub mod report;
 pub mod text;
 pub mod usage;

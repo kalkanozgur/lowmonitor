@@ -361,6 +361,7 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
         Event::Msg(S2C::Ai(a)) => {
             show_ai(ui, a.as_ref(), unix_now());
             LAST_AI.set(a);
+            aitab::refresh_quotas(ui);
         }
         // Top-5 Canlı'dan kalktı (ADR-0054); süreçler kendi sekmesinde
         Event::Msg(S2C::Top(_)) => {}

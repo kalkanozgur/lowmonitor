@@ -22,6 +22,8 @@ pub struct Style {
     /// Olay bandı (alarm aralığı) zemini.
     pub band: [u8; 4],
     pub series: [[u8; 4]; 3],
+    /// Sütun renkleri (AI panosu: sağlayıcı ya da token türü).
+    pub bars: [[u8; 4]; 4],
 }
 
 /// Bir grafik yuvası: son seriler + boyut (boyut değişince aynı veriyle yeniden çizilir).
@@ -61,7 +63,7 @@ pub fn render(slot: &Slot, style: &Style) -> Image {
         if let Some(r) = tiny_skia::Rect::from_xywh(a, top, (b - a).max(1.0), bot - top) {
             pm.fill_rect(
                 r,
-                &paint(style.series[color.min(2)]),
+                &paint(style.bars[color.min(3)]),
                 Transform::identity(),
                 None,
             );
@@ -156,6 +158,7 @@ mod tests {
             grid: [128, 128, 128, 40],
             band: [0, 0, 255, 255],
             series: [[255, 0, 0, 255]; 3],
+            bars: [[255, 0, 0, 255]; 4],
         };
         let slot = Slot {
             lines: vec![Line {
