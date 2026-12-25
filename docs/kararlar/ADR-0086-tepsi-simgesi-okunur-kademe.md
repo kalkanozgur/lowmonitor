@@ -1,6 +1,6 @@
 # ADR-0086: Tepsi simgesi "okunur kademe"
 
-- Durum: Taslak (gerçek görev çubuğunda gözle doğrulama bekliyor)
+- Durum: Kabul (kullanıcı görev çubuğunda onayladı, 2026-12-26)
 - Tarih: 2026-12-26
 
 ## Bağlam
