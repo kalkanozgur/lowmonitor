@@ -36,7 +36,7 @@ export struct TrayState {
     update: string, update-busy: bool, update-avail: bool, update-check: bool,
     no-phone: bool, no-ai: bool, // kurulumda seçilmedi (ADR-0058)
     phone: string, phone-listening: bool, lan: bool,
-    ai-status: string, ag-status: string, ai-hint: string, ai-side: bool,
+    ai-status: string, ag-status: string, ai-hint: string, ai-side: bool, ai-long: bool,
     prov-names: [string], providers: [bool],
     ai-key: bool, ai-hooks: bool, ag-hooks: bool,
     vol-status: string, vol-enabled: int, // -1 = ses modülü çalışmıyor
@@ -322,6 +322,12 @@ export component SettingsPage inherits Rectangle {
                                 title: Lang.t("Sağlayıcılar birlikte", "Providers together");
                                 Chip { label: Lang.t("Yan yana", "Side by side"); active: root.tray.ai-side; clicked => { if root.on { root.cmd(28); } } }
                                 Chip { label: Lang.t("Dönüşümlü", "Rotating"); active: !root.tray.ai-side; clicked => { if root.on { root.cmd(29); } } }
+                            }
+                            Row {
+                                title: Lang.t("Satır biçimi", "Line format");
+                                sub: Lang.t("Uzun: S/W etiketi ve ayrıntılı geri sayım", "Long: S/W labels and detailed countdown");
+                                Chip { label: Lang.t("Kısa", "Short"); active: !root.tray.ai-long; clicked => { if root.on && root.tray.ai-long { root.cmd(46); } } }
+                                Chip { label: Lang.t("Uzun", "Long"); active: root.tray.ai-long; clicked => { if root.on && !root.tray.ai-long { root.cmd(46); } } }
                             }
                             Row {
                                 title: Lang.t("Dönüşüm aralığı", "Rotate interval");

@@ -3,6 +3,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- Kurulum / güncellemeden sonraki ilk açılışta seçili sağlayıcıların hook'ları kendiliğinden kurulur; menüde sağlayıcı başına tek kutu (ADR-0080)
+- Uzun satır görünümü (`S %8 · 2s14dk`) menü ve Ayarlar'dan seçilebilir
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken yeşil nabız (ADR-0079)
 
 ### Düzeltildi

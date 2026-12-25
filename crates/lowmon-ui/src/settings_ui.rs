@@ -86,6 +86,7 @@ pub(super) fn tray_state(m: Option<&std::collections::HashMap<String, String>>) 
         ag_status: s("ag_status"),
         ai_hint: s("ai_hint"),
         ai_side: b("ai_view_side"),
+        ai_long: b("ai_long"),
         prov_names: ModelRc::new(VecModel::from(names)),
         providers: list("ai_providers"),
         ai_key: b("ai_key"),

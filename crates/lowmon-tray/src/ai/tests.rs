@@ -305,3 +305,11 @@ fn wave_phase_steps() {
     assert_eq!(wave_phase(2000), 0);
     assert_eq!(wave_phase(-250), 7);
 }
+
+#[test]
+fn hook_state_keeps_marker_and_opt_out() {
+    let (m, off) = super::hooks::parse_state("12 C:\\x\\lowmon-tray.exe\ncodex,gemini\n");
+    assert_eq!(m, "12 C:\\x\\lowmon-tray.exe");
+    assert_eq!(off, ["codex", "gemini"]);
+    assert_eq!(super::hooks::parse_state(""), (String::new(), Vec::new()));
+}

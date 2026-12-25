@@ -139,6 +139,7 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     let ag_hooks = std::fs::read_to_string(lowmon_ai::hooks::ag_config_path())
         .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
     out.push(("ag_hooks", u8::from(ag_hooks).to_string()));
+    out.push(("ai_long", u8::from(LONG.get()).to_string()));
 }
 
 /// Hesap başına durum satırı (ADR-0059): "work · S 12% · W 30%" ya da hata.
@@ -208,6 +209,9 @@ pub fn menu() -> HMENU {
             let f = MF_STRING | if on { MF_CHECKED } else { 0 };
             AppendMenuW(sub, f, id, crate::wide(t).as_ptr());
         }
+        let f = MF_STRING | if LONG.get() { MF_CHECKED } else { 0 };
+        let t = tr("Görünüm: uzun satırlar", "View: long lines");
+        AppendMenuW(sub, f, ID_VIEW_LONG, crate::wide(t).as_ptr());
         let provs = PROVIDERS.with_borrow(Vec::clone);
         for (i, p) in Provider::ALL.into_iter().enumerate() {
             let on = provs.contains(&p);
@@ -240,78 +244,36 @@ pub fn menu() -> HMENU {
             ID_KEY_DEL,
             crate::wide(tr("sessionKey'i sil", "Delete sessionKey")).as_ptr(),
         );
-        // ADR-0034: etkinlik balonu için Claude Code hook'ları
-        let on = claude_hooks_on();
+        // Etkinlik balonu hook'ları (ADR-0080): sağlayıcı başına bir kutu; işaretli = kurulu
         AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(
-            sub,
-            MF_STRING,
-            ID_HOOK_SET,
-            crate::wide(if on {
-                tr(
-                    "Claude Code hook'larını yeniden kur",
-                    "Reinstall Claude Code hooks",
-                )
-            } else {
-                tr("Claude Code hook'larını kur", "Install Claude Code hooks")
-            })
-            .as_ptr(),
-        );
-        AppendMenuW(
-            sub,
-            MF_STRING | if on { 0 } else { MF_GRAYED },
-            ID_HOOK_DEL,
-            crate::wide(tr(
-                "Claude Code hook'larını kaldır",
-                "Remove Claude Code hooks",
-            ))
-            .as_ptr(),
-        );
-        let ag_on = std::fs::read_to_string(lowmon_ai::hooks::ag_config_path())
-            .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
-        AppendMenuW(
-            sub,
-            MF_STRING,
-            ID_AG_HOOK_SET,
-            crate::wide(if ag_on {
-                tr(
-                    "Antigravity hook'larını yeniden kur",
-                    "Reinstall Antigravity hooks",
-                )
-            } else {
-                tr("Antigravity hook'larını kur", "Install Antigravity hooks")
-            })
-            .as_ptr(),
-        );
-        AppendMenuW(
-            sub,
-            MF_STRING | if ag_on { 0 } else { MF_GRAYED },
-            ID_AG_HOOK_DEL,
-            crate::wide(tr(
-                "Antigravity hook'larını kaldır",
-                "Remove Antigravity hooks",
-            ))
-            .as_ptr(),
-        );
-        let codex_on = std::fs::read_to_string(lowmon_ai::hooks::codex_config_path())
-            .is_ok_and(|t| lowmon_ai::hooks::installed(&t));
-        AppendMenuW(
-            sub,
-            MF_STRING,
-            ID_CODEX_HOOK_SET,
-            crate::wide(if codex_on {
-                tr("Codex hook'larını yeniden kur", "Reinstall Codex hooks")
-            } else {
-                tr("Codex hook'larını kur", "Install Codex hooks")
-            })
-            .as_ptr(),
-        );
-        AppendMenuW(
-            sub,
-            MF_STRING | if codex_on { 0 } else { MF_GRAYED },
-            ID_CODEX_HOOK_DEL,
-            crate::wide(tr("Codex hook'larını kaldır", "Remove Codex hooks")).as_ptr(),
-        );
+        let has = |p: std::path::PathBuf, f: fn(&str) -> bool| {
+            std::fs::read_to_string(p).is_ok_and(|t| f(&t))
+        };
+        for (on, set, del, name) in [
+            (claude_hooks_on(), ID_HOOK_SET, ID_HOOK_DEL, "Claude Code"),
+            (
+                has(
+                    lowmon_ai::hooks::codex_config_path(),
+                    lowmon_ai::hooks::installed,
+                ),
+                ID_CODEX_HOOK_SET,
+                ID_CODEX_HOOK_DEL,
+                "Codex",
+            ),
+            (
+                has(
+                    lowmon_ai::hooks::ag_config_path(),
+                    lowmon_ai::hooks::ag_installed,
+                ),
+                ID_AG_HOOK_SET,
+                ID_AG_HOOK_DEL,
+                "Antigravity",
+            ),
+        ] {
+            let f = MF_STRING | if on { MF_CHECKED } else { 0 };
+            let t = format!("{}: {name}", tr("Etkinlik balonu", "Activity bubble"));
+            AppendMenuW(sub, f, if on { del } else { set }, crate::wide(&t).as_ptr());
+        }
         sub
     }
 }

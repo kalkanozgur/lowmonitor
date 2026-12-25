@@ -230,6 +230,8 @@ pub struct Ai {
     pub bubble: bool,
     /// Balon yazı boyu (pt); yoksa ortak `font_pt` (issue #101: 32 px taskbar'da küçük kalıyordu)
     pub bubble_pt: Option<f32>,
+    /// Uzun satırlar: `S %8 · 2s14dk` (ADR-0080); varsayılan kısa `%8 · 2s`
+    pub long_lines: bool,
     /// Ayrıntılı balon: plan adımı + son araç, daktilo / kayan yazı (ADR-0067)
     pub bubble_verbose: bool,
     /// Alt ajan ayrıntı düzeyi (ADR-0068 Faz 1): `list` / `steps` / `count`
@@ -254,6 +256,7 @@ impl Default for Ai {
             monitor: None,
             bubble: true,
             bubble_pt: None,
+            long_lines: false,
             bubble_verbose: false,
             bubble_agents: BubbleAgents::List,
             bubble_transparency: BUBBLE_TRANSPARENCY,
