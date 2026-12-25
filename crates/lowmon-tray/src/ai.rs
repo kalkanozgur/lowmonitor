@@ -45,6 +45,7 @@ pub const ID_CODEX_HOOK_SET: usize = lowmon_core::tray::cmd::CODEX_HOOK_SET;
 pub const ID_CODEX_HOOK_DEL: usize = lowmon_core::tray::cmd::CODEX_HOOK_DEL;
 pub const ID_VIEW_SIDE: usize = lowmon_core::tray::cmd::VIEW_SIDE;
 pub const ID_VIEW_ROT: usize = lowmon_core::tray::cmd::VIEW_ROT;
+pub const ID_VIEW_LONG: usize = lowmon_core::tray::cmd::VIEW_LONG;
 /// Sağlayıcı onay kutuları: `ID_PROV + Provider::ALL` sırası (50..=52)
 pub const ID_PROV: usize = lowmon_core::tray::cmd::PROV;
 pub const ID_PROV_LAST: usize = ID_PROV + Provider::ALL.len() - 1;
@@ -97,6 +98,8 @@ thread_local! {
     static RENDERED: std::cell::Cell<(i64, bool)> = const { std::cell::Cell::new((0, false)) };
     /// Son çizilen yanıp sönme kademesi / dalga fazı: değişmeyen tikte çizim atlanır
     static BLINK_LAST: std::cell::Cell<Option<BlinkKey>> = const { std::cell::Cell::new(None) };
+    /// Taskbar satırları uzun biçimde mi (`[ai] long_lines`, ADR-0080)
+    static LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tray penceresi (balon zamanlayıcısı için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
@@ -165,9 +168,10 @@ pub fn start(hwnd: HWND) {
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
     VERBOSE.set(tb.ai.bubble_verbose);
+    LONG.set(tb.ai.long_lines);
     AG_POOLS.set((tb.ai.antigravity_gemini, tb.ai.antigravity_claude_gpt));
     OWNER.set(hwnd as usize);
-    upgrade_hooks();
+    sync_hooks(&tb.ai.providers);
     let sys = tb.sys;
     let mut providers = tb.ai.providers.clone();
     if providers.is_empty() {
@@ -505,6 +509,15 @@ pub fn set_view(hwnd: HWND, mode: AiMode) {
     set_cfg(hwnd, "mode", &format!("\"{v}\""));
 }
 
+/// Menü: kısa ↔ uzun satırlar.
+pub fn toggle_long(hwnd: HWND) {
+    set_cfg(
+        hwnd,
+        "long_lines",
+        if LONG.get() { "false" } else { "true" },
+    );
+}
+
 /// Menü: sağlayıcıyı aç/kapat (en az biri açık kalır).
 pub fn toggle_provider(hwnd: HWND, p: Provider) {
     let mut list = PROVIDERS.with_borrow(Vec::clone);
@@ -515,6 +528,7 @@ pub fn toggle_provider(hwnd: HWND, p: Provider) {
     } else {
         list.push(p);
         list.sort_by_key(|x| Provider::ALL.iter().position(|a| a == x));
+        provider_added(p);
     }
     let v: Vec<String> = list.iter().map(|p| format!("\"{}\"", p.key())).collect();
     set_cfg(hwnd, "providers", &format!("[{}]", v.join(", ")));

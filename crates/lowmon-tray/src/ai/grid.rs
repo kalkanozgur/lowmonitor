@@ -27,7 +27,7 @@ pub(super) fn provider_grid(
     let empty = Default::default();
     let s = st.snapshot.as_ref().unwrap_or(&empty);
     let stale = st.snapshot.is_none() || st.stale(now, cfg.refresh_sec);
-    let [t1, t2] = text::bar_lines(s, now, cfg.language);
+    let [t1, t2] = line_texts()(s, now, cfg.language);
     let (v1, v2) = usage::levels(s, now, &cfg.colors, stale);
     // Simge renksiz: canlıyken metin rengi; eski/veri yokken gri; kullanıcının düzeltebileceği giriş
     // hatasında turuncu (issue #101). Diğer hatalar gri kalır (ADR-0047 §5, Codex).
@@ -169,6 +169,16 @@ pub(super) fn account_grid(
 /// Veri okuyucusu olmayan sağlayıcı (Codex / Gemini, ADR-0047): gri `S —` / `W —`.
 fn placeholder_grid(p: Provider, cfg: &Config, now: i64, light: bool) -> Grid {
     let dim = color(Level::Dim, light);
-    let [t1, t2] = text::bar_lines(&Default::default(), now, cfg.language);
+    let [t1, t2] = line_texts()(&Default::default(), now, cfg.language);
     Grid::lines([Line { text: t1, rgb: dim }, Line { text: t2, rgb: dim }]).with_icon(p, dim)
+}
+
+type LineTexts = fn(&lowmon_ai::api::Snapshot, i64, lowmon_ai::text::Lang) -> [String; 2];
+
+fn line_texts() -> LineTexts {
+    if LONG.get() {
+        text::lines
+    } else {
+        text::bar_lines
+    }
 }

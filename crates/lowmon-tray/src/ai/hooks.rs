@@ -56,6 +56,9 @@ fn write_hooks(
             None => return Ok(false),
         }
     };
+    if out == text {
+        return Ok(false);
+    }
     let bak = path.with_extension("json.lowmon-backup");
     if !text.is_empty() && !bak.exists() {
         std::fs::write(&bak, &text).map_err(|e| e.to_string())?;
@@ -86,9 +89,96 @@ pub(super) fn claude_hooks_on() -> bool {
         .any(|p| std::fs::read_to_string(p).is_ok_and(|t| lowmon_ai::hooks::installed(&t)))
 }
 
-/// Açılışta: hook'lar kuruluysa ama eskiyse (ADR-0051 / ADR-0066 / ADR-0074) kendi girdilerimizi yeniler, sessiz.
-/// Girdimiz olmayan dosyaya dokunulmaz.
-pub(super) fn upgrade_hooks() {
+/// Otomatik kurulum durumu (ADR-0080): 1. satır son kurulum yapan exe'nin damgası, 2. satır kullanıcının
+/// menüden kaldırdıkları (virgüllü sağlayıcı anahtarı).
+fn state_path() -> std::path::PathBuf {
+    lowmon_ai::data_dir().join("hooks.tsv")
+}
+
+pub(super) fn parse_state(text: &str) -> (String, Vec<String>) {
+    let mut l = text.lines();
+    let marker = l.next().unwrap_or_default().to_owned();
+    let off = l.next().unwrap_or_default().split(',');
+    (
+        marker,
+        off.filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+    )
+}
+
+fn state() -> (String, Vec<String>) {
+    parse_state(&std::fs::read_to_string(state_path()).unwrap_or_default())
+}
+
+fn save_state(marker: &str, off: &[String]) {
+    let _ = std::fs::create_dir_all(lowmon_ai::data_dir());
+    let text = format!("{marker}\n{}\n", off.join(","));
+    if let Err(e) = lowmon_ai::win::write_atomic(&state_path(), text.as_bytes()) {
+        log(&format!("hooks.tsv yazılamadı: {e}"));
+    }
+}
+
+/// Exe yolu + değişme zamanı: kurulum, güncelleme ve dev/kurulu geçişi yeni damga verir.
+fn marker() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let t = exe.metadata().ok()?.modified().ok()?;
+    let secs = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(format!("{secs} {}", exe.display()))
+}
+
+fn target_of(p: Provider) -> HookTarget {
+    match p {
+        Provider::Claude => HookTarget::Claude,
+        Provider::Gemini => HookTarget::Antigravity,
+        Provider::Codex => HookTarget::Codex,
+    }
+}
+
+/// Ajan bu kullanıcıda var mı: olmayan ajan için ayar klasörü yaratılmaz.
+fn present(target: HookTarget) -> bool {
+    let dir = |p: std::path::PathBuf, up: usize| p.ancestors().nth(up).is_some_and(|d| d.is_dir());
+    match target {
+        HookTarget::Claude => files(target, false).into_iter().any(|p| dir(p, 1)),
+        HookTarget::Antigravity => dir(lowmon_ai::hooks::ag_config_path(), 2),
+        HookTarget::Codex => dir(lowmon_ai::hooks::codex_config_path(), 1),
+    }
+}
+
+/// Seçili (gösterilen, kaldırılmamış, kurulu) sağlayıcıların hook'larını yazar.
+fn install_selected(providers: &[Provider], off: &[String]) {
+    let mut codex = false;
+    for &p in providers {
+        let target = target_of(p);
+        if off.iter().any(|k| k == p.key()) || !present(target) {
+            continue;
+        }
+        let (changed, _) = write_all(target, true);
+        codex |= changed && p == Provider::Codex;
+    }
+    // Codex yeni / değişen hook'u kullanıcı güvenene kadar atlar; onayı biz veremeyiz
+    if codex {
+        *crate::BALLOON.lock().unwrap_or_else(|e| e.into_inner()) = Some((
+            true,
+            tr(
+                "Codex hook'ları kuruldu: Codex'te Settings > Hooks içinden onaylayın.",
+                "Codex hooks installed: trust them in Codex under Settings > Hooks.",
+            )
+            .into(),
+        ));
+    }
+}
+
+/// Açılışta (ADR-0080): yeni kurulan / güncellenen exe'nin ilk açılışında seçili hook'lar kurulur; sonraki
+/// açılışlarda yalnız kurulu ama eskiler yenilenir (ADR-0074).
+pub(super) fn sync_hooks(providers: &[Provider]) {
+    let (old, off) = state();
+    if let Some(now) = marker()
+        && now != old
+        && crate::autostart::installed("Claude")
+    {
+        install_selected(providers, &off);
+        save_state(&now, &off);
+        return;
+    }
     for (target, outdated) in [
         (
             HookTarget::Claude,
@@ -107,6 +197,11 @@ pub(super) fn upgrade_hooks() {
             }
         }
     }
+}
+
+/// Sağlayıcı menüden açılınca hook'u da kurulur (daha önce kaldırılmadıysa).
+pub(super) fn provider_added(p: Provider) {
+    install_selected(&[p], &state().1);
 }
 
 /// Dosyaların hepsine yazar (biri olmazsa sıradakine geçer): değişen dosya var mı, ilk hata.
@@ -146,6 +241,17 @@ pub fn remove_hooks() -> bool {
 
 fn install_hooks(hwnd: HWND, target: HookTarget, install: bool) {
     let (changed, err) = write_all(target, install);
+    // Menüden kaldırılan otomatik kurulmaz; yeniden işaretlenince listeden çıkar
+    let key = Provider::ALL
+        .into_iter()
+        .find(|&p| target_of(p) as u8 == target as u8)
+        .map_or("", Provider::key);
+    let (m, mut off) = state();
+    off.retain(|k| k != key);
+    if !install {
+        off.push(key.into());
+    }
+    save_state(&m, &off);
     let name = match target {
         HookTarget::Claude => "Claude Code",
         HookTarget::Antigravity => "Antigravity",
