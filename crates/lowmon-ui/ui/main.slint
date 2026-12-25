@@ -64,6 +64,9 @@ export component MainWindow inherits Window {
     // Tray durumu + menü komutları (ADR-0055)
     in property <TrayState> tray;
     callback tray-cmd(int);
+    in property <[int]> sys-order;
+    callback sys-swap(int, int);
+    callback sys-reset();
     in-out property <SvcForm> svc;
     in property <string> svc-status;
     in property <bool> svc-error;
@@ -228,6 +231,9 @@ export component MainWindow inherits Window {
             svc-save => { root.svc-save(); }
             elevate => { root.service-elevate(); }
             cmd(id) => { root.tray-cmd(id); }
+            sys-order: root.sys-order;
+            sys-swap(a, b) => { root.sys-swap(a, b); }
+            sys-reset => { root.sys-reset(); }
         }
 
         if root.tab == 1: EventsPage { connected: root.connected; vertical-stretch: 1; }

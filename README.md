@@ -41,6 +41,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 - Activity bubble above the meter (Claude Code & Antigravity hooks installed from the tray menu or Settings, for extra Claude sign-ins too): project, safe summary (Bash/`run_command` summary, file name), a `Claude.Input` alarm when Claude waits for you
 - State colours on the logo: Claude working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done/error bubbles stay until clicked
 - Session counters above each AI icon: working (yellow), waiting for you (orange), finished and not yet clicked (green)
+- System meter layout: drag and drop (or click two) cells in Settings ▸ Taskbar meters
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); sessions still working have their own bubble, which lets clicks through
 - The bubble is hidden while a full-screen app runs (games, presentations)
 - **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in, and a long one scrolls twice and stops

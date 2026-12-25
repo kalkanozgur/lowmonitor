@@ -1,11 +1,13 @@
 //! Ayarlar sekmesi: form, tray durumu, servis ayarları.
 use super::*;
+use lowmon_taskbar::{SYS_CELLS, SysCell};
 
 /// Formu dosyalardan doldurur; `note` başarı iletisi (okuma hatası varsa o gösterilir).
 pub(super) fn settings_load(ui: &MainWindow, note: Option<String>) {
     let (f, errs) = settings::load();
     ST_BASE.with(|b| *b.borrow_mut() = f.clone());
     ui.set_st(f);
+    set_sys_order(ui);
     ui.set_st_dirty(false);
     ui.set_st_invalid("".into());
     ui.set_st_error(!errs.is_empty());
@@ -17,6 +19,41 @@ pub(super) fn settings_load(ui: &MainWindow, note: Option<String>) {
         }
         .into(),
     );
+}
+
+fn sys_order() -> [SysCell; 8] {
+    lowmon_taskbar::Config::load(&lowmon_taskbar::config_path())
+        .unwrap_or_default()
+        .sys
+        .order
+}
+
+fn set_sys_order(ui: &MainWindow) {
+    let v: Vec<i32> = sys_order()
+        .iter()
+        .map(|c| SYS_CELLS.iter().position(|x| x == c).unwrap_or(0) as i32)
+        .collect();
+    ui.set_sys_order(ModelRc::new(VecModel::from(v)));
+}
+
+/// Hücre sırasını hemen yazar (tray hücre anahtarları gibi, Kaydet beklemez) ve tray'e bildirir.
+fn write_sys_order(ui: &MainWindow, v: settings::Val) {
+    let r = settings::write(
+        &lowmon_taskbar::config_path(),
+        &[(&["sys", "order"], v)],
+        |s| lowmon_taskbar::Config::parse(s).map(|_| ()),
+    );
+    match r {
+        Ok(()) => {
+            #[cfg(windows)]
+            win::tray_reload(1);
+        }
+        Err(e) => {
+            ui.set_st_error(true);
+            ui.set_st_status(e.into());
+        }
+    }
+    set_sys_order(ui);
 }
 
 /// Formda kaydedilmemiş değişiklik yok.
@@ -246,6 +283,22 @@ pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
         }
         #[cfg(not(windows))]
         let _ = &w;
+    });
+    let w = ui.as_weak();
+    ui.on_sys_swap(move |a, b| {
+        let Some(ui) = w.upgrade() else { return };
+        let mut o = sys_order();
+        let (a, b) = (a as usize, b as usize);
+        if a < o.len() && b < o.len() {
+            o.swap(a, b);
+            write_sys_order(&ui, settings::Val::Str(lowmon_taskbar::order_text(&o)));
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_sys_reset(move || {
+        if let Some(ui) = w.upgrade() {
+            write_sys_order(&ui, settings::Val::Remove);
+        }
     });
     let w = ui.as_weak();
     ui.on_settings_load(move || {
