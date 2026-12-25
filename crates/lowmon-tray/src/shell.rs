@@ -1,4 +1,4 @@
-//! Kabuk ayrıntıları (ADR-0085): tepsi simgesini saatin yanına alma ve menü teması.
+//! Kabuk ayrıntıları (ADR-0090): tepsi simgesini saatin yanına alma ve menü teması.
 //! İKİSİ DE BELGELENMEMİŞ DAVRANIŞ: Windows güncellemesiyle çalışmaz olabilir; o zaman sessizce etkisiz kalır.
 use crate::wide;
 use std::{ptr, thread, time::Duration};

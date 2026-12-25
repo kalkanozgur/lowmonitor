@@ -1,7 +1,7 @@
-//! Win32 katmanı: D3DKMT (GPU), disk sıcaklık sorgusu, PDH termal bölge.
+//! Win32 katmanı: D3DKMT (GPU), disk aktif süresi ve sıcaklığı, PDH termal bölge.
 use crate::{
-    ADAPTER_SOFTWARE, Reading, Sources, hwinfo_cpu_c, kelvin_to_c, parse_disk_temp, pick_adapter,
-    svc_value, usage_pct,
+    ADAPTER_SOFTWARE, Reading, Sources, busy_pct, hwinfo_cpu_c, kelvin_to_c, parse_disk_temp,
+    pick_adapter, svc_value, usage_pct,
 };
 use std::ptr;
 use std::time::Instant;
@@ -18,8 +18,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
-    IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
-    StorageDeviceTemperatureProperty,
+    DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
+    STORAGE_PROPERTY_QUERY, StorageDeviceTemperatureProperty,
 };
 use windows_sys::Win32::System::Memory::{
     FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
@@ -181,51 +181,73 @@ impl Drop for Gpu {
     }
 }
 
-// ---------------- Disk sıcaklığı ----------------
+// ---------------- Disk aktif süresi ve sıcaklığı ----------------
 
 /// Bakılan en çok fiziksel disk (`\\.\PhysicalDrive0..`).
 const MAX_DISKS: u32 = 8;
 
-/// En sıcak disk; sıcaklık bildirmeyen diskler (USB, sanal) atlanır. Tutamaç okuma süresince açık (erişim 0:
+/// `\\.\PhysicalDriveN` üzerinde tek bir sorgu; çıkışın dolu boyu. Tutamaç çağrı süresince açık (erişim 0:
 /// yükseltme gerekmez, diski uyandırmaz): saklanırsa Windows "Güvenle kaldır"ı reddeder.
+fn disk_ioctl(n: u32, code: u32, input: &[u8], out: &mut [u8]) -> Option<usize> {
+    let mut ret = 0u32;
+    // SAFETY: dizge NUL sonlu; giriş / çıkış tamponları boyutlarıyla veriliyor; açılan tutamaç burada kapanır.
+    let ok = unsafe {
+        let h = CreateFileW(
+            wide(&format!(r"\\.\PhysicalDrive{n}")).as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            ptr::null(),
+            OPEN_EXISTING,
+            0,
+            ptr::null_mut(),
+        );
+        if h == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let ok = DeviceIoControl(
+            h,
+            code,
+            input.as_ptr().cast(),
+            input.len() as u32,
+            out.as_mut_ptr().cast(),
+            out.len() as u32,
+            &mut ret,
+            ptr::null_mut(),
+        );
+        CloseHandle(h);
+        ok
+    };
+    (ok != 0).then_some(ret as usize)
+}
+
+/// `(IdleTime, QueryTime)`, 100 ns.
+fn disk_times(n: u32) -> Option<(i64, i64)> {
+    let mut out = [0u8; size_of::<DISK_PERFORMANCE>()];
+    disk_ioctl(n, IOCTL_DISK_PERFORMANCE, &[], &mut out)?;
+    // SAFETY: tampon yapının boyunda; düz veri, hizasız okunur.
+    let p = unsafe { ptr::read_unaligned(out.as_ptr().cast::<DISK_PERFORMANCE>()) };
+    Some((p.IdleTime, p.QueryTime))
+}
+
+/// En sıcak disk; sıcaklık bildirmeyen diskler (USB, sanal) atlanır.
 fn disk_c() -> Option<i32> {
     let query = STORAGE_PROPERTY_QUERY {
         PropertyId: StorageDeviceTemperatureProperty,
         QueryType: PropertyStandardQuery,
         AdditionalParameters: [0],
     };
+    // SAFETY: düz veri yapısının baytları, yalnız okunur; dilim `query` yaşarken kullanılır.
+    let input = unsafe {
+        std::slice::from_raw_parts(
+            (&raw const query).cast::<u8>(),
+            size_of::<STORAGE_PROPERTY_QUERY>(),
+        )
+    };
     (0..MAX_DISKS)
         .filter_map(|n| {
             let mut out = [0u8; 512];
-            let mut ret = 0u32;
-            // SAFETY: dizge NUL sonlu; giriş / çıkış tamponları boyutlarıyla veriliyor; açılan tutamaç burada kapanır.
-            let ok = unsafe {
-                let h = CreateFileW(
-                    wide(&format!(r"\\.\PhysicalDrive{n}")).as_ptr(),
-                    0,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    ptr::null(),
-                    OPEN_EXISTING,
-                    0,
-                    ptr::null_mut(),
-                );
-                if h == INVALID_HANDLE_VALUE {
-                    return None;
-                }
-                let ok = DeviceIoControl(
-                    h,
-                    IOCTL_STORAGE_QUERY_PROPERTY,
-                    (&raw const query).cast(),
-                    size_of::<STORAGE_PROPERTY_QUERY>() as u32,
-                    out.as_mut_ptr().cast(),
-                    out.len() as u32,
-                    &mut ret,
-                    ptr::null_mut(),
-                );
-                CloseHandle(h);
-                ok
-            };
-            (ok != 0).then(|| parse_disk_temp(&out[..ret as usize]))?
+            let len = disk_ioctl(n, IOCTL_STORAGE_QUERY_PROPERTY, input, &mut out)?;
+            parse_disk_temp(&out[..len])
         })
         .max()
 }
@@ -406,6 +428,8 @@ pub struct Sensors {
     thermal: Option<Thermal>,
     /// CPU °C okunsun mu (ACPI termal bölge değer vermezse servisin PawnIO okuması)
     cpu_temp: bool,
+    /// Disk başına son `(IdleTime, QueryTime)`; `None` = disk % kapalı
+    disk_times: Option<[Option<(i64, i64)>; MAX_DISKS as usize]>,
     /// İkisi de değer vermezse CPU °C kaynağı
     hwinfo: Option<Hwinfo>,
     disk_c: Option<i32>,
@@ -423,8 +447,23 @@ impl Sensors {
             cpu_temp: s.cpu_temp,
             hwinfo: s.cpu_temp.then_some(Hwinfo { found: None }),
             disk_c: None,
+            disk_times: s.disk_pct.then_some([None; MAX_DISKS as usize]),
             reads: 0,
         }
+    }
+
+    /// En meşgul diskin aktif süresi; ilk okumada önceki örnek yok → `None`.
+    fn disk_pct(&mut self) -> Option<u32> {
+        let prev = self.disk_times.as_mut()?;
+        (0..MAX_DISKS)
+            .zip(prev)
+            .filter_map(|(n, p)| {
+                let cur = disk_times(n);
+                let pct = p.zip(cur).and_then(|(p, c)| busy_pct(p, c));
+                *p = cur;
+                pct
+            })
+            .max()
     }
 
     /// Bir okuma (~1 ms; disk yenilenen okumada ~5 ms daha bekler): arayüz iş parçacığında çağrılmaz.
@@ -444,6 +483,7 @@ impl Sensors {
                 .or_else(|| self.cpu_temp.then(svc_cpu_c).flatten())
                 .or_else(|| self.hwinfo.as_mut().and_then(Hwinfo::read)),
             disk_c: self.disk_c,
+            disk_pct: self.disk_pct(),
         }
     }
 }

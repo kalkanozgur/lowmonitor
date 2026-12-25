@@ -78,7 +78,7 @@ fn indicator_menu_writes() {
             .font_pt,
         12.0
     );
-    assert_eq!(ID_CELL_LAST, 67);
+    assert_eq!(ID_CELL_LAST, 68);
     assert_eq!(ID_SIZE_LAST, 73);
 }
 

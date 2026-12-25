@@ -1,4 +1,4 @@
-# ADR-0085 — Tepsi simgesi saatin yanında, menü temalı (belgelenmemiş davranış)
+# ADR-0090 — Tepsi simgesi saatin yanında, menü temalı (belgelenmemiş davranış)
 
 - **Durum:** Kabul (kullanıcı ekranda onayladı, 2026-12-26: simge ve koyu menü; açık temaya geçiş denenmedi).
 - **Karar:**

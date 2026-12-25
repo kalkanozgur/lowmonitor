@@ -261,6 +261,7 @@ fn cell_label(c: lowmon_taskbar::SysCell) -> &'static str {
         Gpu => tr("GPU kullanımı %", "GPU usage %"),
         GpuC => tr("GPU sıcaklığı °C", "GPU temperature °C"),
         Mem => tr("Bellek %", "Memory %"),
+        Disk => tr("Disk kullanımı %", "Disk usage %"),
         DiskC => tr("Disk sıcaklığı °C", "Disk temperature °C"),
         Up => tr("Ağ ↑ gönderme", "Network ↑ upload"),
         Down => tr("Ağ ↓ alma", "Network ↓ download"),
@@ -273,11 +274,17 @@ fn indicators_menu(tb: &lowmon_taskbar::Config) -> HMENU {
     unsafe {
         let sub = CreatePopupMenu();
         let cells = CreatePopupMenu();
-        let grey = if tb.sys.enabled { 0 } else { MF_GRAYED };
         for (i, &c) in lowmon_taskbar::SYS_CELLS.iter().enumerate() {
+            // yedek yuvadaki hücre çizilmez: yeri Ayarlar ▸ Hücre yerleşimi'nden değişir (ADR-0085)
+            let spare = tb.sys.order[lowmon_taskbar::SYS_SLOTS..].contains(&c);
+            let grey = if tb.sys.enabled && !spare {
+                0
+            } else {
+                MF_GRAYED
+            };
             AppendMenuW(
                 cells,
-                MF_STRING | grey | check_flag(tb.sys.shows(c)),
+                MF_STRING | grey | check_flag(tb.sys.shows(c) && !spare),
                 ID_CELL + i,
                 wide(cell_label(c)).as_ptr(),
             );
