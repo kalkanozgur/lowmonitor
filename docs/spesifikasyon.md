@@ -12,7 +12,7 @@
 
 | Metrik | Hedef (lowmon-svc) | Ölçüm yöntemi |
 |---|---|---|
-| CPU (ortalama, 24 saat) | < %0.05 **toplam CPU** (CPU süresi ÷ (süre × mantıksal çekirdek); ms/s da raporlanır — ADR-0026) | `scripts/soak.ps1` `cpu_s` farkı, WPR/WPA |
+| CPU (ortalama, 24 saat) | < %0.05 **toplam CPU** (CPU süresi ÷ (süre × mantıksal çekirdek); ms/s da raporlanır — ADR-0026) | `scripts/soak.ps1` raporu (`cpu_ms` farkı), WPR/WPA |
 | Private WS + Private Bytes | < 3 MB (her biri; toplam WS paylaşılan DLL sayfası içerir, hedef değil — ADR-0015) | `Get-Counter "\Process(lowmon-svc)\Working Set - Private"`, Process Explorer → Private Bytes |
 | Disk yazma | Dakikada 1 `WriteFile` (~1.5 KB) | Resource Monitor → Disk |
 | Wake-up | 1/s (timer coalescing açık) | `powercfg /energy` |
