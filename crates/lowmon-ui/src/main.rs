@@ -72,7 +72,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if admin {
         ui.set_admin(true);
         ui.set_settings_cat(5);
-        ui.set_tab(5);
+        ui.set_tab(4);
         svc_init(&ui);
     }
     window_events(&ui);
@@ -81,7 +81,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let w = ui.as_weak();
         win::on_show_ai(move || {
-            let _ = w.upgrade_in_event_loop(|ui| ui.set_tab(4));
+            let _ = w.upgrade_in_event_loop(|ui| ui.set_tab(3));
         });
     }
     if !admin {
@@ -93,7 +93,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     if ai {
-        ui.set_tab(4);
+        ui.set_tab(3);
     }
 
     match target() {
@@ -174,7 +174,7 @@ fn window_events(ui: &MainWindow) {
         // Kutu / UAC / Notepad'den dönüş: tray durumu değişmiş olabilir
         if let WindowEvent::Focused(true) = ev
             && let Some(ui) = weak.upgrade()
-            && ui.get_tab() == 5
+            && ui.get_tab() == 4
         {
             tray_refresh(&ui, 0, false);
         }
@@ -209,11 +209,11 @@ fn shortcut(
                 "1" | "2" | "3" | "4" | "5" | "6" => ui.set_tab(c.as_bytes()[0] as i32 - 49),
                 "f" | "F" => {
                     let k = ui.global::<Keys>();
-                    if tab == 1 || tab == 3 {
+                    if tab == 5 || tab == 2 {
                         k.set_find(k.get_find() + 1);
                     } else {
                         k.set_find_on_open(true);
-                        ui.set_tab(3);
+                        ui.set_tab(2);
                     }
                 }
                 _ => return false,
@@ -221,13 +221,13 @@ fn shortcut(
             true
         }
         Key::Named(NamedKey::Escape) => match tab {
-            1 if !ui.global::<Events>().get_query().is_empty() => {
+            5 if !ui.global::<Events>().get_query().is_empty() => {
                 let g = ui.global::<Events>();
                 g.set_query("".into());
                 g.invoke_filter_changed();
                 true
             }
-            2 if ui.global::<Hist>().get_focus() >= 0 => {
+            1 if ui.global::<Hist>().get_focus() >= 0 => {
                 ui.global::<Hist>().set_focus(-1);
                 true
             }
@@ -388,7 +388,7 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
         Event::Msg(S2C::Events(v)) => {
             EVLOG.with_borrow_mut(|l| v.iter().for_each(|e| l.add(e)));
             events_rebuild(ui, offset);
-            if ui.get_tab() == 2 {
+            if ui.get_tab() == 1 {
                 hist_draw(ui, offset); // olay bantları
             }
         }

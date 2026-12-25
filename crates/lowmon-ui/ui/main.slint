@@ -33,6 +33,7 @@ export component MainWindow inherits Window {
     in property <bool> connected: false;
     in property <int> lm-state: 0; // 0 = veri yok, 1 = canlı, 2 = LowMonitor servisi yok
     in property <string> alarms; // "" = aktif alarm yok
+    property <int> alarm-count: Events.active.length;
     // AI (Claude) kullanımı (ADR-0032): tray'deki deck değişince push eder
     in property <int> ai-state: 0; // 0 = bekleniyor, 1 = veri var, 2 = tray'de veri yok
     in property <string> ai-session;
@@ -41,7 +42,7 @@ export component MainWindow inherits Window {
     in property <int> ai-week-level;
     in property <string> ai-note;
     in property <string> ai-rate; // token tüketimi (rapor varsa)
-    in-out property <int> tab: 0; // 0 = Canlı, 1 = Olaylar, 2 = Geçmiş, 3 = Süreçler, 4 = AI
+    in-out property <int> tab: 0; // 0 = Canlı, 1 = Geçmiş, 2 = Süreçler, 3 = AI, 4 = Ayarlar, 5 = Olaylar (menüde yok: sağ üstteki zil)
     // Süreçler (LM spek §9.4): tarama Rust'ta, yalnız bu sekme görünürken 2 s'de bir
     callback tab-changed(int);
     changed tab => { root.tab-changed(self.tab); }
@@ -80,10 +81,10 @@ export component MainWindow inherits Window {
     // Menü genişliği pencere genişliğinden (≥ 900 px etiketli, altında simge rayı).
     property <bool> wide: root.width >= 900px;
     property <string> page-title: root.tab == 0 ? Lang.t("Canlı", "Live")
-        : root.tab == 1 ? Lang.t("Olaylar", "Events")
-        : root.tab == 2 ? Lang.t("Geçmiş", "History")
-        : root.tab == 3 ? Lang.t("Süreçler", "Processes")
-        : root.tab == 4 ? "AI"
+        : root.tab == 5 ? Lang.t("Olaylar", "Events")
+        : root.tab == 1 ? Lang.t("Geçmiş", "History")
+        : root.tab == 2 ? Lang.t("Süreçler", "Processes")
+        : root.tab == 3 ? "AI"
         : Lang.t("Ayarlar", "Settings");
 
     // x / y: layout pencere boyutunu belirlemez (wide → nav.width → layout → pencere döngüsü olmasın)
@@ -94,16 +95,15 @@ export component MainWindow inherits Window {
     height: root.height;
     nav := Rectangle {
         width: root.wide ? 140px : 48px;
-        WheelArea { index <=> root.tab; count: 6; }
+        WheelArea { index <=> root.tab; count: 5; }
         VerticalLayout {
             padding: 4px;
             padding-top: 8px;
             spacing: 4px;
             NavItem { icon: "\u{E9D9}"; label: Lang.t("Canlı", "Live"); compact: !root.wide; active: root.tab == 0; clicked => { root.tab = 0; } }
-            NavItem { icon: "\u{E7E7}"; label: Lang.t("Olaylar", "Events"); compact: !root.wide; active: root.tab == 1; clicked => { root.tab = 1; } }
-            NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
-            NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 3; clicked => { root.tab = 3; } }
-            NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 4; clicked => { root.tab = 4; } }
+            NavItem { icon: "\u{E81C}"; label: Lang.t("Geçmiş", "History"); compact: !root.wide; active: root.tab == 1; clicked => { root.tab = 1; } }
+            NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
+            NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 3; clicked => { root.tab = 3; } }
             Rectangle { vertical-stretch: 1; }
             // Bağlantı: yeşil nokta; sorunda turuncu + metin başlığın altında
             Rectangle {
@@ -117,7 +117,7 @@ export component MainWindow inherits Window {
                     background: root.link-ok ? Theme.ok : Theme.warn;
                 }
             }
-            NavItem { icon: "\u{E713}"; label: Lang.t("Ayarlar", "Settings"); compact: !root.wide; active: root.tab == 5; clicked => { root.tab = 5; } }
+            NavItem { icon: "\u{E713}"; label: Lang.t("Ayarlar", "Settings"); compact: !root.wide; active: root.tab == 4; clicked => { root.tab = 4; } }
         }
     }
 
@@ -126,11 +126,53 @@ export component MainWindow inherits Window {
         padding-top: 12px;
         spacing: 12px;
 
-        Text {
-            text: root.page-title;
-            font-size: Theme.font-title;
-            font-weight: 600;
-            color: Theme.text;
+        HorizontalLayout {
+            Text {
+                text: root.page-title;
+                font-size: Theme.font-title;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            // Olaylar: zil + aktif alarm sayısı; açıkken tekrar tıklayınca Canlı'ya döner
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 36px;
+                    height: 32px;
+                    IconButton {
+                        x: 0;
+                        icon: "\u{EA8F}";
+                        tip: Lang.t("Olaylar", "Events");
+                        clicked => { root.tab = root.tab == 5 ? 0 : 5; }
+                    }
+                    if root.tab == 5: Rectangle {
+                        x: 6px;
+                        y: parent.height - 3px;
+                        width: 20px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+                    if root.alarm-count > 0: Rectangle {
+                        x: 19px;
+                        y: 0;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        background: Theme.critical;
+                        Text {
+                            text: root.alarm-count > 9 ? "9+" : root.alarm-count;
+                            color: Theme.bg;
+                            font-size: 10px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
         }
         // Bağlantı sorunu
         if !root.link-ok: Text {
@@ -141,9 +183,9 @@ export component MainWindow inherits Window {
         }
 
         // Alarm bandı: tıklayınca Olaylar; Olaylar'da aktif alarm kartları var, band gizli
-        if root.alarms != "" && root.tab != 1: Rectangle {
+        if root.alarms != "" && root.tab != 5: Rectangle {
             background: Theme.warn-bg;
-            TouchArea { clicked => { root.tab = 1; } }
+            TouchArea { clicked => { root.tab = 5; } }
             border-radius: Theme.radius-small;
             height: 40px;
             HorizontalLayout {
@@ -194,17 +236,17 @@ export component MainWindow inherits Window {
                     Text { text: root.ai-note; color: Theme.dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
                 }
             }
-            LivePage { live: root.live; vertical-stretch: 1; open(i) => { Hist.focus = i; root.tab = 2; } }
+            LivePage { live: root.live; vertical-stretch: 1; open(i) => { Hist.focus = i; root.tab = 1; } }
         }
 
         // --- Geçmiş (ADR-0054): sorgu sekmeye geçişte / çip, kaydırma, tekerlekle (timer yok) ---
-        if root.tab == 2: HistoryPage { vertical-stretch: 1; }
+        if root.tab == 1: HistoryPage { vertical-stretch: 1; }
 
         // --- Süreçler (ADR-0054): gruplu tablo + ayrıntı paneli; sonlandırma iki aşamalı (spek §10) ---
-        if root.tab == 3: ProcessesPage { vertical-stretch: 1; }
+        if root.tab == 2: ProcessesPage { vertical-stretch: 1; }
 
         // --- AI (ADR-0054): limit göstergeleri + yakım hızı, grafik, model / grup / proje özeti ---
-        if root.tab == 4: Installable {
+        if root.tab == 3: Installable {
             vertical-stretch: 1;
             missing: root.tray.no-ai;
             note: Lang.t("Kurulu değil. Eklemek için kurulumu yeniden çalıştırıp “Claude Code / Codex” seçin.", "Not installed. To add it, run setup again and choose “Claude Code / Codex”.");
@@ -212,7 +254,7 @@ export component MainWindow inherits Window {
         }
 
         // --- Ayarlar (ADR-0054, ADR-0055): dosya formu + tray komutları ---
-        if root.tab == 5: SettingsPage {
+        if root.tab == 4: SettingsPage {
             vertical-stretch: 1;
             st <=> root.st;
             st-status: root.st-status;
@@ -236,7 +278,7 @@ export component MainWindow inherits Window {
             sys-reset => { root.sys-reset(); }
         }
 
-        if root.tab == 1: EventsPage { connected: root.connected; vertical-stretch: 1; }
+        if root.tab == 5: EventsPage { connected: root.connected; vertical-stretch: 1; }
     }
     }
 }
