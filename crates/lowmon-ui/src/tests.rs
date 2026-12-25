@@ -145,7 +145,8 @@ fn shared_cursor_tips() {
                 Some(Rec {
                     ts_min: (v.from_ms / 60_000 + i) as u32,
                     cpu: agg(wave(i, 60.0, 8.0)),
-                    gpu_pct: agg(20.0),
+                    gpu_pct: agg(wave(i, 12.0, 10.0)),
+                    gpu2_pct: agg(wave(i + 40, 35.0, 20.0)),
                     gpu_c: agg(48.0),
                     disk: agg(41.0),
                 })
@@ -158,6 +159,13 @@ fn shared_cursor_tips() {
     hist_labels(&ui, v, 0);
     hist_draw(&ui, 0);
     h.draw("hist-1");
+    // İki GPU'lu sistem: kartta iki ayrı seri
+    let gpu = ui.global::<Hist>().get_cards().row_data(1).unwrap();
+    let (first, second) = gpu_names();
+    assert!(
+        gpu.l0.starts_with(first) && gpu.l1.starts_with(second),
+        "{gpu:?}"
+    );
     h.mv(300.0, 300.0);
     h.draw("hist-2-cursor");
     check(ui.global::<Hist>().get_cards());
@@ -214,7 +222,7 @@ fn group_end_by_mouse() {
     ui.set_tab(2);
     ui.invoke_tab_changed(2);
     h.draw("procs-0");
-    let (x, y) = (1046.0, 172.0);
+    let (x, y) = (1046.0, 232.0); // toplam şeridinin altında ilk satır
     h.mv(600.0, y);
     h.draw("procs-1-hover");
     h.mv(x, y);
@@ -322,4 +330,48 @@ fn tray_state_from_status() {
     assert_eq!(t.cells.iter().collect::<Vec<_>>(), [true, false, true]);
     assert_eq!((t.vol_enabled, t.phone.as_str()), (-1, "x"));
     assert_eq!(t.ag_status.as_str(), "yerel RPC · 2 havuz · 0 dk önce");
+}
+
+/// Süreçler sekmesi gerçek taramayla: toplam şeridi, G/Ç ve GPU sütunları (değerler makineye bağlı).
+#[cfg(windows)]
+#[test]
+fn processes_page_with_totals() {
+    let (h, ui) = Headless::new();
+    procs_init(&ui, 0);
+    LAST_M.set((16, 32_768));
+    HIST.with_borrow_mut(|(hist, _)| {
+        hist.merge(std::iter::once(Sample {
+            ts_s: now_ms() / 1000,
+            cpu: 1234,
+            ram: 0.5,
+            dr: 900,
+            dw: 40,
+            rx: 300,
+            tx: 5,
+            ..Default::default()
+        }))
+    });
+    ui.set_tab(2);
+    ui.invoke_tab_changed(2);
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        procs_refresh(&ui);
+    }
+    h.draw("procs-0");
+    let g = ui.global::<Procs>();
+    let totals: Vec<ProcTotal> = g.get_totals().iter().collect();
+    assert!(totals.len() >= 4, "{totals:?}");
+    assert_eq!(totals[0].value, "12 %");
+    assert_eq!(totals[1].value, "16.0 / 32.0 GB");
+    assert!(g.get_rows().row_count() > 5);
+    // GPU'ya göre sıralama başlıktan
+    g.set_sort_key(5);
+    g.invoke_sort_changed();
+    h.draw("procs-1-gpu");
+    // Ayrıntı açık: sütunlar daralır, G/Ç ve GPU panelde
+    let pid = PROCS.with_borrow(|p| p.rows.iter().max_by_key(|r| r.io_kbps).map(|r| r.pid));
+    g.invoke_select(pid.unwrap() as i32);
+    h.draw("procs-2-detail");
+    assert!(g.get_has_detail());
+    ui.invoke_tab_changed(0);
 }

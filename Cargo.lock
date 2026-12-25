@@ -2592,6 +2592,7 @@ dependencies = [
 name = "lowmon-sensors"
 version = "1.7.0"
 dependencies = [
+ "lowmon-core",
  "windows-sys 0.61.2",
 ]
 

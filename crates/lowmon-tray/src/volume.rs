@@ -1,19 +1,14 @@
-//! lowvolume (ADR-0039): taskbar üstünde tekerlek → sistem sesi; aynı süreçte, menüde "Ses ▸".
+//! lowvolume (ADR-0039): taskbar üstünde tekerlek → sistem sesi; aynı süreçte, ayarı arayüzde (Ayarlar > Ses).
 
-use crate::wide;
 use lowmon_ai::text::tr;
 use std::cell::RefCell;
-use std::ptr;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-};
 
 pub const ID_ENABLED: usize = lowmon_core::tray::cmd::VOL_ENABLED;
 pub const ID_CFG: usize = lowmon_core::tray::cmd::VOL_CFG;
 pub const ID_RELOAD: usize = lowmon_core::tray::cmd::VOL_RELOAD;
 
 thread_local! {
-    /// Yalnız UI thread'inde. Err = çalışmıyor (neden menüde).
+    /// Yalnız UI thread'inde. Err = çalışmıyor (neden Ayarlar'da).
     static VOL: RefCell<Result<lowvolume::Handle, String>> = const { RefCell::new(Err(String::new())) };
 }
 
@@ -74,42 +69,9 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     out.push(("vol_enabled", enabled.into()));
 }
 
-/// "Ses ▸" alt menüsü; üst menüyle birlikte yok edilir.
-pub fn menu() -> HMENU {
-    let (status, enabled) = VOL.with_borrow(|v| match v {
-        Ok(h) if h.enabled() => (tr("Çalışıyor", "Running").to_string(), Some(true)),
-        Ok(_) => (tr("Devre dışı", "Disabled").to_string(), Some(false)),
-        Err(e) => (format!("{}: {e}", tr("Kapalı", "Off")), None),
-    });
-    let enabled_flags = match enabled {
-        Some(true) => MF_STRING | MF_CHECKED,
-        Some(false) => MF_STRING,
-        None => MF_STRING | MF_GRAYED,
-    };
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
-    unsafe {
-        let sub = CreatePopupMenu();
-        AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, wide(&status).as_ptr());
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(
-            sub,
-            enabled_flags,
-            ID_ENABLED,
-            wide(tr("Etkin", "Enabled")).as_ptr(),
-        );
-        for (id, text) in [
-            (ID_CFG, tr("Ayar dosyasını aç", "Open config file")),
-            (ID_RELOAD, tr("Ayarı yeniden yükle", "Reload config")),
-        ] {
-            AppendMenuW(sub, MF_STRING, id, wide(text).as_ptr());
-        }
-        sub
-    }
-}
-
 /// "Ayar dosyasını aç" için dosya yoksa yorumlu şablonu yazar (Notepad boş / "oluşturulsun mu" açmasın).
 /// Şablon varsayılanlarla birebir (test); standalone `lowvolume.exe` ile aynı metin.
-const TEMPLATE: &str = r#"# lowvolume — taskbar üstünde tekerlek → sistem sesi. Değişince tray > Ses > "Ayarı yeniden yükle".
+const TEMPLATE: &str = r#"# lowvolume — taskbar üstünde tekerlek → sistem sesi. Değişince Ayarlar > Ses > "Yeniden yükle".
 
 [general]
 enabled = true

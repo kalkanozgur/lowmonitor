@@ -1,15 +1,17 @@
 //! Win32 katmanı: D3DKMT (GPU), disk aktif süresi ve sıcaklığı, PDH termal bölge.
 use crate::{
     ADAPTER_SOFTWARE, Reading, Sources, busy_pct, hwinfo_cpu_c, kelvin_to_c, parse_disk_temp,
-    pick_adapter, svc_value, usage_pct,
+    pick_adapter, second_adapter, svc_value, usage_pct,
 };
+use std::collections::HashMap;
 use std::ptr;
 use std::time::Instant;
 use windows_sys::Wdk::Graphics::Direct3D::{
     D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERTYPE, D3DKMT_CLOSEADAPTER,
     D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO, D3DKMT_QUERYSTATISTICS,
-    D3DKMT_QUERYSTATISTICS_ADAPTER, D3DKMT_QUERYSTATISTICS_NODE, D3DKMTCloseAdapter,
-    D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo, D3DKMTQueryStatistics, KMTQAITYPE_ADAPTERPERFDATA,
+    D3DKMT_QUERYSTATISTICS_ADAPTER, D3DKMT_QUERYSTATISTICS_NODE,
+    D3DKMT_QUERYSTATISTICS_PROCESS_NODE, D3DKMTCloseAdapter, D3DKMTEnumAdapters2,
+    D3DKMTQueryAdapterInfo, D3DKMTQueryStatistics, KMTQAITYPE_ADAPTERPERFDATA,
     KMTQAITYPE_ADAPTERTYPE,
 };
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -30,7 +32,10 @@ use windows_sys::Win32::System::Performance::{
     PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+use windows_sys::Win32::System::Threading::{
+    EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, SetEvent,
+};
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -52,64 +57,46 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn open() -> Option<Self> {
-        // SAFETY: yapılar sıfırlanıp belgelenmiş alanları doldurulur; tamponlar boyutlarıyla verilir.
-        // Seçilmeyen adaptör tutamaçları hemen, seçilen `Drop`'ta kapatılır.
-        unsafe {
-            let mut infos = [std::mem::zeroed::<D3DKMT_ADAPTERINFO>(); 16];
-            let mut e = D3DKMT_ENUMADAPTERS2 {
-                NumAdapters: infos.len() as u32,
-                pAdapters: infos.as_mut_ptr(),
-            };
-            if D3DKMTEnumAdapters2(&mut e) != 0 {
-                return None;
+    /// (gösterilen adaptör, ikinci donanım adaptörü); hibrit sistemde (ayrık, tümleşik).
+    fn open_pair() -> (Option<Self>, Option<Self>) {
+        let all = adapters();
+        let types: Vec<u32> = all.iter().map(|&(_, t)| t).collect();
+        let first = pick_adapter(&types);
+        let second = first.and_then(|f| second_adapter(&types, f));
+        let mut out = (None, None);
+        for (i, (a, _)) in all.into_iter().enumerate() {
+            if Some(i) == first {
+                out.0 = Some(Self::new(a));
+            } else if Some(i) == second {
+                out.1 = Some(Self::new(a));
+            } else {
+                close(a);
             }
-            let infos = &infos[..e.NumAdapters as usize];
-            let types: Vec<u32> = infos
-                .iter()
-                .map(|a| {
-                    let mut t = D3DKMT_ADAPTERTYPE::default();
-                    let mut q = D3DKMT_QUERYADAPTERINFO {
-                        hAdapter: a.hAdapter,
-                        Type: KMTQAITYPE_ADAPTERTYPE,
-                        pPrivateDriverData: (&raw mut t).cast(),
-                        PrivateDriverDataSize: size_of::<D3DKMT_ADAPTERTYPE>() as u32,
-                    };
-                    // sorgu başarısızsa yazılım aygıtı say (seçilmesin)
-                    if D3DKMTQueryAdapterInfo(&mut q) == 0 {
-                        t.Anonymous.Value
-                    } else {
-                        ADAPTER_SOFTWARE
-                    }
-                })
-                .collect();
-            let pick = pick_adapter(&types);
-            for (i, a) in infos.iter().enumerate() {
-                if Some(i) != pick {
-                    D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER {
-                        hAdapter: a.hAdapter,
-                    });
-                }
-            }
-            let adapter = infos[pick?];
+        }
+        out
+    }
+
+    fn new(adapter: D3DKMT_ADAPTERINFO) -> Self {
+        // SAFETY: yapı sıfırlanıp sorgu alanları doldurulur; sonuç yalnız başarıda okunur.
+        let node_count = unsafe {
             let mut q: D3DKMT_QUERYSTATISTICS = std::mem::zeroed();
             q.Type = D3DKMT_QUERYSTATISTICS_ADAPTER;
             q.AdapterLuid = adapter.AdapterLuid;
-            let node_count = if D3DKMTQueryStatistics(&q) == 0 {
+            if D3DKMTQueryStatistics(&q) == 0 {
                 q.QueryResult.AdapterInformation.NodeCount
             } else {
                 0
-            };
-            let mut g = Self {
-                adapter,
-                node_count,
-                nodes: Vec::new(),
-                at: Instant::now(),
-                reads: 0,
-            };
-            g.rescan();
-            Some(g)
-        }
+            }
+        };
+        let mut g = Self {
+            adapter,
+            node_count,
+            nodes: Vec::new(),
+            at: Instant::now(),
+            reads: 0,
+        };
+        g.rescan();
+        g
     }
 
     fn running(&self, node: u32) -> Option<i64> {
@@ -136,8 +123,8 @@ impl Gpu {
             .collect();
     }
 
-    /// (en yoğun motorun kullanımı %, °C). İlk okumada önceki örnek yok → 0 %.
-    fn read(&mut self) -> (Option<u32>, Option<i32>) {
+    /// En yoğun motorun son okumadan bu yana kullanımı %. İlk okumada önceki örnek yok → 0.
+    fn busy(&mut self) -> u32 {
         self.reads += 1;
         if self.reads.is_multiple_of(RESCAN_EVERY) {
             self.rescan();
@@ -153,6 +140,12 @@ impl Gpu {
                 self.nodes[i].1 = cur;
             }
         }
+        usage_pct(busiest, dt)
+    }
+
+    /// (kullanım %, °C).
+    fn read(&mut self) -> (Option<u32>, Option<i32>) {
+        let busy = self.busy();
         // SAFETY: çıktı yapısı yerel, boyutuyla verilir; adaptör tutamacı açık.
         let temp = unsafe {
             let mut d: D3DKMT_ADAPTER_PERFDATA = std::mem::zeroed();
@@ -166,18 +159,172 @@ impl Gpu {
             (D3DKMTQueryAdapterInfo(&mut q) == 0 && d.Temperature != 0)
                 .then(|| (d.Temperature as f64 / 10.0).round() as i32)
         };
-        (Some(usage_pct(busiest, dt)), temp)
+        (Some(busy), temp)
     }
 }
 
 impl Drop for Gpu {
     fn drop(&mut self) {
-        // SAFETY: tutamaç `open`'da alındı, başka yerde kapatılmaz.
-        unsafe {
-            D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER {
-                hAdapter: self.adapter.hAdapter,
-            });
+        close(self.adapter);
+    }
+}
+
+fn close(a: D3DKMT_ADAPTERINFO) {
+    // SAFETY: tutamaç `adapters`'tan alındı, bir kez kapatılır.
+    unsafe {
+        D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER {
+            hAdapter: a.hAdapter,
+        });
+    }
+}
+
+/// Tüm adaptörler ve tür bitleri; her tutamaç çağıran tarafından kapatılmalı.
+fn adapters() -> Vec<(D3DKMT_ADAPTERINFO, u32)> {
+    // SAFETY: yapılar sıfırlanıp belgelenmiş alanları doldurulur; tamponlar boyutlarıyla verilir.
+    unsafe {
+        let mut infos = [std::mem::zeroed::<D3DKMT_ADAPTERINFO>(); 16];
+        let mut e = D3DKMT_ENUMADAPTERS2 {
+            NumAdapters: infos.len() as u32,
+            pAdapters: infos.as_mut_ptr(),
+        };
+        if D3DKMTEnumAdapters2(&mut e) != 0 {
+            return Vec::new();
         }
+        infos[..e.NumAdapters as usize]
+            .iter()
+            .map(|a| {
+                let mut t = D3DKMT_ADAPTERTYPE::default();
+                let mut q = D3DKMT_QUERYADAPTERINFO {
+                    hAdapter: a.hAdapter,
+                    Type: KMTQAITYPE_ADAPTERTYPE,
+                    pPrivateDriverData: (&raw mut t).cast(),
+                    PrivateDriverDataSize: size_of::<D3DKMT_ADAPTERTYPE>() as u32,
+                };
+                // sorgu başarısızsa yazılım aygıtı say (seçilmesin)
+                let kind = if D3DKMTQueryAdapterInfo(&mut q) == 0 {
+                    t.Anonymous.Value
+                } else {
+                    ADAPTER_SOFTWARE
+                };
+                (*a, kind)
+            })
+            .collect()
+    }
+}
+
+// ---------------- Süreç başına GPU (ADR-0089) ----------------
+
+/// Süreç tutamacı; `Drop` kapatır.
+struct Process(HANDLE);
+
+impl Process {
+    /// `QUERY_INFORMATION` reddedilirse `LIMITED`: başka kullanıcının / korumalı süreçler yine açılamayabilir.
+    fn open(pid: u32) -> Option<Self> {
+        [PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION]
+            .into_iter()
+            .find_map(|access| {
+                // SAFETY: yalnız sorgu hakkı; tutamaç `Drop`'ta kapanır.
+                let h = unsafe { OpenProcess(access, 0, pid) };
+                (!h.is_null()).then_some(Self(h))
+            })
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // SAFETY: `open`'da alınan geçerli tutamaç, bir kez kapatılır.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Bir sürecin önceki örneği: (adaptör, düğüm) başına `RunningTime`. `process` yok: açılamadı, yeniden
+/// denenmez.
+struct Seen {
+    process: Option<Process>,
+    last: Vec<(usize, u32, i64)>,
+}
+
+/// Bir örnek: kullanım süreçte 0,01 % biriminde, toplamda %.
+pub struct GpuSample {
+    /// Adaptör başına en yoğun motor; sıra `Reading::gpu_pct`, `gpu2_pct` ile aynı.
+    pub totals: Vec<u32>,
+    /// Açılamayan süreç yok.
+    pub procs: HashMap<(u32, i64), u16>,
+}
+
+/// Süreçler sekmesinin GPU sütunu: hibrit sistemde süreçlerin çoğu tümleşik GPU'da çalıştığı için iki
+/// adaptör de; değer en yoğun motor (Görev Yöneticisi'nin tanımı).
+pub struct ProcGpu {
+    gpus: Vec<Gpu>,
+    seen: HashMap<(u32, i64), Seen>,
+    at: Instant,
+}
+
+impl ProcGpu {
+    pub fn open() -> Option<Self> {
+        let (first, second) = Gpu::open_pair();
+        let gpus: Vec<Gpu> = first.into_iter().chain(second).collect();
+        (!gpus.is_empty()).then(|| Self {
+            gpus,
+            seen: HashMap::new(),
+            at: Instant::now(),
+        })
+    }
+
+    fn running(&self, process: HANDLE, gpu: &Gpu, node: u32) -> Option<i64> {
+        // SAFETY: yapı sıfırlanır, sorgu alanları doldurulur; sonuç yalnız başarıda okunur.
+        unsafe {
+            let mut q: D3DKMT_QUERYSTATISTICS = std::mem::zeroed();
+            q.Type = D3DKMT_QUERYSTATISTICS_PROCESS_NODE;
+            q.AdapterLuid = gpu.adapter.AdapterLuid;
+            q.hProcess = process;
+            q.Anonymous.QueryProcessNode.NodeId = node;
+            (D3DKMTQueryStatistics(&q) == 0)
+                .then_some(q.QueryResult.ProcessNodeInformation.RunningTime)
+        }
+    }
+
+    /// `(pid, başlangıç zamanı)` listesini örnekler. Listede olmayan süreçlerin tutamaçları kapanır.
+    /// İlk örnek 0'dır.
+    pub fn sample(&mut self, procs: impl Iterator<Item = (u32, i64)>) -> GpuSample {
+        let totals = self.gpus.iter_mut().map(Gpu::busy).collect();
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.at).as_nanos() as f64 / 100.0;
+        self.at = now;
+        let mut old = std::mem::take(&mut self.seen);
+        let mut out = HashMap::new();
+        for key in procs {
+            let mut seen = old.remove(&key).unwrap_or_else(|| Seen {
+                process: Process::open(key.0),
+                last: Vec::new(),
+            });
+            if let Some(h) = seen.process.as_ref().map(|p| p.0) {
+                let cur: Vec<(usize, u32, i64)> = self
+                    .gpus
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, g)| g.nodes.iter().map(move |&(node, _)| (i, g, node)))
+                    .filter_map(|(i, g, node)| Some((i, node, self.running(h, g, node)?)))
+                    .collect();
+                let busiest = cur
+                    .iter()
+                    .filter_map(|&(i, node, t)| {
+                        let &(.., prev) = seen.last.iter().find(|l| (l.0, l.1) == (i, node))?;
+                        Some(t.wrapping_sub(prev))
+                    })
+                    .max()
+                    .unwrap_or(0);
+                seen.last = cur;
+                let pct = if elapsed > 0.0 {
+                    (10_000.0 * busiest.max(0) as f64 / elapsed).min(10_000.0)
+                } else {
+                    0.0
+                };
+                out.insert(key, pct.round() as u16);
+            }
+            self.seen.insert(key, seen);
+        }
+        GpuSample { totals, procs: out }
     }
 }
 
@@ -424,6 +571,7 @@ const DISK_EVERY: u32 = 15;
 /// Açık kaynaklar; `Send` değil (tek iş parçacığında kurulup okunur).
 pub struct Sensors {
     gpu: Option<Gpu>,
+    gpu2: Option<Gpu>,
     disk_temp: bool,
     thermal: Option<Thermal>,
     /// CPU °C okunsun mu (ACPI termal bölge değer vermezse servisin PawnIO okuması)
@@ -440,8 +588,14 @@ impl Sensors {
     /// Seçilen kaynakları açar; açılamayan kaynak sessizce `None` kalır (`Reading` alanı `None`).
     /// PDH açılışı ~0,3 s sürer: arayüz iş parçacığında çağrılmaz.
     pub fn open(s: Sources) -> Self {
+        let (gpu, gpu2) = if s.gpu {
+            Gpu::open_pair()
+        } else {
+            (None, None)
+        };
         Self {
-            gpu: s.gpu.then(Gpu::open).flatten(),
+            gpu,
+            gpu2,
             disk_temp: s.disk_temp,
             thermal: s.cpu_temp.then(Thermal::open).flatten(),
             cpu_temp: s.cpu_temp,
@@ -476,6 +630,7 @@ impl Sensors {
         Reading {
             gpu_pct,
             gpu_c,
+            gpu2_pct: self.gpu2.as_mut().map(Gpu::busy),
             cpu_c: self
                 .thermal
                 .as_mut()
@@ -486,4 +641,12 @@ impl Sensors {
             disk_pct: self.disk_pct(),
         }
     }
+}
+
+/// GPU kartındaki iki serinin adı: hibrit sistemde "ayrık / tümleşik" (`true`), aksi halde numaralı.
+pub fn hybrid() -> bool {
+    adapters().into_iter().fold(false, |found, (a, t)| {
+        close(a);
+        found || t & crate::ADAPTER_HYBRID_DISCRETE != 0
+    })
 }

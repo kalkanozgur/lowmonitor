@@ -7,22 +7,30 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-/// Otomatik sıfırlanan isimli olay: `--ai` ile açılan ikinci kopya, çalışan kopyayı AI sekmesine geçirir.
-const SHOW_AI: PCWSTR = w!(r"Local\LowMonitorUi.ShowAi");
+/// Komut satırıyla açılabilen sayfalar: `(argüman, sekme, isimli olay)`. İkinci kopya olayı tetikler,
+/// çalışan kopya o sekmeye geçer (taskbar göstergesi ve tray sol tık).
+pub const PAGES: [(&str, i32, PCWSTR); 3] = [
+    ("--ai", 3, w!(r"Local\LowMonitorUi.ShowAi")),
+    ("--processes", 2, w!(r"Local\LowMonitorUi.ShowProcesses")),
+    ("--settings", 4, w!(r"Local\LowMonitorUi.ShowSettings")),
+];
 
-/// `SHOW_AI` her tetiklendiğinde `f` (arka iş parçacığında) çağrılır.
-pub fn on_show_ai(f: impl Fn() + Send + 'static) {
-    // SAFETY: isimli olay süreç ömrü boyunca açık kalır; dizge sabit.
-    let Ok(ev) = (unsafe { CreateEventW(None, false, false, SHOW_AI) }) else {
-        return;
-    };
-    let ev = ev.0 as usize; // HANDLE Send değil
-    std::thread::spawn(move || {
-        // SAFETY: ev yukarıda açılan, hiç kapatılmayan olay handle'ı.
-        while unsafe { WaitForSingleObject(HANDLE(ev as _), INFINITE) }.0 == 0 {
-            f();
-        }
-    });
+/// Olay her tetiklendiğinde `f(sekme)` (arka iş parçacığında) çağrılır.
+pub fn on_show_page(f: impl Fn(i32) + Send + Clone + 'static) {
+    for (_, tab, name) in PAGES {
+        // SAFETY: isimli olay süreç ömrü boyunca açık kalır; dizge sabit.
+        let Ok(ev) = (unsafe { CreateEventW(None, false, false, name) }) else {
+            continue;
+        };
+        let ev = ev.0 as usize; // HANDLE Send değil
+        let f = f.clone();
+        std::thread::spawn(move || {
+            // SAFETY: ev yukarıda açılan, hiç kapatılmayan olay handle'ı.
+            while unsafe { WaitForSingleObject(HANDLE(ev as _), INFINITE) }.0 == 0 {
+                f(tab);
+            }
+        });
+    }
 }
 
 /// İkinci kopya mevcut pencereyi öne getirip çıkar (tray "Arayüzü aç" tekrar tıklanınca).
@@ -103,7 +111,7 @@ pub fn tray_status() -> Option<std::collections::HashMap<String, String>> {
     Some(lowmon_core::tray::parse_status(&text))
 }
 
-pub fn single_instance(ai: bool) -> bool {
+pub fn single_instance(page: Option<i32>) -> bool {
     // SAFETY: isimli mutex süreç ömrü boyunca açık kalır (handle bilerek kapatılmaz); dizgeler sabit.
     unsafe {
         let _ = CreateMutexW(None, false, w!(r"Local\LowMonitorUi"));
@@ -114,7 +122,9 @@ pub fn single_instance(ai: bool) -> bool {
             let _ = ShowWindow(h, SW_RESTORE);
             let _ = SetForegroundWindow(h);
         }
-        if ai && let Ok(ev) = CreateEventW(None, false, false, SHOW_AI) {
+        if let Some((_, _, name)) = PAGES.iter().find(|p| Some(p.1) == page)
+            && let Ok(ev) = CreateEventW(None, false, false, *name)
+        {
             let _ = SetEvent(ev);
         }
     }

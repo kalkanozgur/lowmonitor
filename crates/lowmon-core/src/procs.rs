@@ -23,6 +23,8 @@ pub struct Proc<'a> {
     pub cpu_100ns: u64,
     /// Private working set, bayt.
     pub ws_bytes: u64,
+    /// Başlangıçtan beri okunan + yazılan bayt (dosya ve aygıt; önbellekten okunan dahil).
+    pub io_bytes: u64,
     /// UTF-16 görüntü adı; System gibi adsız süreçlerde boş.
     pub name: &'a [u16],
 }
@@ -80,6 +82,8 @@ pub fn each<'a>(buf: &'a [u64], mut f: impl FnMut(Proc<'a>)) {
                 ctime: field(r, OFF_CREATE_TIME) as i64,
                 cpu_100ns: field(r, OFF_USER_TIME) + field(r, OFF_KERNEL_TIME),
                 ws_bytes: field(r, OFF_PRIVATE_WS),
+                // Reserved7 = IO_COUNTERS: [3] ReadTransferCount, [4] WriteTransferCount
+                io_bytes: (p.Reserved7[3] as u64).saturating_add(p.Reserved7[4] as u64),
                 name,
             });
         }
@@ -106,5 +110,25 @@ mod tests {
             }
         });
         assert!(found);
+    }
+
+    #[test]
+    fn own_io_grows() {
+        let io = |buf: &mut Vec<u64>| {
+            assert!(snapshot(buf));
+            let mut v = 0;
+            each(buf, |p| {
+                if p.pid == std::process::id() {
+                    v = p.io_bytes;
+                }
+            });
+            v
+        };
+        let mut buf = Vec::new();
+        let before = io(&mut buf);
+        let f = std::env::temp_dir().join(format!("lowmon-core-io-{}", std::process::id()));
+        std::fs::write(&f, vec![7u8; 1 << 20]).unwrap();
+        std::fs::remove_file(&f).unwrap();
+        assert!(io(&mut buf) >= before + (1 << 20));
     }
 }

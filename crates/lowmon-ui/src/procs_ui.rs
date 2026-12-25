@@ -30,6 +30,62 @@ pub(super) struct ProcUi {
     /// Seçili sürecin CPU geçmişi (0..1) + bir kez okunan ayrıntılar.
     cpu_hist: std::collections::VecDeque<f32>,
     detail: ProcDetail,
+    /// GPU örnekleyicisi: yalnız sekme açıkken yaşar.
+    gpu_worker: Option<GpuWorker>,
+    /// Son GPU örneği; `None` = henüz yok (ya da GPU okunamıyor).
+    gpu: Option<GpuNow>,
+}
+
+/// Bir GPU örneği: adaptör başına toplam % ve süreç başına 0.01 %.
+struct GpuNow {
+    totals: Vec<u32>,
+    procs: std::collections::HashMap<(u32, i64), u16>,
+}
+
+/// GPU örneklemesi ayrı thread'de: uyuyan ayrık GPU'nun sorgusu 50 ms'yi bulabilir (ADR-0089). Gönderici
+/// düşünce thread çıkar, süreç tutamaçları kapanır.
+struct GpuWorker {
+    tx: std::sync::mpsc::SyncSender<Vec<(u32, i64)>>,
+    rx: std::sync::mpsc::Receiver<GpuNow>,
+}
+
+impl GpuWorker {
+    #[cfg(windows)]
+    fn start() -> Option<Self> {
+        use std::sync::mpsc::{channel, sync_channel};
+        let (tx, list_rx) = sync_channel::<Vec<(u32, i64)>>(1);
+        let (out_tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("gpu".into())
+            .spawn(move || {
+                let Some(mut gpu) = lowmon_sensors::ProcGpu::open() else {
+                    return;
+                };
+                let mut first = true;
+                while let Ok(list) = list_rx.recv() {
+                    // Değerler iki örnek farkı: ilk istekte kısa bir aralıkla iki kez
+                    if std::mem::take(&mut first) {
+                        gpu.sample(list.iter().copied());
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    let s = gpu.sample(list.into_iter());
+                    let now = GpuNow {
+                        totals: s.totals,
+                        procs: s.procs,
+                    };
+                    if out_tx.send(now).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { tx, rx })
+    }
+
+    #[cfg(not(windows))]
+    fn start() -> Option<Self> {
+        None
+    }
 }
 
 impl Default for ProcUi {
@@ -49,6 +105,8 @@ impl Default for ProcUi {
             expanded: Default::default(),
             cpu_hist: Default::default(),
             detail: ProcDetail::default(),
+            gpu_worker: None,
+            gpu: None,
         }
     }
 }
@@ -79,6 +137,7 @@ fn kill_now(pid: u32, ctime: i64) -> i32 {
 pub(super) fn procs_init(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Procs>();
     g.set_rows(ModelRc::new(VecModel::<ProcRow>::default()));
+    g.set_totals(ModelRc::new(VecModel::<ProcTotal>::default()));
     let w = ui.as_weak();
     ui.on_tab_changed(move |t| {
         let Some(ui) = w.upgrade() else { return };
@@ -192,6 +251,7 @@ pub(super) fn procs_sync(ui: &MainWindow) {
     let active = PROCS.with(|p| p.borrow().open) && !MINIMIZED.with(|m| m.get());
     let running = PROCS.with(|p| p.borrow().timer.running());
     if active && !running {
+        PROCS.with_borrow_mut(|p| p.gpu_worker = GpuWorker::start());
         procs_refresh(ui);
         let w = ui.as_weak();
         PROCS.with(|p| {
@@ -210,11 +270,67 @@ pub(super) fn procs_sync(ui: &MainWindow) {
             let mut p = p.borrow_mut();
             p.timer.stop();
             p.tracker.reset();
+            p.gpu_worker = None;
+            p.gpu = None;
         });
     }
 }
 
-fn procs_refresh(ui: &MainWindow) {
+/// Üst şerit: canlı örnekten CPU / bellek / disk / ağ, GPU örnekleyicisinden adaptör toplamları.
+fn procs_totals(ui: &MainWindow) {
+    let now = now_ms() / 1000;
+    let sample = HIST.with_borrow(|(h, _)| {
+        h.iter()
+            .last()
+            .copied()
+            .filter(|s| now.saturating_sub(s.ts_s) <= 5)
+    });
+    let (_, ram_mb) = LAST_M.get();
+    let gb = |mb: f32| format!("{:.1}", mb / 1024.0);
+    let val = |v: Option<String>| v.unwrap_or_else(|| "—".into());
+    let mut out = vec![
+        (
+            "CPU".to_string(),
+            val(sample.map(|s| format!("{:.0} %", f32::from(s.cpu) / 100.0))),
+        ),
+        (
+            tr("Bellek", "Memory").to_string(),
+            val(sample.map(|s| format!("{} / {} GB", gb(s.ram * ram_mb as f32), gb(ram_mb as f32)))),
+        ),
+        (
+            tr("Disk oku · yaz", "Disk read · write").to_string(),
+            val(sample.map(|s| format!("{} · {}", rate(s.dr), rate(s.dw)))),
+        ),
+        (
+            tr("Ağ", "Network").to_string(),
+            val(sample.map(|s| format!("↓ {}  ↑ {}", rate(s.rx), rate(s.tx)))),
+        ),
+    ];
+    PROCS.with_borrow(|p| {
+        if let Some(g) = &p.gpu {
+            let label = match g.totals.len() {
+                2 => {
+                    let (a, b) = gpu_names();
+                    format!("GPU {a} · {b}")
+                }
+                _ => "GPU".into(),
+            };
+            let value = g.totals.iter().map(|t| format!("{t} %"));
+            out.push((label, value.collect::<Vec<_>>().join(" · ")));
+        }
+    });
+    let totals: Vec<ProcTotal> = out
+        .into_iter()
+        .map(|(label, value)| ProcTotal {
+            label: label.into(),
+            value: value.into(),
+        })
+        .collect();
+    sync_model(&ui.global::<Procs>().get_totals(), totals);
+}
+
+pub(super) fn procs_refresh(ui: &MainWindow) {
+    procs_totals(ui);
     // Fare liste üzerindeyken ya da onay beklerken liste dondurulur: seçilecek satır kaymasın.
     // Tarama da atlanır; sonraki taramada CPU deltası daha uzun aralıktan hesaplanır (doğru).
     if ui.global::<Procs>().get_hover() || PROCS.with(|p| p.borrow().ending.is_some()) {
@@ -226,6 +342,20 @@ fn procs_refresh(ui: &MainWindow) {
         let raw = scan(&mut p.buf);
         let sort = p.sort;
         p.rows = p.tracker.update(now_ms(), ncpu, raw, sort);
+        // GPU: bir önceki isteğin sonucu alınır, güncel liste gönderilir (thread meşgulse atlanır)
+        let p = &mut *p;
+        if let Some(w) = &p.gpu_worker {
+            if let Some(g) = w.rx.try_iter().last() {
+                p.gpu = Some(g);
+            }
+            let _ =
+                w.tx.try_send(p.rows.iter().map(|r| (r.pid, r.ctime)).collect());
+        }
+        if let Some(g) = &p.gpu {
+            for r in &mut p.rows {
+                r.gpu = g.procs.get(&(r.pid, r.ctime)).copied();
+            }
+        }
         // Seçili süreç öldüyse seçim düşer; yaşıyorsa CPU geçmişine eklenir
         if let Some(sel) = p.selected {
             match p
@@ -257,6 +387,14 @@ fn procs_render(ui: &MainWindow) {
         // Çubuklar listedeki en büyük grup/sürece göre
         let max_cpu = groups.iter().map(|g| g.cpu).max().unwrap_or(0).max(1) as f32;
         let max_ws = groups.iter().map(|g| g.ws_mb).max().unwrap_or(0).max(1) as f32;
+        let max_io = groups.iter().map(|g| g.io_kbps).max().unwrap_or(0).max(1) as f32;
+        let max_gpu = groups
+            .iter()
+            .filter_map(|g| g.gpu)
+            .max()
+            .unwrap_or(0)
+            .max(1) as f32;
+        let sampled = p.gpu.is_some();
         let row = |r: &procs::Row, count| ProcRow {
             pid: r.pid as i32,
             name: r.name.as_str().into(),
@@ -266,6 +404,10 @@ fn procs_render(ui: &MainWindow) {
             cpu_frac: r.cpu as f32 / max_cpu,
             ws: format!("{} MB", r.ws_mb).into(),
             ws_frac: r.ws_mb as f32 / max_ws,
+            io: procs::fmt_io(r.io_kbps).into(),
+            io_frac: r.io_kbps as f32 / max_io,
+            gpu: procs::fmt_gpu(r.gpu.map(u32::from), sampled).into(),
+            gpu_frac: f32::from(r.gpu.unwrap_or(0)) / max_gpu,
             protected: procs::protected(r.pid, &r.name),
             selected: p.selected == Some((r.pid, r.ctime)),
             confirm: p
@@ -290,6 +432,10 @@ fn procs_render(ui: &MainWindow) {
                 cpu_frac: grp.cpu as f32 / max_cpu,
                 ws: format!("{} MB", grp.ws_mb).into(),
                 ws_frac: grp.ws_mb as f32 / max_ws,
+                io: procs::fmt_io(grp.io_kbps).into(),
+                io_frac: grp.io_kbps as f32 / max_io,
+                gpu: procs::fmt_gpu(grp.gpu, sampled).into(),
+                gpu_frac: grp.gpu.unwrap_or(0) as f32 / max_gpu,
                 protected: !procs::group_endable(grp.name)
                     || grp.rows.iter().all(|r| procs::protected(r.pid, &r.name)),
                 confirm: p
@@ -323,6 +469,8 @@ fn procs_render(ui: &MainWindow) {
             g.set_detail(ProcDetail {
                 cpu: procs::fmt_cpu(r.cpu).into(),
                 ws: format!("{} MB", r.ws_mb).into(),
+                io: procs::fmt_io(r.io_kbps).into(),
+                gpu: procs::fmt_gpu(r.gpu.map(u32::from), sampled).into(),
                 scale: format!("{:.0} %", scale * 100.0).into(),
                 ..p.detail.clone()
             });
@@ -535,6 +683,7 @@ pub(super) fn scan(_: &mut Vec<u64>) -> Vec<procs::RawProc> {
         ctime: 1,
         cpu_100ns: t / 100 * w,
         ws_bytes: ((i as u64 + 1) * 90) << 20,
+        io_bytes: t / 100 * w,
         name: name.into(),
     })
     .collect()

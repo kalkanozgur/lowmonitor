@@ -4,8 +4,34 @@ use serde::Deserialize;
 use std::{
     io,
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
+
+/// Tray simgesine sol tık ne yapar (ADR-0087). Sıra = Ayarlar listesi ve `cmd::CLICK + i`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LeftClick {
+    #[default]
+    Open,
+    Processes,
+    Ai,
+    Menu,
+    None,
+}
+
+impl LeftClick {
+    pub const ALL: [LeftClick; 5] = [
+        Self::Open,
+        Self::Processes,
+        Self::Ai,
+        Self::Menu,
+        Self::None,
+    ];
+
+    fn key(self) -> &'static str {
+        ["open", "processes", "ai", "menu", "none"][self as usize]
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -14,6 +40,7 @@ pub struct Prefs {
     pub balloons: bool,
     /// Açılışta ve 24 saatte bir yeni sürüm kontrolü
     pub update_check: bool,
+    pub left_click: LeftClick,
 }
 
 impl Default for Prefs {
@@ -21,6 +48,7 @@ impl Default for Prefs {
         Self {
             balloons: true,
             update_check: true,
+            left_click: LeftClick::Open,
         }
     }
 }
@@ -41,12 +69,18 @@ pub fn load() -> Prefs {
 
 static BALLOONS: AtomicBool = AtomicBool::new(true);
 static UPDATE_CHECK: AtomicBool = AtomicBool::new(true);
+static LEFT_CLICK: AtomicU8 = AtomicU8::new(0);
 
 /// Açılışta bir kez: dosyayı okur, thread'ler arası okunan değerleri kurar.
 pub fn init() {
     let p = load();
     BALLOONS.store(p.balloons, Ordering::Relaxed);
     UPDATE_CHECK.store(p.update_check, Ordering::Relaxed);
+    LEFT_CLICK.store(p.left_click as u8, Ordering::Relaxed);
+}
+
+pub fn left_click() -> LeftClick {
+    LeftClick::ALL[LEFT_CLICK.load(Ordering::Relaxed) as usize]
 }
 
 pub fn balloons() -> bool {
@@ -62,10 +96,12 @@ pub fn set(f: impl FnOnce(&mut Prefs)) -> io::Result<()> {
     let mut p = Prefs {
         balloons: balloons(),
         update_check: update_check(),
+        left_click: left_click(),
     };
     f(&mut p);
     BALLOONS.store(p.balloons, Ordering::Relaxed);
     UPDATE_CHECK.store(p.update_check, Ordering::Relaxed);
+    LEFT_CLICK.store(p.left_click as u8, Ordering::Relaxed);
     let path = path();
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
@@ -77,8 +113,11 @@ fn text(p: &Prefs) -> String {
     format!(
         "# LowMonitor tray tercihleri (tray menüsünden de değişir).\n\
          # balloons: alarm balonları; update_check: açılışta ve 24 saatte bir yeni sürüm kontrolü\n\
-         balloons = {}\nupdate_check = {}\n",
-        p.balloons, p.update_check
+         # left_click: simgeye sol tık: open, processes, ai, menu, none\n\
+         balloons = {}\nupdate_check = {}\nleft_click = \"{}\"\n",
+        p.balloons,
+        p.update_check,
+        p.left_click.key()
     )
 }
 
@@ -109,8 +148,16 @@ mod tests {
         let off = Prefs {
             balloons: false,
             update_check: false,
+            left_click: LeftClick::None,
         };
         assert_eq!(toml::from_str::<Prefs>(&text(&off)).unwrap(), off);
+        for c in LeftClick::ALL {
+            let p = Prefs {
+                left_click: c,
+                ..Prefs::default()
+            };
+            assert_eq!(toml::from_str::<Prefs>(&text(&p)).unwrap(), p);
+        }
         // tek alan yazılmışsa diğeri varsayılan (açık) kalır
         assert!(
             toml::from_str::<Prefs>("balloons = false")

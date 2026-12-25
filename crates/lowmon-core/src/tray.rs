@@ -45,6 +45,8 @@ pub mod cmd {
     pub const VIEW_LONG: usize = 46;
     pub const OC_HOOK_SET: usize = 47;
     pub const OC_HOOK_DEL: usize = 48;
+    /// + sol tık seçimi (arayüz, süreçler, AI, menü, hiçbiri; ADR-0087)
+    pub const CLICK: usize = 90;
     /// Aktif alarmları kapat (ADR-0056)
     pub const ALARM_DISMISS: usize = 80;
     /// + sağlayıcı sırası (Claude, Codex, Gemini)

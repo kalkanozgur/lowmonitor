@@ -27,6 +27,8 @@ pub struct Rec {
     pub gpu_c: Agg,
     pub disk: Agg,
     pub gpu_pct: Agg,
+    /// İkinci adaptör (ADR-0089). Bayt 18–19, değer + 1: eski kayıtlardaki 0 "veri yok" okunur.
+    pub gpu2_pct: Agg,
 }
 
 /// Ortalama + max (birim alana göre). `None` = veri yok.
@@ -52,6 +54,9 @@ impl Rec {
         }
         b[16] = p(self.gpu_pct.avg);
         b[17] = p(self.gpu_pct.max);
+        let p1 = |v: Option<f32>| v.map_or(0, |v| v.round().clamp(0.0, 100.0) as u8 + 1);
+        b[18] = p1(self.gpu2_pct.avg);
+        b[19] = p1(self.gpu2_pct.max);
         b
     }
 
@@ -61,6 +66,7 @@ impl Rec {
             v => Some(v as f32 / 10.0),
         };
         let p = |o: usize| (b[o] != NONE_P).then_some(b[o] as f32);
+        let p1 = |o: usize| b[o].checked_sub(1).map(f32::from);
         let agg = |o: usize| Agg {
             avg: c(o),
             max: c(o + 2),
@@ -73,6 +79,10 @@ impl Rec {
             gpu_pct: Agg {
                 avg: p(16),
                 max: p(17),
+            },
+            gpu2_pct: Agg {
+                avg: p1(18),
+                max: p1(19),
             },
         }
     }
@@ -107,7 +117,7 @@ impl Acc {
 #[derive(Default)]
 pub struct Minute {
     ts_min: u32,
-    acc: [Acc; 4],
+    acc: [Acc; 5],
 }
 
 impl Minute {
@@ -119,11 +129,9 @@ impl Minute {
             self.ts_min = m;
             self.acc = Default::default();
         }
-        for (a, v) in
-            self.acc
-                .iter_mut()
-                .zip([r.cpu_c, r.gpu_c, r.disk_c, r.gpu_pct.map(|p| p as i32)])
-        {
+        let pct = |v: Option<u32>| v.map(|p| p as i32);
+        let values = [r.cpu_c, r.gpu_c, r.disk_c, pct(r.gpu_pct), pct(r.gpu2_pct)];
+        for (a, v) in self.acc.iter_mut().zip(values) {
             a.add(v);
         }
         done
@@ -133,13 +141,14 @@ impl Minute {
         if self.ts_min == 0 || self.acc.iter().all(|a| a.n == 0) {
             return None;
         }
-        let [cpu, gpu_c, disk, gpu_pct] = self.acc.map(|a| a.agg());
+        let [cpu, gpu_c, disk, gpu_pct, gpu2_pct] = self.acc.map(|a| a.agg());
         Some(Rec {
             ts_min: self.ts_min,
             cpu,
             gpu_c,
             disk,
             gpu_pct,
+            gpu2_pct,
         })
     }
 }
@@ -214,6 +223,7 @@ pub fn buckets(recs: &[Rec], from_ms: u64, step_ms: u64, n: usize) -> Vec<Option
                 gpu_c: avg(|r| r.gpu_c),
                 disk: avg(|r| r.disk),
                 gpu_pct: avg(|r| r.gpu_pct),
+                gpu2_pct: avg(|r| r.gpu2_pct),
             })
         })
         .collect()
@@ -258,6 +268,7 @@ mod tests {
             cpu_c: Some(cpu),
             disk_c: Some(40),
             disk_pct: None,
+            gpu2_pct: gpu_pct.map(|p| p / 2),
         }
     }
 
@@ -283,7 +294,12 @@ mod tests {
             }
         );
         assert_eq!(r.gpu_c, Agg::default());
+        assert_eq!(r.gpu2_pct.max, Some(15.0));
         assert_eq!(Rec::decode(&r.encode()), r);
+        // Eski kayıt: bayt 18–19 sıfır → ikinci adaptör "veri yok"
+        let mut old = r.encode();
+        old[18..].fill(0);
+        assert_eq!(Rec::decode(&old).gpu2_pct, Agg::default());
     }
 
     #[test]

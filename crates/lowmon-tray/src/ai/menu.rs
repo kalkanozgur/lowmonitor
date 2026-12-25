@@ -1,8 +1,5 @@
 //! Tray menüsü ve durum metinleri.
 use super::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-};
 
 /// Tooltip için "%33/%68" (oturum/hafta); veri yoksa None.
 pub fn short() -> Option<String> {
@@ -140,6 +137,11 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
         .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
     out.push(("ag_hooks", u8::from(ag_hooks).to_string()));
     out.push(("ai_long", u8::from(LONG.get()).to_string()));
+    let codex = std::fs::read_to_string(lowmon_ai::hooks::codex_config_path())
+        .is_ok_and(|t| lowmon_ai::hooks::installed(&t));
+    out.push(("codex_hooks", u8::from(codex).to_string()));
+    let oc = lowmon_ai::hooks::oc_plugin_path().exists();
+    out.push(("oc_hooks", u8::from(oc).to_string()));
 }
 
 /// Hesap başına durum satırı (ADR-0059): "work · S 12% · W 30%" ya da hata.
@@ -158,128 +160,10 @@ pub(super) fn account_lines(st: &State) -> Vec<String> {
         .collect()
 }
 
-/// "AI kullanımı ▸"; dönen menü üst menüyle birlikte yok edilir.
-pub fn menu() -> HMENU {
+/// Menüdeki hata satırı: ayar ya da sorgu hatası varsa (yoksa satır yok).
+pub fn error() -> Option<String> {
     let st = AI.with_borrow(|a| a.as_ref().map(|(_, r)| r.state()).unwrap_or_default());
-    let line = CFG_ERR.with_borrow(|e| status(&st, now(), e.as_deref()));
-    // ADR-0052: hangi hesabın gösterildiği
-    let acc = account();
-    let line = if acc.is_empty() {
-        line
-    } else {
-        format!("org {}… · {line}", &acc[..8])
-    };
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
-    unsafe {
-        let sub = CreatePopupMenu();
-        AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(&line).as_ptr());
-        for l in account_lines(&st) {
-            AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(&l).as_ptr());
-        }
-        if let Some(h) = hint(&st.error) {
-            AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, crate::wide(h).as_ptr());
-        }
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        for (id, t) in [
-            (
-                ID_REPORT,
-                tr("Rapor (token dökümü)", "Report (token breakdown)"),
-            ),
-            (ID_NOW, tr("Şimdi yenile", "Refresh now")),
-            (ID_CFG, tr("Ayar dosyasını aç", "Open config file")),
-            (ID_RELOAD, tr("Ayarı yeniden yükle", "Reload config")),
-        ] {
-            AppendMenuW(sub, MF_STRING, id, crate::wide(t).as_ptr());
-        }
-        // ADR-0046: görünüm modu ve sağlayıcılar (taskbar.toml'a yazılır)
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        let side = MODE.get() == AiMode::Side;
-        for (id, t, on) in [
-            (
-                ID_VIEW_SIDE,
-                tr("Görünüm: yan yana", "View: side by side"),
-                side,
-            ),
-            (
-                ID_VIEW_ROT,
-                tr("Görünüm: dönüşümlü", "View: rotating"),
-                !side,
-            ),
-        ] {
-            let f = MF_STRING | if on { MF_CHECKED } else { 0 };
-            AppendMenuW(sub, f, id, crate::wide(t).as_ptr());
-        }
-        let f = MF_STRING | if LONG.get() { MF_CHECKED } else { 0 };
-        let t = tr("Görünüm: uzun satırlar", "View: long lines");
-        AppendMenuW(sub, f, ID_VIEW_LONG, crate::wide(t).as_ptr());
-        let provs = PROVIDERS.with_borrow(Vec::clone);
-        for (i, p) in Provider::ALL.into_iter().enumerate() {
-            let on = provs.contains(&p);
-            // son açık sağlayıcı kapatılamaz
-            let f = MF_STRING
-                | if on { MF_CHECKED } else { 0 }
-                | if on && provs.len() == 1 { MF_GRAYED } else { 0 };
-            AppendMenuW(sub, f, ID_PROV + i, crate::wide(p.name()).as_ptr());
-        }
-        // sessionKey: OAuth olmazsa claude.ai çerezi (DPAPI, `session.bin`)
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(
-            sub,
-            MF_STRING,
-            ID_KEY_SAVE,
-            crate::wide(tr(
-                "Panodan sessionKey kaydet",
-                "Save sessionKey from clipboard",
-            ))
-            .as_ptr(),
-        );
-        let has = if session_file().exists() {
-            0
-        } else {
-            MF_GRAYED
-        };
-        AppendMenuW(
-            sub,
-            MF_STRING | has,
-            ID_KEY_DEL,
-            crate::wide(tr("sessionKey'i sil", "Delete sessionKey")).as_ptr(),
-        );
-        // Etkinlik balonu hook'ları (ADR-0080): sağlayıcı başına bir kutu; işaretli = kurulu
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        let has = |p: std::path::PathBuf, f: fn(&str) -> bool| {
-            std::fs::read_to_string(p).is_ok_and(|t| f(&t))
-        };
-        for (on, set, del, name) in [
-            (claude_hooks_on(), ID_HOOK_SET, ID_HOOK_DEL, "Claude Code"),
-            (
-                has(
-                    lowmon_ai::hooks::codex_config_path(),
-                    lowmon_ai::hooks::installed,
-                ),
-                ID_CODEX_HOOK_SET,
-                ID_CODEX_HOOK_DEL,
-                "Codex",
-            ),
-            (
-                has(
-                    lowmon_ai::hooks::ag_config_path(),
-                    lowmon_ai::hooks::ag_installed,
-                ),
-                ID_AG_HOOK_SET,
-                ID_AG_HOOK_DEL,
-                "Antigravity",
-            ),
-            (
-                lowmon_ai::hooks::oc_plugin_path().exists(),
-                ID_OC_HOOK_SET,
-                ID_OC_HOOK_DEL,
-                "OpenCode",
-            ),
-        ] {
-            let f = MF_STRING | if on { MF_CHECKED } else { 0 };
-            let t = format!("{}: {name}", tr("Etkinlik balonu", "Activity bubble"));
-            AppendMenuW(sub, f, if on { del } else { set }, crate::wide(&t).as_ptr());
-        }
-        sub
-    }
+    CFG_ERR.with_borrow(|e| {
+        (e.is_some() || !st.error.is_empty()).then(|| status(&st, now(), e.as_deref()))
+    })
 }

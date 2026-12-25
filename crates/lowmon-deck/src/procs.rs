@@ -17,10 +17,12 @@ pub struct RawProc {
     pub cpu_100ns: u64,
     /// Private working set, bayt.
     pub ws_bytes: u64,
+    /// Okunan + yazılan toplam bayt.
+    pub io_bytes: u64,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     pub pid: u32,
     pub ctime: i64,
@@ -28,6 +30,10 @@ pub struct Row {
     /// Sistem kapasitesinin 0.01 %'u (10000 = tüm çekirdekler dolu).
     pub cpu: u16,
     pub ws_mb: u32,
+    /// Disk ve aygıt G/Ç'si, KB/s (yumuşatılmış).
+    pub io_kbps: u32,
+    /// GPU, 0.01 % biriminde; `None` = süreç açılamadı. Yalnız arayüz doldurur (ADR-0089).
+    pub gpu: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,14 +43,21 @@ pub enum SortBy {
 }
 
 /// CPU yumuşatma (EMA, α = 0,3 ≈ son 3 örnek): gösterilen değer ve sıralama bununla → liste zıplamaz.
-pub fn ema(prev: Option<u16>, v: u16) -> u16 {
-    prev.map_or(v, |p| (p as i32 + (v as i32 - p as i32) * 3 / 10) as u16)
+pub fn ema(prev: Option<u32>, v: u32) -> u32 {
+    prev.map_or(v, |p| (p as i64 + (v as i64 - p as i64) * 3 / 10) as u32)
 }
 
-/// Önceki taramanın CPU zamanları ve yumuşatılmış CPU; ölen süreçler her taramada düşer.
+/// Önceki örnek: sayaçlar ve yumuşatılmış değerler.
+struct Prev {
+    cpu_100ns: u64,
+    io_bytes: u64,
+    smooth: Option<(u32, u32)>,
+}
+
+/// Önceki taramanın sayaçları ve yumuşatılmış CPU / G/Ç; ölen süreçler her taramada düşer.
 #[derive(Default)]
 pub struct Tracker {
-    prev: HashMap<(u32, i64), (u64, Option<u16>)>,
+    prev: HashMap<(u32, i64), Prev>,
     prev_ms: Option<u64>,
 }
 
@@ -57,32 +70,46 @@ impl Tracker {
         procs: Vec<RawProc>,
         sort: SortBy,
     ) -> Vec<Row> {
-        let cap_100ns = self
-            .prev_ms
-            .map_or(0, |p| now_ms.saturating_sub(p) * 10_000 * ncpu.max(1));
+        let elapsed_ms = self.prev_ms.map_or(0, |p| now_ms.saturating_sub(p));
+        let cap_100ns = elapsed_ms * 10_000 * ncpu.max(1);
         let mut next = HashMap::with_capacity(procs.len());
         let mut rows: Vec<Row> = procs
             .into_iter()
             .map(|p| {
                 let key = (p.pid, p.ctime);
                 // İlk ölçüm yumuşatılmaz (0'dan başlamasın); ilk taramada değer yok → None
-                let cpu = match self.prev.get(&key) {
-                    Some(&(old, smooth)) if cap_100ns > 0 => {
-                        let raw = (p.cpu_100ns.saturating_sub(old).saturating_mul(10_000)
-                            / cap_100ns)
-                            .min(10_000);
-                        Some(ema(smooth, raw as u16))
+                let smooth = match self.prev.get(&key) {
+                    Some(old) if cap_100ns > 0 => {
+                        let cpu = (p.cpu_100ns.saturating_sub(old.cpu_100ns))
+                            .saturating_mul(10_000)
+                            / cap_100ns;
+                        let io = (p.io_bytes.saturating_sub(old.io_bytes)).saturating_mul(1000)
+                            / elapsed_ms
+                            / 1024;
+                        Some((
+                            ema(old.smooth.map(|s| s.0), cpu.min(10_000) as u32),
+                            ema(old.smooth.map(|s| s.1), io.min(u32::MAX as u64) as u32),
+                        ))
                     }
                     _ => None,
                 };
-                next.insert(key, (p.cpu_100ns, cpu));
-                let cpu = cpu.unwrap_or(0);
+                next.insert(
+                    key,
+                    Prev {
+                        cpu_100ns: p.cpu_100ns,
+                        io_bytes: p.io_bytes,
+                        smooth,
+                    },
+                );
+                let (cpu, io_kbps) = smooth.unwrap_or_default();
                 Row {
                     pid: p.pid,
                     ctime: p.ctime,
                     name: p.name,
-                    cpu,
+                    cpu: cpu as u16,
                     ws_mb: (p.ws_bytes >> 20) as u32,
+                    io_kbps,
+                    gpu: None,
                 }
             })
             .collect();
@@ -167,6 +194,7 @@ mod sys {
                     ctime: p.ctime,
                     cpu_100ns: p.cpu_100ns,
                     ws_bytes: p.ws_bytes,
+                    io_bytes: p.io_bytes,
                     name: String::from_utf16_lossy(p.name),
                 })
             });
@@ -260,6 +288,8 @@ mod tests {
             ctime,
             cpu_100ns,
             ws_bytes: ws_mb << 20,
+            // CPU sayacıyla aynı hızda büyüsün: testte G/Ç hızı elle hesaplanır
+            io_bytes: cpu_100ns,
             name: format!("p{pid}.exe"),
         }
     }
@@ -287,6 +317,7 @@ mod tests {
             SortBy::Cpu,
         );
         assert_eq!((r[0].pid, r[0].cpu, r[0].ws_mb), (10, 2_500, 50));
+        assert_eq!(r[0].io_kbps, 20_000_000 / 2 / 1024);
         assert_eq!((r[1].pid, r[1].cpu), (11, 0));
         let r = t.update(
             5_000,
@@ -322,8 +353,7 @@ mod tests {
             pid: 1234,
             ctime: 0,
             name: "Notepad.exe".into(),
-            cpu: 0,
-            ws_mb: 0,
+            ..Default::default()
         };
         assert!(matches(&r, ""));
         assert!(matches(&r, "note"));
