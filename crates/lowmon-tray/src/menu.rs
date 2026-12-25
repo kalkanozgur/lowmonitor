@@ -49,6 +49,7 @@ pub(super) fn left_click(hwnd: HWND) {
 const ID_PROCS: usize = 101;
 const ID_SETTINGS: usize = 102;
 const ID_DIR: usize = 103;
+const ID_RELOAD_ALL: usize = 104;
 
 /// Menünün içeriğini belirleyen durum (ADR-0088).
 #[derive(Default)]
@@ -61,6 +62,8 @@ pub(super) struct MenuState {
     pub ai_on: bool,
     pub muted: bool,
     pub alarms: bool,
+    /// Windows ile başlat açık (yalnız arayüzsüz menüde satır)
+    pub autostart: bool,
     /// Yeni sürümün etiketi (`v1.8.0`)
     pub update: Option<String>,
     /// İndirme / kurulum sürüyorsa durum metni
@@ -91,6 +94,42 @@ pub(super) fn rows(s: &MenuState) -> Vec<(usize, u32, String)> {
             ID_DIR,
             0,
             tr("Ayar klasörünü aç", "Open settings folder"),
+        );
+        row(
+            &mut v,
+            ID_RELOAD_ALL,
+            0,
+            tr("Ayarları yeniden yükle", "Reload settings"),
+        );
+        row(
+            &mut v,
+            ID_AUTO,
+            check_flag(s.autostart),
+            tr("Windows ile başlat", "Start with Windows"),
+        );
+        if s.ai {
+            for (id, tr_text, en_text) in [
+                (
+                    ai::ID_HOOK_SET,
+                    "Claude hook'larını kur",
+                    "Install Claude hooks",
+                ),
+                (
+                    ai::ID_HOOK_DEL,
+                    "Claude hook'larını kaldır",
+                    "Remove Claude hooks",
+                ),
+                (ai::ID_KEY_SAVE, "sessionKey kaydet…", "Save sessionKey…"),
+                (ai::ID_KEY_DEL, "sessionKey sil", "Delete sessionKey"),
+            ] {
+                row(&mut v, id, 0, tr(tr_text, en_text));
+            }
+        }
+        row(
+            &mut v,
+            ID_UPDATE_NOW,
+            0,
+            tr("GitHub'dan güncelle…", "Update from GitHub…"),
         );
         row(
             &mut v,
@@ -141,7 +180,7 @@ pub(super) fn rows(s: &MenuState) -> Vec<(usize, u32, String)> {
     sep(&mut v);
     if let Some(text) = &s.busy {
         row(&mut v, 0, MF_GRAYED, text);
-    } else if let Some(tag) = &s.update {
+    } else if let Some(tag) = s.update.as_ref().filter(|_| s.ui) {
         let text = format!("{} {tag}…", tr("Güncelle:", "Update to"));
         row(&mut v, ID_UPDATE_NOW, 0, &text);
     }
@@ -162,6 +201,7 @@ fn menu_state() -> MenuState {
         sys_on: tb.sys.enabled,
         ai_on: tb.ai.enabled,
         muted: muted(),
+        autostart: autostart::enabled(),
         alarms: !lock(&ALARMS).is_empty(),
         busy: matches!(st, update::Status::Downloading | update::Status::Installing)
             .then(|| update::describe(&st, tr)),
@@ -180,8 +220,15 @@ pub(super) fn menu(hwnd: HWND) {
         for (id, flags, text) in rows(&menu_state()) {
             AppendMenuW(m, flags, id, wide(&text).as_ptr());
         }
-        // Kalın satır: simgenin varsayılan eylemi
-        SetMenuDefaultItem(m, ID_UI as u32, 0);
+        // Kalın satır: simgeye sol tıkın yaptığı
+        if let Some(id) = match prefs::left_click() {
+            prefs::LeftClick::Open => Some(ID_UI),
+            prefs::LeftClick::Processes => Some(ID_PROCS),
+            prefs::LeftClick::Ai => Some(ai::ID_REPORT),
+            prefs::LeftClick::Menu | prefs::LeftClick::None => None,
+        } {
+            SetMenuDefaultItem(m, id as u32, 0);
+        }
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         // Menü dışına tıklayınca kapanması için (KB135788)
@@ -219,6 +266,11 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
             ID_UI => open_ui(hwnd, ""),
             ID_PROCS => open_ui(hwnd, "--processes"),
             ID_SETTINGS => open_ui(hwnd, "--settings"),
+            ID_RELOAD_ALL => {
+                command(hwnd, ID_RELOAD);
+                command(hwnd, ai::ID_RELOAD);
+                command(hwnd, volume::ID_RELOAD);
+            }
             ID_DIR => {
                 if let Some(dir) = lowmon_deck::config_path().parent() {
                     open_folder(hwnd, dir);
@@ -516,6 +568,10 @@ mod tests {
         };
         let got = ids(&s);
         assert!(got.contains(&ID_DIR) && got.contains(&ID_DIAG_REPORT));
+        // Arayüzsüz kurulum: dosyayla yapılamayanlar menüde kalır, güncelleme satırı tek
+        for id in [ID_AUTO, ID_RELOAD_ALL, ID_UPDATE_NOW] {
+            assert_eq!(got.iter().filter(|&&g| g == id).count(), 1, "{id}");
+        }
         assert!(!got.contains(&ID_UI) && !got.contains(&ID_TB_AI) && !got.contains(&ai::ID_NOW));
     }
 }

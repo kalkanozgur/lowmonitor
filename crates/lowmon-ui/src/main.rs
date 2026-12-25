@@ -78,7 +78,8 @@ fn main() -> Result<(), slint::PlatformError> {
     window_events(&ui);
     aitab::init(&ui, offset);
     #[cfg(windows)]
-    {
+    if !admin {
+        // Olaylar tek bekleyeni uyandırır: yönetici penceresi normal pencerenin isteğini kapmasın
         let w = ui.as_weak();
         win::on_show_page(move |tab| {
             let _ = w.upgrade_in_event_loop(move |ui| ui.set_tab(tab));

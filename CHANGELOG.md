@@ -11,6 +11,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Uygulama, kısayol ve exe simgeleri tepsi simgesinin yeni temasında; servis, net ve hook exe'lerinde de simge var
 - Tepsi simgesine sol tık ayarlanabilir: arayüz (varsayılan), Süreçler, AI panosu, menü, hiçbiri (ADR-0087)
 - Ayarlar'da Codex ve OpenCode etkinlik hook'ları (kur / kaldır)
+- Süreç ayrıntısında "Dosya konumunu aç"
 - Süreçler'de süreç başına G/Ç ve GPU sütunları, üstte CPU / bellek / disk / ağ / GPU toplamları (ADR-0089)
 - Geçmiş'te hibrit sistemlerin ayrık ve tümleşik GPU kullanımı ayrı çizgiler (ADR-0089)
 

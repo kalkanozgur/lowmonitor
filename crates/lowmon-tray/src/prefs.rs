@@ -110,14 +110,18 @@ pub fn set(f: impl FnOnce(&mut Prefs)) -> io::Result<()> {
 }
 
 fn text(p: &Prefs) -> String {
+    // Varsayılan sol tık yazılmaz: eski sürüm bilmediği anahtarda tüm dosyayı varsayılana döndürür
+    let click = if p.left_click == LeftClick::default() {
+        String::new()
+    } else {
+        format!("left_click = \"{}\"\n", p.left_click.key())
+    };
     format!(
         "# LowMonitor tray tercihleri (tray menüsünden de değişir).\n\
          # balloons: alarm balonları; update_check: açılışta ve 24 saatte bir yeni sürüm kontrolü\n\
          # left_click: simgeye sol tık: open, processes, ai, menu, none\n\
-         balloons = {}\nupdate_check = {}\nleft_click = \"{}\"\n",
-        p.balloons,
-        p.update_check,
-        p.left_click.key()
+         balloons = {}\nupdate_check = {}\n{click}",
+        p.balloons, p.update_check
     )
 }
 

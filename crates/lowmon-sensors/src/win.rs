@@ -248,8 +248,8 @@ struct Seen {
 pub struct GpuSample {
     /// Adaptör başına en yoğun motor; sıra `Reading::gpu_pct`, `gpu2_pct` ile aynı.
     pub totals: Vec<u32>,
-    /// Açılamayan süreç yok.
-    pub procs: HashMap<(u32, i64), u16>,
+    /// `None` = süreç açılamadı ya da sorgulanamadı.
+    pub procs: HashMap<(u32, i64), Option<u16>>,
 }
 
 /// Süreçler sekmesinin GPU sütunu: hibrit sistemde süreçlerin çoğu tümleşik GPU'da çalıştığı için iki
@@ -298,7 +298,7 @@ impl ProcGpu {
                 process: Process::open(key.0),
                 last: Vec::new(),
             });
-            if let Some(h) = seen.process.as_ref().map(|p| p.0) {
+            let value = seen.process.as_ref().map(|p| p.0).and_then(|h| {
                 let cur: Vec<(usize, u32, i64)> = self
                     .gpus
                     .iter()
@@ -314,14 +314,17 @@ impl ProcGpu {
                     })
                     .max()
                     .unwrap_or(0);
+                // Açıldı ama hiçbir düğüm sorgulanamadıysa (kısıtlı tutamaç) değer bilinmiyor
+                let failed = cur.is_empty() && self.gpus.iter().any(|g| !g.nodes.is_empty());
                 seen.last = cur;
                 let pct = if elapsed > 0.0 {
                     (10_000.0 * busiest.max(0) as f64 / elapsed).min(10_000.0)
                 } else {
                     0.0
                 };
-                out.insert(key, pct.round() as u16);
-            }
+                (!failed).then(|| pct.round() as u16)
+            });
+            out.insert(key, value);
             self.seen.insert(key, seen);
         }
         GpuSample { totals, procs: out }
