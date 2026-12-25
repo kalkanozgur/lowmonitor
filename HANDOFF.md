@@ -23,6 +23,7 @@
 - MQTT köprüsü, `wss://`, 64'ten çok çekirdek, kod imzalama: spek §15
 
 ## Yapılacaklar
+- [ ] ADR-0085'i ekranda dene: `DISK %` hücresi, Ayarlar'da yedek yuvadan HDD °C sürükleme; sonra bölüm doluluğu / az yer uyarısı
 - [ ] ADR-0079'u dene: Codex hook'larını kur, Codex'te güven ver, balon + simge nabzı + kısa satırlar
 - [ ] ADR-0080'i dene: ilk açılışta hook'lar, menü kutuları, Kısa / Uzun
 - [ ] ADR-0081'i dene: OpenCode çağrısında simge belirip kalkıyor mu, kırpışma rahatsız ediyor mu

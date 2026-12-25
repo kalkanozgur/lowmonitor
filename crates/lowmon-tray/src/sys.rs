@@ -1,12 +1,12 @@
 //! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun.
-//! CPU %, MEM %, ağ ↑↓ pipe `Sample`'ından (`Live`); GPU % / °C, CPU °C, disk °C `lowmon-sensors`'tan.
+//! CPU %, MEM %, ağ ↑↓ pipe `Sample`'ından (`Live`); GPU % / °C, CPU °C, disk % / °C `lowmon-sensors`'tan.
 //! Sensörler ayrı iş parçacığında, blok açıkken ya da deck sensör abonesi varken, 2 s'de bir okunur (PDH açılışı ~0,3 s,
 //! disk sorgusu 5–35 ms bekletir); sonuç `READING`'e yazılır, çizim UI thread'inde.
 use crate::{Live, ai};
 use lowmon_ai::usage::Level;
 use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
-use lowmon_taskbar::{Grid, Line, Sys, SysCell};
+use lowmon_taskbar::{Grid, Line, SYS_SLOTS, Sys, SysCell};
 use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -129,6 +129,7 @@ pub fn sync(hwnd: HWND) {
         gpu: true,
         cpu_temp: CPU_TEMP.load(Ordering::Relaxed),
         disk_temp: true,
+        disk_pct: true,
     };
     let spawned = std::thread::Builder::new()
         .name("sensors".into())
@@ -271,13 +272,14 @@ pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light:
         SysCell::Gpu => pct("GPU", r.gpu_pct.map(|v| v as i32)),
         SysCell::GpuC => cell("GPU", r.gpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
         SysCell::Mem => pct("MEM", mem),
+        SysCell::Disk => pct("DISK", r.disk_pct.map(|v| v as i32)),
         SysCell::DiskC => cell("HDD", r.disk_c, "°C", c.disk_warn_c, c.disk_crit_c),
         SysCell::Up => net("↑", live.map(|l| l.tx_bps)),
         SysCell::Down => net("↓", live.map(|l| l.rx_bps)),
     };
     // Sütun = çift (üst, alt): ikisi de kapalıysa sütun çıkar, biri kapalıysa yeri boş kalır (satır kaymaz)
     let mut rows = [Vec::new(), Vec::new()];
-    for pair in c.order.chunks(2) {
+    for pair in c.order[..SYS_SLOTS].chunks(2) {
         if pair.iter().any(|&k| c.shows(k)) {
             for (row, &k) in rows.iter_mut().zip(pair) {
                 row.push(if c.shows(k) {
@@ -334,6 +336,7 @@ mod tests {
             gpu_c: Some(92),
             cpu_c: Some(81),
             disk_c: None,
+            disk_pct: Some(12),
         };
         let c = Sys::default();
         let g = grid(Some(&live), &r, 16_000_000, &c, false);
@@ -345,7 +348,7 @@ mod tests {
         );
         assert_eq!(
             text(1),
-            ["CPU: 81 °C", "GPU: 92 °C", "HDD: —", "↓: 22.6 KB/s"]
+            ["CPU: 81 °C", "GPU: 92 °C", "DISK: 12 %", "↓: 22.6 KB/s"]
         );
         assert!(!g.right);
         let rgb = |row: usize, col: usize| g.rows[row][col].rgb;
@@ -353,7 +356,20 @@ mod tests {
         assert_eq!(rgb(0, 2), 0xF0A030); // MEM 88 ≥ 75
         assert_eq!(rgb(1, 0), 0xF0A030); // CPU 81 °C ≥ 80
         assert_eq!(rgb(1, 1), 0xE5484D); // GPU 92 °C ≥ 90
-        assert_eq!(rgb(1, 2), 0x9A9A9A); // sensör yok
+        assert_eq!(rgb(1, 2), 0xFFFFFF);
+        // yedekteki disk sıcaklığı yuvaya alınınca görünür; sensör yoksa gri
+        let swapped = grid(
+            Some(&live),
+            &r,
+            16_000_000,
+            &Sys {
+                order: lowmon_taskbar::parse_order("cpu,cpu_c,gpu,gpu_c,mem,disk_c,up,down,disk"),
+                ..c
+            },
+            false,
+        );
+        assert_eq!(swapped.rows[1][2].text, "HDD: —");
+        assert_eq!(swapped.rows[1][2].rgb, 0x9A9A9A);
         // servis kapalı: CPU %, MEM, ağ boş; sensörler kalır
         let g = grid(None, &r, 16_000_000, &c, true);
         assert_eq!(g.rows[0][0].text, "CPU: —");
@@ -372,7 +388,7 @@ mod tests {
             ..Sys::default()
         });
         assert_eq!(gpu_off[0], ["CPU: 15 %", "MEM: 88 %", "↑: 0.67 KB/s"]);
-        assert_eq!(gpu_off[1], ["CPU: 81 °C", "HDD: —", "↓: 22.6 KB/s"]);
+        assert_eq!(gpu_off[1], ["CPU: 81 °C", "DISK: 12 %", "↓: 22.6 KB/s"]);
         let cpu_pct_off = rows(Sys {
             show_cpu: false,
             ..Sys::default()
@@ -394,6 +410,7 @@ mod tests {
             show_gpu: false,
             show_gpu_c: false,
             show_mem: false,
+            show_disk: false,
             show_disk_c: false,
             show_up: false,
             show_down: false,

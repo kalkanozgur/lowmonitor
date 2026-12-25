@@ -257,6 +257,7 @@ mod tests {
             gpu_c: None,
             cpu_c: Some(cpu),
             disk_c: Some(40),
+            disk_pct: None,
         }
     }
 

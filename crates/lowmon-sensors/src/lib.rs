@@ -2,6 +2,7 @@
 //! Üç bağımsız kaynak; biri yoksa / hata verirse o alan `None`, diğerleri çalışır:
 //! - GPU % ve °C: D3DKMT (Görev Yöneticisi'nin yolu; üretici DLL'i yok). Hibrit sistemde ayrık GPU,
 //!   en yoğun motorun kullanımı. NVML denendi: aynı değer, ama sürece +19,8 MiB (ölçüm 2026-11-17)
+//! - disk %: `IOCTL_DISK_PERFORMANCE` boşta / sorgu süresi farkı, en meşgul disk (ADR-0085)
 //! - disk °C: `IOCTL_STORAGE_QUERY_PROPERTY` + `StorageDeviceTemperatureProperty`, en sıcak disk
 //! - CPU °C: ACPI termal bölge, PDH sayacı. Spek §1 "PDH yok" kuralına ADR-0033 istisnası:
 //!   yalnız bu sayaç, yalnız tray. Çip sıcaklığı değil, kaba olabilir. Termal bölgesi olmayan kartlarda
@@ -20,6 +21,8 @@ pub struct Reading {
     pub gpu_c: Option<i32>,
     pub cpu_c: Option<i32>,
     pub disk_c: Option<i32>,
+    /// En meşgul fiziksel diskin aktif süresi, 0..100
+    pub disk_pct: Option<u32>,
 }
 
 /// Açılacak kaynaklar (ölçümde ve ayarda tek tek kapatılabilsin).
@@ -28,6 +31,7 @@ pub struct Sources {
     pub gpu: bool,
     pub cpu_temp: bool,
     pub disk_temp: bool,
+    pub disk_pct: bool,
 }
 
 impl Default for Sources {
@@ -36,6 +40,7 @@ impl Default for Sources {
             gpu: true,
             cpu_temp: true,
             disk_temp: true,
+            disk_pct: true,
         }
     }
 }
@@ -64,6 +69,14 @@ pub fn usage_pct(running_delta: i64, elapsed: f64) -> u32 {
     (100.0 * running_delta.max(0) as f64 / elapsed)
         .round()
         .min(100.0) as u32
+}
+
+/// Diskin aktif süresi (Görev Yöneticisi "Disk %"): iki `(IdleTime, QueryTime)` okuması (100 ns) →
+/// 0..100. Sayaç ilerlemediyse `None`.
+pub fn busy_pct(prev: (i64, i64), cur: (i64, i64)) -> Option<u32> {
+    let query = cur.1.saturating_sub(prev.1);
+    let idle = cur.0.saturating_sub(prev.0);
+    (query > 0).then(|| usage_pct(query.saturating_sub(idle), query as f64))
 }
 
 /// PDH termal bölge değeri Kelvin; makul aralık dışı (0, bozuk bölge) → `None`.
@@ -253,6 +266,15 @@ mod tests {
         assert_eq!(usage_pct(30_000_000, 20_000_000.0), 100);
         assert_eq!(usage_pct(-5, 20_000_000.0), 0);
         assert_eq!(usage_pct(5, 0.0), 0);
+    }
+
+    #[test]
+    fn busy() {
+        assert_eq!(busy_pct((0, 0), (15, 20)), Some(25));
+        // boşta süre pencereden uzun / geriye giden sayaç → aralıkta kalır
+        assert_eq!(busy_pct((0, 0), (30, 20)), Some(0));
+        assert_eq!(busy_pct((50, 0), (0, 20)), Some(100));
+        assert_eq!(busy_pct((0, 20), (5, 20)), None);
     }
 
     #[test]

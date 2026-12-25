@@ -21,7 +21,7 @@ pub(super) fn settings_load(ui: &MainWindow, note: Option<String>) {
     );
 }
 
-fn sys_order() -> [SysCell; 8] {
+fn sys_order() -> [SysCell; 9] {
     lowmon_taskbar::Config::load(&lowmon_taskbar::config_path())
         .unwrap_or_default()
         .sys

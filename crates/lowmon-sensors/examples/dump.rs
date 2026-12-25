@@ -15,6 +15,7 @@ fn main() {
         gpu: on("gpu"),
         cpu_temp: on("cpu"),
         disk_temp: on("disk"),
+        disk_pct: on("disk"),
     };
     let t0 = std::time::Instant::now();
     let mut s = Sensors::open(src);
@@ -28,10 +29,11 @@ fn main() {
         let t = std::time::Instant::now();
         let r = s.read();
         println!(
-            "GPU: {}  GPU: {}  CPU: {}  HDD: {}   ({} µs)",
+            "GPU: {}  GPU: {}  CPU: {}  DISK: {}  HDD: {}   ({} µs)",
             show(r.gpu_pct.map(i64::from), "%"),
             show(r.gpu_c.map(i64::from), "°C"),
             show(r.cpu_c.map(i64::from), "°C"),
+            show(r.disk_pct.map(i64::from), "%"),
             show(r.disk_c.map(i64::from), "°C"),
             t.elapsed().as_micros()
         );
