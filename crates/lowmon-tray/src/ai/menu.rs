@@ -99,7 +99,7 @@ fn ag_status_line(now: i64) -> String {
         "agy" => "agy CLI",
         _ => tr("yerel RPC", "local RPC"),
     };
-    let mins = (now - g.last_fetch).max(0) / 60;
+    let mins = (now - g.groups[0].fetched_at).max(0) / 60;
     format!(
         "{src} · {} {} · {mins} {}",
         g.groups.len(),

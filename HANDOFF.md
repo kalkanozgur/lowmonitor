@@ -23,6 +23,9 @@
 - MQTT köprüsü, `wss://`, 64'ten çok çekirdek, kod imzalama: spek §15
 
 ## Yapılacaklar
+- [ ] **2026-12-26:** Claude'dan `agy` alt ajan / konsey sorgusu yapılınca her sonuç AI balonunda yeşil "bitti" bildirimi olarak kalıyor; düzenlenecek
+- [ ] ADR-0077'yi ekranda dene: Antigravity ve `agy` kapalıyken soluk son değer; `agy -p` bitince yenilenme
+- [ ] OpenCode token / model verisi AI sekmesine (`opencode db --format json`)
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği (ikinci monitör, gizlenen taskbar), arayüzden port değiştirme, kurulumu iptal, USB "Güvenle kaldır", Esc, açık tema, GitHub'dan güncelleme
 - [ ] `TaskCreate` / `TaskUpdate` plan araçlarını oku (şimdi yalnız `update_plan`, `TodoWrite`)
 - [ ] `docs/referans/2026-12-22-kod-incelemesi.md` "Ayrı oturuma kalanlar" B–E

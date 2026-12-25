@@ -335,6 +335,8 @@ pub fn drain_hooks() {
                     ));
                 }
             }
+        } else if ev.hook == lowmon_ai::activity::Hook::Stop {
+            lowmon_ai::antigravity::turn_ended(); // ADR-0077
         } else if !ev.tool.is_empty() && AG_TOOLS.with_borrow_mut(|t| t.insert(ev.tool.clone())) {
             // ADR-0067 Faz 2 için: yalnız araç adı ve argüman adları (değer yok)
             log(&format!("antigravity araç: {} [{}]", ev.tool, ev.arg_keys));

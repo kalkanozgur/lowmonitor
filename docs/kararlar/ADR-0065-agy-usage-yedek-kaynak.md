@@ -1,6 +1,6 @@
 # ADR-0065 — Gemini kotası için `agy usage` yedek kaynağı
 
-- **Durum:** Kabul (2026-12-14)
+- **Durum:** Kabul (2026-12-14); madde 3, biten tur sorgusu için ADR-0077 ile değişti
 - **Bağlam:** ADR-0064 kotayı yalnız masaüstü Antigravity'nin `hub_<port>.json` betimleyicisi + yerel RPC ile okur. Gemini CLI eskidi; kullanıcı yerine Antigravity CLI'yi (`agy`, `%LOCALAPPDATA%\agy\bin\agy.exe`) kullanıyor. `agy` kendi `language_server`'ını açar ama hub dosyası yazmaz → masaüstü kapalıyken veri yok. ADR-0064 `agy` alt sürecini "`usage` alt komutu yok, 10–20 sn" diye elemişti; güncel `agy` (2026-12-14) `usage` alt komutunu sunuyor.
 - **Ölçüm (2026-12-14, bu PC):** `agy usage` 3 tur: 4,0–4,6 sn, `agy.exe` CPU ≈ 0,9 sn/tur (açtığı `language_server` alt süreci dahil değil); bitince geride süreç kalmıyor. Çıktı TSV: `grup \t pencere \t NN% (kalan) \t sıfırlanma` (sıfırlanma boş olabilir).
 - **Karar:**

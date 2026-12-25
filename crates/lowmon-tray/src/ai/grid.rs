@@ -94,7 +94,7 @@ pub(super) fn gemini_grid(i: usize, cfg: &Config, now: i64, light: bool) -> Grid
                 snapshot: Some(g.snapshot),
                 fetched_at: g.fetched_at,
                 source: g.source,
-                // Varsayılan `false` durumu hep "eski" (soluk) çizdiriyordu; veri yalnız istemci açıkken gelir
+                // Varsayılan `false` hep "eski" (soluk) çizdirirdi; saklı değer yaşından solar (ADR-0077)
                 active: true,
                 ..Default::default()
             };
