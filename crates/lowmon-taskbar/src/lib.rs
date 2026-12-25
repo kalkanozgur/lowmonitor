@@ -343,6 +343,32 @@ pub struct Sys {
     pub show_disk_c: bool,
     pub show_up: bool,
     pub show_down: bool,
+    /// Hücre sırası (ADR-0083): virgüllü ad listesi (`"cpu,cpu_c,…"`), ardışık çiftler bir sütun (üst, alt)
+    #[serde(deserialize_with = "de_order")]
+    pub order: [SysCell; 8],
+}
+
+fn de_order<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[SysCell; 8], D::Error> {
+    Ok(parse_order(&String::deserialize(d)?))
+}
+
+/// Bilinmeyen ve yinelenen ad atlanır, eksik hücreler varsayılan sırayla sona eklenir.
+pub fn parse_order(s: &str) -> [SysCell; 8] {
+    let mut out = Vec::with_capacity(8);
+    let named = s
+        .split(',')
+        .filter_map(|n| SYS_CELLS.into_iter().find(|c| c.name() == n.trim()));
+    for c in named.chain(SYS_CELLS) {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    std::array::from_fn(|i| out[i])
+}
+
+/// `taskbar.toml` `[sys] order` değeri.
+pub fn order_text(order: &[SysCell; 8]) -> String {
+    order.map(SysCell::name).join(",")
 }
 
 /// Sistem ızgarası hücreleri, çizim sırasıyla: ardışık çiftler bir sütun (üst, alt). Tümü açıkken eski 2×4 düzen.
@@ -370,6 +396,11 @@ pub const SYS_CELLS: [SysCell; 8] = [
 ];
 
 impl SysCell {
+    /// `order` listesindeki ad
+    pub fn name(self) -> &'static str {
+        &self.key()["show_".len()..]
+    }
+
     /// `taskbar.toml` `[sys]` anahtarı
     pub fn key(self) -> &'static str {
         match self {
@@ -423,6 +454,7 @@ impl Default for Sys {
             show_disk_c: true,
             show_up: true,
             show_down: true,
+            order: SYS_CELLS,
         }
     }
 }
@@ -691,6 +723,17 @@ bubble = true
         assert_eq!(anchor(1920, Some(1772), Some(1800), 8, 110), 1764);
         assert_eq!(scale(8, 144), 12);
         assert_eq!(scale(110, 96), 110);
+    }
+
+    #[test]
+    fn sys_order_is_lenient() {
+        let c = Config::parse("[sys]\norder = \"mem, nope,cpu,mem\"").unwrap();
+        assert_eq!(
+            c.sys.order[..3],
+            [SysCell::Mem, SysCell::Cpu, SysCell::CpuC]
+        );
+        assert_eq!(parse_order(&order_text(&c.sys.order)), c.sys.order);
+        assert_eq!(Config::parse("").unwrap().sys.order, SYS_CELLS);
     }
 
     #[test]

@@ -86,6 +86,65 @@ component Group inherits Text {
     font-weight: 600;
 }
 
+// Sistem ızgarası önizlemesi (ADR-0083): sürükle-bırak ya da tıkla-tıkla iki hücrenin yerini değiştirir.
+// Yuva = sütun*2 + satır; `order[yuva]` = hücre (SYS_CELLS sırası).
+component CellGrid inherits Rectangle {
+    in property <[int]> order;
+    in property <[string]> names;
+    in property <[bool]> shown;
+    callback swap(int, int);
+    property <int> picked: -1;
+    property <int> from: -1;
+    property <int> over: -1;
+    property <length> tw: 138px;
+    property <length> th: 40px;
+    property <length> sp: 8px;
+    width: 4 * tw + 3 * sp;
+    height: 2 * th + sp;
+    pure function slot-at(x: length, y: length) -> int {
+        if (x < 0px || y < 0px || x >= self.width || y >= self.height) { return -1; }
+        return floor(x / (self.tw + self.sp)) * 2 + floor(y / (self.th + self.sp));
+    }
+    for cell[slot] in root.order: Rectangle {
+        x: floor(slot / 2) * (root.tw + root.sp);
+        y: mod(slot, 2) * (root.th + root.sp);
+        width: root.tw;
+        height: root.th;
+        border-radius: Theme.radius-small;
+        background: ta.has-hover ? Theme.surface-hover : Theme.surface;
+        border-width: root.picked == slot || root.from == slot || root.over == slot ? 2px : 1px;
+        border-color: root.picked == slot || root.from == slot || root.over == slot ? Theme.accent : Theme.stroke;
+        Text {
+            text: root.names[cell];
+            color: root.shown.length > cell && !root.shown[cell] ? Theme.disabled : Theme.text;
+            font-size: Theme.font-caption;
+        }
+        ta := TouchArea {
+            mouse-cursor: grab;
+            moved => {
+                root.from = slot;
+                root.over = root.slot-at(parent.x + self.mouse-x, parent.y + self.mouse-y);
+            }
+            pointer-event(e) => {
+                if (e.button != PointerEventButton.left || e.kind != PointerEventKind.up) { return; }
+                root.from = -1;
+                root.over = -1;
+                let to = root.slot-at(parent.x + self.mouse-x, parent.y + self.mouse-y);
+                if (to < 0) { return; }
+                if (to != slot) {
+                    root.picked = -1;
+                    root.swap(slot, to);
+                } else if (root.picked < 0) {
+                    root.picked = slot;
+                } else {
+                    if (root.picked != slot) { root.swap(root.picked, slot); }
+                    root.picked = -1;
+                }
+            }
+        }
+    }
+}
+
 component Small inherits LineEdit {
     width: 80px;
 }
@@ -108,6 +167,9 @@ export component SettingsPage inherits Rectangle {
     callback svc-save();
     callback elevate();
     callback cmd(int);
+    in property <[int]> sys-order;
+    callback sys-swap(int, int);
+    callback sys-reset();
     property <bool> on: root.tray.running;
 
     HorizontalLayout {
@@ -250,6 +312,21 @@ export component SettingsPage inherits Rectangle {
                             title: Lang.t("CPU sıcaklığı", "CPU temperature");
                             sub: Lang.t("Sensör okuma ~4 MiB ek bellek", "Sensor reading uses ~4 MiB more memory");
                             Toggle { checked: root.st.cpu-temp; toggled => { root.st.cpu-temp = !root.st.cpu-temp; } }
+                        }
+                        Row {
+                            title: Lang.t("Hücre yerleşimi", "Cell layout");
+                            sub: Lang.t("Sürükleyip bırakın ya da iki hücreye tıklayın; hemen uygulanır", "Drag and drop, or click two cells; applied at once");
+                            Button { text: Lang.t("Varsayılan", "Default"); clicked => { root.sys-reset(); } }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            padding: 4px;
+                            CellGrid {
+                                order: root.sys-order;
+                                names: ["CPU %", "CPU °C", "GPU %", "GPU °C", "MEM %", "HDD °C", "↑", "↓"];
+                                shown: root.tray.cells;
+                                swap(a, b) => { root.sys-swap(a, b); }
+                            }
                         }
                         // SYS_CELLS sırası; tray yazar ve göstergeyi yeniden kurar (cmd 60 + i)
                         for l[i] in [

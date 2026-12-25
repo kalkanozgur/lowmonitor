@@ -6,7 +6,7 @@ use crate::{Live, ai};
 use lowmon_ai::usage::Level;
 use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
-use lowmon_taskbar::{Grid, Line, SYS_CELLS, Sys, SysCell};
+use lowmon_taskbar::{Grid, Line, Sys, SysCell};
 use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -277,7 +277,7 @@ pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light:
     };
     // Sütun = çift (üst, alt): ikisi de kapalıysa sütun çıkar, biri kapalıysa yeri boş kalır (satır kaymaz)
     let mut rows = [Vec::new(), Vec::new()];
-    for pair in SYS_CELLS.chunks(2) {
+    for pair in c.order.chunks(2) {
         if pair.iter().any(|&k| c.shows(k)) {
             for (row, &k) in rows.iter_mut().zip(pair) {
                 row.push(if c.shows(k) {
