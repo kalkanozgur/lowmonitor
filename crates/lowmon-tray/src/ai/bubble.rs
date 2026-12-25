@@ -82,6 +82,21 @@ pub(super) fn ag_activity(light: bool) -> (Option<u32>, Option<u8>) {
     }
 }
 
+/// Codex simgesinin etkinlik rengi (ADR-0079): çalışırken metin rengi ↔ ChatGPT yeşili nabzı.
+pub(super) fn codex_activity(light: bool) -> Option<u32> {
+    use lowmon_ai::activity::{Kind, Source};
+    let kind = ACTIVITY.with_borrow(|a| a.kinds_for(Source::Codex).map(|(k, _)| k).min())?;
+    Some(if kind == Kind::Working {
+        codex_pulse(color(Level::Normal, light), anim_ms())
+    } else {
+        kind_rgb(kind, light)
+    })
+}
+
+fn codex_pulse(base: u32, now_ms: i64) -> u32 {
+    pulse(base, 0x10A37F, now_ms)
+}
+
 /// Hesabın (giriş sırası) etkinlik rengi: her blok kendi oturumlarıyla yanar, hepsi aynı anda yanıp
 /// söner (kullanıcı, 2026-12-13). Hesabı bilinmeyen oturum ilk bloğun.
 pub(super) fn account_rgb(i: usize, light: bool) -> Option<u32> {
@@ -112,11 +127,14 @@ fn done_rgb(light: bool) -> u32 {
 /// Metin rengi ↔ sarı `#FFB74D`, `sin²` ile `BLINK_LEVELS` kademede, `BLINK_PERIOD_MS` tur; zaman tabanlı
 /// (zamanlayıcı kayması rengi bozmaz). Kademe: aynı renk art arda gelir, `blink_tick` çizimi atlar.
 pub(super) fn blink(base: u32, now_ms: i64) -> u32 {
-    const YELLOW: u32 = 0xFFB74D;
+    pulse(base, 0xFFB74D, now_ms)
+}
+
+fn pulse(base: u32, to: u32, now_ms: i64) -> u32 {
     let t = now_ms.rem_euclid(BLINK_PERIOD_MS) as f32 / BLINK_PERIOD_MS as f32;
     let k = ((std::f32::consts::PI * t).sin().powi(2) * BLINK_LEVELS).round() / BLINK_LEVELS;
     let ch = |s: u32| {
-        let (a, b) = (((base >> s) & 0xFF) as f32, ((YELLOW >> s) & 0xFF) as f32);
+        let (a, b) = (((base >> s) & 0xFF) as f32, ((to >> s) & 0xFF) as f32);
         ((a + (b - a) * k).round() as u32) << s
     };
     ch(16) | ch(8) | ch(0)
@@ -125,10 +143,11 @@ pub(super) fn blink(base: u32, now_ms: i64) -> u32 {
 /// Yanıp sönme zamanlayıcısı yalnız Claude ya da Antigravity "çalışıyor" ve ilgili blok görünürken kurulu.
 pub(super) fn sync_blink() {
     use lowmon_ai::activity::Source;
-    let (c_work, ag_work) = ACTIVITY.with_borrow(|a| {
+    let (c_work, ag_work, cx_work) = ACTIVITY.with_borrow(|a| {
         (
             a.has_working(Source::Claude),
             a.has_working(Source::Antigravity),
+            a.has_working(Source::Codex),
         )
     });
     let visible = |target| {
@@ -146,7 +165,9 @@ pub(super) fn sync_blink() {
     } else {
         BLINK_STEP_MS
     };
-    let active = (c_work && visible(Provider::Claude)) || (ag_work && visible(Provider::Gemini));
+    let active = (c_work && visible(Provider::Claude))
+        || (ag_work && visible(Provider::Gemini))
+        || (cx_work && visible(Provider::Codex));
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
     unsafe {
@@ -174,7 +195,7 @@ pub(super) fn recolor(light: bool) -> bool {
                 Provider::Claude if accounts => (account_rgb(i, light), None),
                 Provider::Claude => (activity_rgb(light), None),
                 Provider::Gemini => ag_activity(light),
-                Provider::Codex => (None, None),
+                Provider::Codex => (codex_activity(light), None),
             };
             rgb.is_none_or(|rgb| b.recolor(BLOCK + k, rgb, wave))
         })
@@ -184,10 +205,11 @@ pub(super) fn recolor(light: bool) -> bool {
 /// `TIMER_BLINK`: Claude rengi ya da Antigravity dalga fazı değiştiyse yeniden çizer (≤ 4 çizim/s, ADR-0051/0066).
 pub fn blink_tick() {
     use lowmon_ai::activity::Source;
-    let (c_work, ag_work) = ACTIVITY.with_borrow(|a| {
+    let (c_work, ag_work, cx_work) = ACTIVITY.with_borrow(|a| {
         (
             a.has_working(Source::Claude),
             a.has_working(Source::Antigravity),
+            a.has_working(Source::Codex),
         )
     });
     let away = user_away();
@@ -198,7 +220,8 @@ pub fn blink_tick() {
     // Kademe yeter: tema (kayıt defteri) her tikte okunmaz, değişimi `DEFER_THEME` çizer
     let c = c_work.then(|| blink(color(Level::Normal, false), anim_ms()));
     let w = ag_work.then(|| wave_phase(anim_ms()));
-    if BLINK_LAST.replace(Some((c, w))) != Some((c, w)) {
+    let x = cx_work.then(|| codex_pulse(color(Level::Normal, false), anim_ms()));
+    if BLINK_LAST.replace(Some((c, w, x))) != Some((c, w, x)) {
         let (at, light) = RENDERED.get();
         // Tam tur sürer: Codex / Gemini okuması ve süre metinleri `render`'da
         if !(0..RENDER_EVERY_MS).contains(&(now_ms - at)) || !recolor(light) {
@@ -426,6 +449,8 @@ pub(super) fn bubble_block(working: bool) -> usize {
     let a = ACTIVITY.with_borrow(|a| a.split(working));
     let want = if a.shown_source() == Some(lowmon_ai::activity::Source::Antigravity) {
         (Provider::Gemini, 0)
+    } else if a.shown_source() == Some(lowmon_ai::activity::Source::Codex) {
+        (Provider::Codex, 0)
     } else {
         (
             Provider::Claude,

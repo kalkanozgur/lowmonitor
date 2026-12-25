@@ -537,6 +537,23 @@ fn valid_tool_id(id: &[u8]) -> bool {
             .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
+/// Codex hook'u (`lowmon-hook.exe codex`, ADR-0079): Claude ile aynı alanlar; izin istemi "bekliyor" olur,
+/// Claude'un başlattığı `codex exec` "bitti" balonu bırakmaz (ADR-0078 ile aynı kural).
+fn codex_message(
+    doc: &[u8],
+    window: impl FnOnce() -> Option<usize>,
+    child: bool,
+) -> Option<Vec<u8>> {
+    let event: &[u8] = match field(doc, "hook_event_name")? {
+        b"PermissionRequest" => b"Notification",
+        b"Stop" if child => b"SessionEnd",
+        e => e,
+    };
+    let mut out = b"{\"source\":\"codex\",".to_vec();
+    out.extend_from_slice(&message_as(event, doc, window, None, None)?[1..]);
+    Some(out)
+}
+
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
 /// `window`: `wants_window` olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
 /// `host`: Claude masaüstü oturum kimliği (`host_session`), `org`: oturumun org'u; aynı olaylarda.
@@ -546,8 +563,17 @@ fn message(
     host: Option<&str>,
     org: Option<&str>,
 ) -> Option<Vec<u8>> {
+    message_as(field(doc, "hook_event_name")?, doc, window, host, org)
+}
+
+fn message_as(
+    event: &[u8],
+    doc: &[u8],
+    window: impl FnOnce() -> Option<usize>,
+    host: Option<&str>,
+    org: Option<&str>,
+) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(256);
-    let event = field(doc, "hook_event_name")?;
     out.extend_from_slice(b"{\"hook_event_name\":\"");
     out.extend_from_slice(event);
     out.extend_from_slice(b"\",\"session_id\":\"");
@@ -741,15 +767,23 @@ fn send(_: &[u8]) {}
 fn main() {
     let mut stdin = std::io::stdin().lock();
     let (head, tail) = read_stdin(&mut stdin);
-    let (msg, reply) = parse_message(
-        &head,
-        &tail,
-        window,
-        host_session().as_deref(),
-        org().as_deref(),
-        // Claude Code alt süreçlerine geçer; `agy` hook'u da miras alır
-        std::env::var_os("CLAUDECODE").is_some(),
-    );
+    // Claude Code alt süreçlerine geçer; `agy` / `codex` hook'u da miras alır
+    let child = std::env::var_os("CLAUDECODE").is_some();
+    let (msg, reply) = if std::env::args().nth(1).as_deref() == Some("codex") {
+        // `Stop` çıkış 0 ise stdout JSON ister
+        let reply: &'static [u8] = b"{}\n";
+        let stop = field(&head, "hook_event_name") == Some(b"Stop");
+        (codex_message(&head, window, child), stop.then_some(reply))
+    } else {
+        parse_message(
+            &head,
+            &tail,
+            window,
+            host_session().as_deref(),
+            org().as_deref(),
+            child,
+        )
+    };
     if let Some(msg) = msg {
         send(&msg);
     }
@@ -767,6 +801,20 @@ mod tests {
 
     fn msg(doc: &str) -> Option<String> {
         message(doc.as_bytes(), || None, None, None).map(|m| String::from_utf8(m).unwrap())
+    }
+
+    #[test]
+    fn codex_events() {
+        let m = |ev: &str, child| {
+            let doc = format!(r#"{{"session_id":"s","hook_event_name":"{ev}"}}"#);
+            String::from_utf8(codex_message(doc.as_bytes(), || None, child).unwrap()).unwrap()
+        };
+        assert_eq!(
+            m("PermissionRequest", false),
+            r#"{"source":"codex","hook_event_name":"Notification","session_id":"s"}"#
+        );
+        assert!(m("Stop", false).contains(r#""hook_event_name":"Stop""#));
+        assert!(m("Stop", true).contains(r#""hook_event_name":"SessionEnd""#));
     }
 
     #[test]

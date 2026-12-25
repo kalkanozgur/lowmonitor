@@ -1,0 +1,11 @@
+# ADR-0079 — Codex etkinliği ve kısa taskbar satırları
+
+- **Durum:** Kabul (kullanıcı, 2026-12-25; konsey: Claude Opus, `agy` Gemini Helium, opencode ×2)
+- **İlgili:** ADR-0047 (Codex), ADR-0045 (satır biçimini değiştirir), ADR-0066, ADR-0078
+- **Bağlam:** ChatGPT uygulaması (Codex) kuruldu; kotası görünüyor, etkinliği görünmüyor. Üç sağlayıcıyla bar fazla uzadı.
+- **Karar:**
+  1. `~/.codex/hooks.json`'a `lowmon-hook.exe codex` girdileri (menüden, isteğe bağlı); başkalarının girdileri korunur. `PermissionRequest` → bekliyor; `CLAUDECODE` altında `Stop` → `SessionEnd`. Güven onayını kullanıcı Codex'te verir.
+  2. Simge: ChatGPT uygulamasının tepsi simgesinden 64×64 `chatgpt.a8`; çalışırken metin rengi ↔ `#10A37F` nabzı (mevcut 4 Hz zamanlayıcı).
+  3. Taskbar satırı etiketsiz, tek birimli geri sayım: `%8 · 2s` / `%51 · 3g` (üst kısa, alt uzun pencere). Tam biçim arayüzde kalır.
+- **Alternatifler:** yalnız yüzde (konsey çoğunluğu; geri sayım kayboluyordu ve balonda hover ayrıntısı yok), dönüşümlü görünümü varsayılan yapmak, simgeyi döndürmek. Reddedildi.
+- **Sonuç:** Satırların anlamı konumdan okunur. Codex hook biçimi belgeden alındı, gerçek Codex ile doğrulanmadı.

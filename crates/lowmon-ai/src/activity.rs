@@ -70,6 +70,7 @@ pub enum Source {
     #[default]
     Claude,
     Antigravity,
+    Codex,
 }
 
 /// Plan adımı işlemi (ADR-0067; `lowmon-hook` `step` alanı).
@@ -170,6 +171,7 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
     };
     let source = match field("source").as_deref() {
         Some("antigravity") => Source::Antigravity,
+        Some("codex") => Source::Codex,
         _ => Source::Claude,
     };
     Some(Event {

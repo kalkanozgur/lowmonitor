@@ -293,6 +293,25 @@ pub fn menu() -> HMENU {
             ))
             .as_ptr(),
         );
+        let codex_on = std::fs::read_to_string(lowmon_ai::hooks::codex_config_path())
+            .is_ok_and(|t| lowmon_ai::hooks::installed(&t));
+        AppendMenuW(
+            sub,
+            MF_STRING,
+            ID_CODEX_HOOK_SET,
+            crate::wide(if codex_on {
+                tr("Codex hook'larını yeniden kur", "Reinstall Codex hooks")
+            } else {
+                tr("Codex hook'larını kur", "Install Codex hooks")
+            })
+            .as_ptr(),
+        );
+        AppendMenuW(
+            sub,
+            MF_STRING | if codex_on { 0 } else { MF_GRAYED },
+            ID_CODEX_HOOK_DEL,
+            crate::wide(tr("Codex hook'larını kaldır", "Remove Codex hooks")).as_ptr(),
+        );
         sub
     }
 }
