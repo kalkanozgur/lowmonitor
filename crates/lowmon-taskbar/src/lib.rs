@@ -351,25 +351,34 @@ pub struct Sys {
     pub show_gpu: bool,
     pub show_gpu_c: bool,
     pub show_mem: bool,
+    pub show_disk: bool,
     pub show_disk_c: bool,
     pub show_up: bool,
     pub show_down: bool,
-    /// Hücre sırası (ADR-0083): virgüllü ad listesi (`"cpu,cpu_c,…"`), ardışık çiftler bir sütun (üst, alt)
+    /// Hücre sırası (ADR-0083): virgüllü ad listesi (`"cpu,cpu_c,…"`), ardışık çiftler bir sütun (üst, alt).
+    /// İlk `SYS_SLOTS` hücre ızgarada; kalan yedek yuvada, çizilmez (ADR-0085)
     #[serde(deserialize_with = "de_order")]
-    pub order: [SysCell; 8],
+    pub order: [SysCell; 9],
 }
 
-fn de_order<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[SysCell; 8], D::Error> {
+fn de_order<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[SysCell; 9], D::Error> {
     Ok(parse_order(&String::deserialize(d)?))
 }
 
 /// Bilinmeyen ve yinelenen ad atlanır, eksik hücreler varsayılan sırayla sona eklenir.
-pub fn parse_order(s: &str) -> [SysCell; 8] {
-    let mut out = Vec::with_capacity(8);
-    let named = s
+pub fn parse_order(s: &str) -> [SysCell; 9] {
+    let mut out = Vec::with_capacity(SYS_CELLS.len());
+    let mut named: Vec<SysCell> = s
         .split(',')
-        .filter_map(|n| SYS_CELLS.into_iter().find(|c| c.name() == n.trim()));
-    for c in named.chain(SYS_CELLS) {
+        .filter_map(|n| SYS_CELLS.into_iter().find(|c| c.name() == n.trim()))
+        .collect();
+    // ADR-0085 öncesi sıra: disk % sıcaklığın yuvasını alır, sıcaklık yedeğe geçer
+    if !named.contains(&SysCell::Disk) {
+        for c in named.iter_mut().filter(|c| **c == SysCell::DiskC) {
+            *c = SysCell::Disk;
+        }
+    }
+    for c in named.into_iter().chain(SYS_CELLS) {
         if !out.contains(&c) {
             out.push(c);
         }
@@ -378,11 +387,12 @@ pub fn parse_order(s: &str) -> [SysCell; 8] {
 }
 
 /// `taskbar.toml` `[sys] order` değeri.
-pub fn order_text(order: &[SysCell; 8]) -> String {
+pub fn order_text(order: &[SysCell; 9]) -> String {
     order.map(SysCell::name).join(",")
 }
 
-/// Sistem ızgarası hücreleri, çizim sırasıyla: ardışık çiftler bir sütun (üst, alt). Tümü açıkken eski 2×4 düzen.
+/// Sistem ızgarası hücreleri, varsayılan sırayla: ardışık çiftler bir sütun (üst, alt); ilk `SYS_SLOTS`
+/// tanesi 2×4 ızgara, sonrası yedek.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SysCell {
     Cpu,
@@ -390,20 +400,25 @@ pub enum SysCell {
     Gpu,
     GpuC,
     Mem,
-    DiskC,
+    Disk,
     Up,
     Down,
+    DiskC,
 }
 
-pub const SYS_CELLS: [SysCell; 8] = [
+/// Izgaradaki yuva sayısı (2×4)
+pub const SYS_SLOTS: usize = 8;
+
+pub const SYS_CELLS: [SysCell; 9] = [
     SysCell::Cpu,
     SysCell::CpuC,
     SysCell::Gpu,
     SysCell::GpuC,
     SysCell::Mem,
-    SysCell::DiskC,
+    SysCell::Disk,
     SysCell::Up,
     SysCell::Down,
+    SysCell::DiskC,
 ];
 
 impl SysCell {
@@ -420,6 +435,7 @@ impl SysCell {
             SysCell::Gpu => "show_gpu",
             SysCell::GpuC => "show_gpu_c",
             SysCell::Mem => "show_mem",
+            SysCell::Disk => "show_disk",
             SysCell::DiskC => "show_disk_c",
             SysCell::Up => "show_up",
             SysCell::Down => "show_down",
@@ -435,6 +451,7 @@ impl Sys {
             SysCell::Gpu => self.show_gpu,
             SysCell::GpuC => self.show_gpu_c,
             SysCell::Mem => self.show_mem,
+            SysCell::Disk => self.show_disk,
             SysCell::DiskC => self.show_disk_c,
             SysCell::Up => self.show_up,
             SysCell::Down => self.show_down,
@@ -462,6 +479,7 @@ impl Default for Sys {
             show_gpu: true,
             show_gpu_c: true,
             show_mem: true,
+            show_disk: true,
             show_disk_c: true,
             show_up: true,
             show_down: true,
@@ -745,6 +763,18 @@ bubble = true
         );
         assert_eq!(parse_order(&order_text(&c.sys.order)), c.sys.order);
         assert_eq!(Config::parse("").unwrap().sys.order, SYS_CELLS);
+    }
+
+    #[test]
+    fn sys_order_before_disk_usage() {
+        let o = parse_order("mem,disk_c,cpu,cpu_c,gpu,gpu_c,up,down");
+        assert_eq!(o[..2], [SysCell::Mem, SysCell::Disk]);
+        assert_eq!(o[8], SysCell::DiskC);
+        // yeni sırada sıcaklık ızgaraya alınmışsa yerinde kalır
+        assert_eq!(
+            parse_order("disk_c,disk")[..2],
+            [SysCell::DiskC, SysCell::Disk]
+        );
     }
 
     #[test]

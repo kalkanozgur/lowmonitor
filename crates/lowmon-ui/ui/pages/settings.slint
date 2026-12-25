@@ -87,7 +87,7 @@ component Group inherits Text {
 }
 
 // Sistem ızgarası önizlemesi (ADR-0083): sürükle-bırak ya da tıkla-tıkla iki hücrenin yerini değiştirir.
-// Yuva = sütun*2 + satır; `order[yuva]` = hücre (SYS_CELLS sırası).
+// Yuva = sütun*2 + satır; `order[yuva]` = hücre (SYS_CELLS sırası). 8. yuva yedek: görev çubuğunda görünmez.
 component CellGrid inherits Rectangle {
     in property <[int]> order;
     in property <[string]> names;
@@ -96,14 +96,25 @@ component CellGrid inherits Rectangle {
     property <int> picked: -1;
     property <int> from: -1;
     property <int> over: -1;
-    property <length> tw: 138px;
+    property <length> tw: 112px;
     property <length> th: 40px;
     property <length> sp: 8px;
-    width: 4 * tw + 3 * sp;
+    width: 5 * tw + 4 * sp;
     height: 2 * th + sp;
     pure function slot-at(x: length, y: length) -> int {
         if (x < 0px || y < 0px || x >= self.width || y >= self.height) { return -1; }
         return floor(x / (self.tw + self.sp)) * 2 + floor(y / (self.th + self.sp));
+    }
+    Text {
+        x: 4 * (root.tw + root.sp);
+        y: root.th + root.sp;
+        width: root.tw;
+        height: root.th;
+        text: Lang.t("↑ yedek (gizli)", "↑ spare (hidden)");
+        color: Theme.disabled;
+        font-size: Theme.font-caption;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
     for cell[slot] in root.order: Rectangle {
         x: floor(slot / 2) * (root.tw + root.sp);
@@ -323,7 +334,7 @@ export component SettingsPage inherits Rectangle {
                             padding: 4px;
                             CellGrid {
                                 order: root.sys-order;
-                                names: ["CPU %", "CPU °C", "GPU %", "GPU °C", "MEM %", "HDD °C", "↑", "↓"];
+                                names: ["CPU %", "CPU °C", "GPU %", "GPU °C", "MEM %", "DISK %", "↑", "↓", "HDD °C"];
                                 shown: root.tray.cells;
                                 swap(a, b) => { root.sys-swap(a, b); }
                             }
@@ -332,11 +343,12 @@ export component SettingsPage inherits Rectangle {
                         for l[i] in [
                             Lang.t("CPU kullanımı %", "CPU usage %"), Lang.t("CPU sıcaklığı °C", "CPU temperature °C"),
                             Lang.t("GPU kullanımı %", "GPU usage %"), Lang.t("GPU sıcaklığı °C", "GPU temperature °C"),
-                            Lang.t("Bellek %", "Memory %"), Lang.t("Disk sıcaklığı °C", "Disk temperature °C"),
+                            Lang.t("Bellek %", "Memory %"), Lang.t("Disk kullanımı %", "Disk usage %"),
                             Lang.t("Ağ ↑ gönderme", "Network ↑ upload"), Lang.t("Ağ ↓ alma", "Network ↓ download"),
+                            Lang.t("Disk sıcaklığı °C", "Disk temperature °C"),
                         ]: Row {
                             title: Lang.t("Hücre: ", "Cell: ") + l;
-                            Toggle { checked: root.tray.cells[i]; enabled: root.on && root.st.sys-on; toggled => { root.cmd(60 + i); } }
+                            Toggle { checked: root.tray.cells[i]; enabled: root.on && root.st.sys-on && !(root.sys-order.length > 8 && root.sys-order[8] == i); toggled => { root.cmd(60 + i); } }
                         }
                         Group { text: Lang.t("Eşikler (uyarı / kritik)", "Thresholds (warn / critical)"); }
                         Row {

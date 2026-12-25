@@ -97,7 +97,7 @@ const ID_FIREWALL: usize = lowmon_core::tray::cmd::FIREWALL;
 /// Taskbar blokları (`taskbar.toml` `[sys] enabled` / `[ai] enabled`)
 const ID_TB_SYS: usize = lowmon_core::tray::cmd::TB_SYS;
 const ID_TB_AI: usize = lowmon_core::tray::cmd::TB_AI;
-/// Sistem ızgarası hücreleri (`SYS_CELLS` sırası, 60..=67) ve yazı boyu (`SIZES`, 70..=73), ADR-0053
+/// Sistem ızgarası hücreleri (`SYS_CELLS` sırası, 60..=68) ve yazı boyu (`SIZES`, 70..=73), ADR-0053
 const ID_CELL: usize = lowmon_core::tray::cmd::CELL;
 const ID_CELL_LAST: usize = ID_CELL + lowmon_taskbar::SYS_CELLS.len() - 1;
 const ID_SIZE: usize = lowmon_core::tray::cmd::SIZE;
