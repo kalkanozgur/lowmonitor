@@ -154,9 +154,17 @@ pub fn codex_config_path() -> std::path::PathBuf {
     crate::codex::home_dir().join("hooks.json")
 }
 
-/// Codex `args` tanımıyor: tırnaklı yol + `codex`.
+/// Codex `args` tanımıyor ve komutu kullanıcının kabuğunda (PowerShell ya da cmd) çalıştırır:
+/// PowerShell tırnakla başlayan komutu ayrıştıramaz. Boşluksuz yol tırnaksız yazılır; diğeri `cmd /c call`.
 pub fn codex_command(exe: &std::path::Path) -> String {
-    format!("\"{}\" codex", exe.to_string_lossy())
+    let p = exe.to_string_lossy();
+    if p.chars()
+        .all(|c| c.is_alphanumeric() || r"\:/._-~".contains(c))
+    {
+        format!("{p} codex")
+    } else {
+        format!("cmd /c call \"{p}\" codex")
+    }
 }
 
 /// Claude ile aynı biçim: bizim eski girdiler silinir, başkalarınınki kalır. Kaldırma: [`uninstall`].
@@ -332,6 +340,16 @@ mod tests {
         assert!(once.contains("orca.cmd") && installed(&once));
         let off = uninstall(&once).unwrap().unwrap();
         assert!(off.contains("orca.cmd") && !installed(&off));
+    }
+
+    #[test]
+    fn codex_command_never_starts_with_a_quote() {
+        let cmd = |p| codex_command(std::path::Path::new(p));
+        assert_eq!(cmd(r"C:\x\lowmon-hook.exe"), r"C:\x\lowmon-hook.exe codex");
+        assert_eq!(
+            cmd(r"C:\Program Files\LowMonitor\lowmon-hook.exe"),
+            r#"cmd /c call "C:\Program Files\LowMonitor\lowmon-hook.exe" codex"#
+        );
     }
 
     #[test]

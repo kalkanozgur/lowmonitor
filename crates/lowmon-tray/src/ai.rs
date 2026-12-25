@@ -468,7 +468,9 @@ pub fn render() {
                     account_grid(&st, i, cfg, now, light, account_rgb(i, light))
                 }
                 Provider::Claude => provider_grid(p, &st, cfg, now, light, activity_rgb(light)),
-                Provider::Codex => provider_grid(p, &codex_state(now), cfg, now, light, None),
+                Provider::Codex => {
+                    provider_grid(p, &codex_state(now), cfg, now, light, codex_activity(light))
+                }
                 Provider::Gemini => gemini_grid(i, cfg, now, light),
                 Provider::OpenCode => opencode_grid(light),
             };
