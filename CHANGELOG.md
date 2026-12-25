@@ -3,6 +3,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Değişti
+- Claude Code'un alt ajan / konsey olarak çalıştırdığı `agy` bitince yeşil "Bitti" balonu kalmaz; hata balonu kalır (ADR-0078)
+- Üstteki balon alttaki "çalışıyor" balonu küçülünce ya da kapanınca geri iner; imleç üstündeyken yerinde kalır (ADR-0078)
 - Antigravity kapalıyken kota boş görünmez: son okunan değer kalır, eskiyince soluklaşır ve "N dk önce" yazar; sıfırlanan pencere düşer. `agy` alt ajanı bitince (Antigravity hook'u kuruluysa) kota bir kez daha okunur (ADR-0077)
 
 ## [1.7.0] - 2026-12-23
