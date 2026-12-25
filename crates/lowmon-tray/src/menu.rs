@@ -5,8 +5,8 @@ use windows_sys::Win32::{
     UI::{
         Shell::ShellExecuteW,
         WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetCursorPos, HMENU,
-            MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_HIDE, SW_SHOWNORMAL,
+            AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetCursorPos, MF_CHECKED,
+            MF_GRAYED, MF_SEPARATOR, MF_STRING, SW_HIDE, SW_SHOWNORMAL, SetMenuDefaultItem,
             TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
         },
     },
@@ -45,51 +45,143 @@ pub(super) fn left_click(hwnd: HWND) {
     }
 }
 
+// Yalnız menüde kullanılan kimlikler: arayüzden gelemez (`remote_allowed` 100 ve üstünü reddeder).
+const ID_PROCS: usize = 101;
+const ID_SETTINGS: usize = 102;
+const ID_DIR: usize = 103;
+
+/// Menünün içeriğini belirleyen durum (ADR-0088).
+#[derive(Default)]
+pub(super) struct MenuState {
+    /// `lowmon-ui.exe` var
+    pub ui: bool,
+    /// AI bölümü kurulu (ADR-0058)
+    pub ai: bool,
+    pub sys_on: bool,
+    pub ai_on: bool,
+    pub muted: bool,
+    pub alarms: bool,
+    /// Yeni sürümün etiketi (`v1.8.0`)
+    pub update: Option<String>,
+    /// İndirme / kurulum sürüyorsa durum metni
+    pub busy: Option<String>,
+    pub ai_error: Option<String>,
+}
+
+/// Menü satırları `(kimlik, bayraklar, metin)`. Alt menü yok; ayarlar arayüzün Ayarlar sayfasında.
+pub(super) fn rows(s: &MenuState) -> Vec<(usize, u32, String)> {
+    let mut v: Vec<(usize, u32, String)> = Vec::new();
+    fn sep(v: &mut Vec<(usize, u32, String)>) {
+        v.push((0, MF_SEPARATOR, String::new()));
+    }
+    let row = |v: &mut Vec<(usize, u32, String)>, id, flags, text: &str| {
+        v.push((id, MF_STRING | flags, text.to_string()));
+    };
+    if s.ui {
+        row(&mut v, ID_UI, 0, tr("Arayüzü aç", "Open window"));
+        row(&mut v, ID_PROCS, 0, tr("Süreçler", "Processes"));
+        if s.ai {
+            row(&mut v, ai::ID_REPORT, 0, tr("AI panosu", "AI dashboard"));
+        }
+    } else {
+        // Arayüz yoksa ayarların tek yolu dosyalar
+        row(&mut v, 0, MF_GRAYED, autostart::Ui::Missing.label());
+        row(
+            &mut v,
+            ID_DIR,
+            0,
+            tr("Ayar klasörünü aç", "Open settings folder"),
+        );
+        row(
+            &mut v,
+            ID_DIAG_REPORT,
+            0,
+            tr("Tanılama raporu…", "Diagnostics report…"),
+        );
+    }
+    sep(&mut v);
+    row(
+        &mut v,
+        ID_TB_SYS,
+        check_flag(s.sys_on),
+        tr("Taskbar: sistem göstergesi", "Taskbar: system meter"),
+    );
+    if s.ai {
+        row(
+            &mut v,
+            ID_TB_AI,
+            check_flag(s.ai_on),
+            tr("Taskbar: AI göstergesi", "Taskbar: AI meter"),
+        );
+    }
+    row(
+        &mut v,
+        ID_MUTE,
+        check_flag(s.muted),
+        tr("Alarmları 1 saat sustur", "Mute alarms for 1 hour"),
+    );
+    if s.alarms {
+        row(
+            &mut v,
+            ID_ALARM_DISMISS,
+            0,
+            tr("Aktif alarmları kapat", "Dismiss active alarms"),
+        );
+    }
+    if let Some(e) = s.ai_error.as_deref().filter(|_| s.ai) {
+        sep(&mut v);
+        row(&mut v, 0, MF_GRAYED, e);
+        row(
+            &mut v,
+            ai::ID_NOW,
+            0,
+            tr("AI: şimdi yenile", "AI: refresh now"),
+        );
+    }
+    sep(&mut v);
+    if let Some(text) = &s.busy {
+        row(&mut v, 0, MF_GRAYED, text);
+    } else if let Some(tag) = &s.update {
+        let text = format!("{} {tag}…", tr("Güncelle:", "Update to"));
+        row(&mut v, ID_UPDATE_NOW, 0, &text);
+    }
+    if s.ui {
+        row(&mut v, ID_SETTINGS, 0, tr("Ayarlar…", "Settings…"));
+    }
+    row(&mut v, ID_EXIT, 0, tr("Çıkış", "Exit"));
+    v
+}
+
+fn menu_state() -> MenuState {
+    // Dosyadan: menü her açılışta gerçek ayarı gösterir (bozuksa varsayılan = açık)
+    let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_default();
+    let st = update::status();
+    MenuState {
+        ui: matches!(autostart::ui(), autostart::Ui::Ready(_)),
+        ai: autostart::installed("Claude"),
+        sys_on: tb.sys.enabled,
+        ai_on: tb.ai.enabled,
+        muted: muted(),
+        alarms: !lock(&ALARMS).is_empty(),
+        busy: matches!(st, update::Status::Downloading | update::Status::Installing)
+            .then(|| update::describe(&st, tr)),
+        update: match &st {
+            update::Status::Available(r) => Some(r.tag.clone()),
+            _ => None,
+        },
+        ai_error: ai::error(),
+    }
+}
+
 pub(super) fn menu(hwnd: HWND) {
     // SAFETY: menü bu fonksiyonda oluşturulup yok edilir.
     unsafe {
         let m = CreatePopupMenu();
-        let ui = autostart::ui();
-        let grayed = if matches!(ui, autostart::Ui::Ready(_)) {
-            0
-        } else {
-            MF_GRAYED
-        };
-        AppendMenuW(m, MF_STRING | grayed, ID_UI, wide(ui.label()).as_ptr());
-        AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
-        // Dosyadan: menü her açılışta gerçek ayarı gösterir (bozuksa varsayılan = açık)
-        let tb = lowmon_taskbar::Config::load(&lowmon_taskbar::config_path()).unwrap_or_default();
-        let popup = |text: &str, sub: HMENU| {
-            AppendMenuW(m, MF_STRING | MF_POPUP, sub as usize, wide(text).as_ptr());
-        };
-        popup(tr("Göstergeler", "Indicators"), indicators_menu(&tb));
-        popup(tr("Bildirimler", "Notifications"), notifications_menu());
-        // Kurulumda seçilmeyen bölüm gri (ADR-0058)
-        let part = |feature: &str, text: &str, sub: fn() -> HMENU| {
-            if autostart::installed(feature) {
-                return popup(text, sub());
-            }
-            let text = format!("{text} ({})", tr("kurulu değil", "not installed"));
-            AppendMenuW(m, MF_STRING | MF_GRAYED, 0, wide(&text).as_ptr());
-        };
-        part("Phone", tr("Telefon", "Phone"), phone_menu);
-        part("Claude", tr("AI kullanımı", "AI usage"), ai::menu);
-        popup(
-            tr("Ses (taskbar tekerleği)", "Volume (taskbar wheel)"),
-            volume::menu(),
-        );
-        AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
-        let checked = if autostart::enabled() { MF_CHECKED } else { 0 };
-        AppendMenuW(
-            m,
-            MF_STRING | checked,
-            ID_AUTO,
-            wide(tr("Windows ile başlat", "Start with Windows")).as_ptr(),
-        );
-        popup(tr("Güncelleme", "Update"), update_menu());
-        popup(tr("Tanılama", "Diagnostics"), diag_menu());
-        AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(m, MF_STRING, ID_EXIT, wide(tr("Çıkış", "Exit")).as_ptr());
+        for (id, flags, text) in rows(&menu_state()) {
+            AppendMenuW(m, flags, id, wide(&text).as_ptr());
+        }
+        // Kalın satır: simgenin varsayılan eylemi
+        SetMenuDefaultItem(m, ID_UI as u32, 0);
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         // Menü dışına tıklayınca kapanması için (KB135788)
@@ -104,7 +196,7 @@ pub(super) fn menu(hwnd: HWND) {
             ptr::null(),
         );
         PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(m); // alt menüyü de yok eder
+        DestroyMenu(m);
         command(hwnd, cmd as usize);
     }
 }
@@ -125,6 +217,13 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
             // Uygulama tek örnek: zaten açıksa kendi penceresini öne getirip çıkar.
             // Exe yoksa menü zaten pasif (etiket nedeni söyler); menü açıkken silinmesi ihmal.
             ID_UI => open_ui(hwnd, ""),
+            ID_PROCS => open_ui(hwnd, "--processes"),
+            ID_SETTINGS => open_ui(hwnd, "--settings"),
+            ID_DIR => {
+                if let Some(dir) = lowmon_deck::config_path().parent() {
+                    open_folder(hwnd, dir);
+                }
+            }
             ai::ID_REPORT => open_ui(hwnd, "--ai"),
             ID_MUTE => {
                 let until = if muted() {
@@ -182,16 +281,7 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                 diag_open(hwnd);
             }
             ID_DIAG_SEND => diag_send(hwnd),
-            ID_DIAG_DIR => {
-                ShellExecuteW(
-                    hwnd,
-                    wide("open").as_ptr(),
-                    wide(&diag::dir().display().to_string()).as_ptr(),
-                    ptr::null(),
-                    ptr::null(),
-                    SW_SHOWNORMAL,
-                );
-            }
+            ID_DIAG_DIR => open_folder(hwnd, &diag::dir()),
             id @ CLICK..=CLICK_LAST => {
                 let _ = prefs::set(|p| p.left_click = prefs::LeftClick::ALL[id - CLICK]);
             }
@@ -273,183 +363,6 @@ fn check_flag(on: bool) -> u32 {
     if on { MF_CHECKED } else { 0 }
 }
 
-/// Hücre adı (menü)
-fn cell_label(c: lowmon_taskbar::SysCell) -> &'static str {
-    use lowmon_taskbar::SysCell::*;
-    match c {
-        Cpu => tr("CPU kullanımı %", "CPU usage %"),
-        CpuC => tr("CPU sıcaklığı °C", "CPU temperature °C"),
-        Gpu => tr("GPU kullanımı %", "GPU usage %"),
-        GpuC => tr("GPU sıcaklığı °C", "GPU temperature °C"),
-        Mem => tr("Bellek %", "Memory %"),
-        Disk => tr("Disk kullanımı %", "Disk usage %"),
-        DiskC => tr("Disk sıcaklığı °C", "Disk temperature °C"),
-        Up => tr("Ağ ↑ gönderme", "Network ↑ upload"),
-        Down => tr("Ağ ↓ alma", "Network ↓ download"),
-    }
-}
-
-/// "Göstergeler ▸": taskbar blokları, sistem ızgarası hücreleri, yazı boyu (ADR-0053).
-fn indicators_menu(tb: &lowmon_taskbar::Config) -> HMENU {
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
-    unsafe {
-        let sub = CreatePopupMenu();
-        let cells = CreatePopupMenu();
-        for (i, &c) in lowmon_taskbar::SYS_CELLS.iter().enumerate() {
-            // yedek yuvadaki hücre çizilmez: yeri Ayarlar ▸ Hücre yerleşimi'nden değişir (ADR-0085)
-            let spare = tb.sys.order[lowmon_taskbar::SYS_SLOTS..].contains(&c);
-            let grey = if tb.sys.enabled && !spare {
-                0
-            } else {
-                MF_GRAYED
-            };
-            AppendMenuW(
-                cells,
-                MF_STRING | grey | check_flag(tb.sys.shows(c) && !spare),
-                ID_CELL + i,
-                wide(cell_label(c)).as_ptr(),
-            );
-        }
-        let size = CreatePopupMenu();
-        let names = [
-            tr("Küçük", "Small"),
-            tr("Normal", "Normal"),
-            tr("Büyük", "Large"),
-            tr("Çok büyük", "Extra large"),
-        ];
-        for (i, (&pt, name)) in lowmon_taskbar::SIZES.iter().zip(names).enumerate() {
-            AppendMenuW(
-                size,
-                MF_STRING | check_flag((tb.font_pt - pt).abs() < 0.05),
-                ID_SIZE + i,
-                wide(&format!("{name} ({pt} pt)")).as_ptr(),
-            );
-        }
-        for (id, on, text) in [
-            (
-                ID_TB_SYS,
-                tb.sys.enabled,
-                tr("Taskbar: sistem göstergesi", "Taskbar: system meter"),
-            ),
-            (
-                ID_TB_AI,
-                tb.ai.enabled,
-                tr("Taskbar: AI göstergesi", "Taskbar: AI meter"),
-            ),
-        ] {
-            AppendMenuW(sub, MF_STRING | check_flag(on), id, wide(text).as_ptr());
-        }
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        for (m, text) in [
-            (
-                cells,
-                tr("Sistem göstergesi hücreleri", "System meter cells"),
-            ),
-            (size, tr("Boyut", "Size")),
-        ] {
-            AppendMenuW(sub, MF_STRING | MF_POPUP, m as usize, wide(text).as_ptr());
-        }
-        sub
-    }
-}
-
-/// "Bildirimler ▸": kalıcı balon tercihi + geçici sessize alma.
-fn notifications_menu() -> HMENU {
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
-    unsafe {
-        let sub = CreatePopupMenu();
-        AppendMenuW(
-            sub,
-            MF_STRING | check_flag(prefs::balloons()),
-            ID_BALLOONS,
-            wide(tr("Alarm balonları", "Alarm balloons")).as_ptr(),
-        );
-        AppendMenuW(
-            sub,
-            MF_STRING | check_flag(muted()),
-            ID_MUTE,
-            wide(tr("Alarmları sessize al (1 saat)", "Mute alarms (1 hour)")).as_ptr(),
-        );
-        AppendMenuW(
-            sub,
-            MF_STRING,
-            ID_ALARM_DISMISS,
-            wide(tr("Aktif alarmları kapat", "Dismiss active alarms")).as_ptr(),
-        );
-        sub
-    }
-}
-
-/// "Güncelleme ▸": durum satırı (pasif), GitHub'dan güncelle, sürüm notları, otomatik denetim.
-fn update_menu() -> HMENU {
-    let st = update::status();
-    let busy = matches!(
-        st,
-        update::Status::Checking | update::Status::Downloading | update::Status::Installing
-    );
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
-    unsafe {
-        let sub = CreatePopupMenu();
-        AppendMenuW(
-            sub,
-            MF_STRING | MF_GRAYED,
-            0,
-            wide(&update::describe(&st, tr)).as_ptr(),
-        );
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(
-            sub,
-            MF_STRING | if busy { MF_GRAYED } else { 0 },
-            ID_UPDATE_NOW,
-            wide(tr("GitHub'dan güncelle…", "Update from GitHub…")).as_ptr(),
-        );
-        if matches!(st, update::Status::Available(_)) {
-            AppendMenuW(
-                sub,
-                MF_STRING,
-                ID_UPDATE_NOTES,
-                wide(tr("Sürüm notları", "Release notes")).as_ptr(),
-            );
-        }
-        AppendMenuW(
-            sub,
-            MF_STRING | check_flag(prefs::update_check()),
-            ID_UPDATE_AUTO,
-            wide(tr(
-                "Otomatik denetle (yalnız yeni 1.x sürümleri; açılışta, 24 saatte bir)",
-                "Check automatically (new 1.x releases only; at startup, every 24 h)",
-            ))
-            .as_ptr(),
-        );
-        sub
-    }
-}
-
-/// "Tanılama ▸": rapor + log klasörü.
-fn diag_menu() -> HMENU {
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
-    unsafe {
-        let sub = CreatePopupMenu();
-        for (id, text) in [
-            (
-                ID_DIAG_REPORT,
-                tr("Tanılama raporu oluştur…", "Create diagnostics report…"),
-            ),
-            (
-                ID_DIAG_SEND,
-                tr(
-                    "Raporu geliştiriciye gönder…",
-                    "Send report to the developer…",
-                ),
-            ),
-            (ID_DIAG_DIR, tr("Log klasörünü aç", "Open log folder")),
-        ] {
-            AppendMenuW(sub, MF_STRING, id, wide(text).as_ptr());
-        }
-        sub
-    }
-}
-
 /// Raporu yazıp Notepad'de gösterir; olmazsa hatayı gösterir, `None`.
 fn diag_open(hwnd: HWND) -> Option<std::path::PathBuf> {
     match diag::write_report() {
@@ -501,7 +414,7 @@ fn diag_send(hwnd: HWND) {
     });
 }
 
-/// "Telefon ▸ Yerel ağda dinle": `deck.toml` `bind`'i loopback ↔ LAN IP, dinleyici yeniden açılır.
+/// "Yerel ağda dinle": `deck.toml` `bind`'i loopback ↔ LAN IP, dinleyici yeniden açılır.
 fn lan_toggle(hwnd: HWND) {
     let path = lowmon_deck::config_path();
     let on = !lowmon_deck::lan_enabled(&path);
@@ -517,71 +430,17 @@ fn lan_toggle(hwnd: HWND) {
     }
 }
 
-/// "Telefon ▸": durum satırları (pasif) + ayar/log/yeniden yükle/firewall.
-/// Dönen menü üst menüye eklenir, onunla birlikte yok edilir.
-fn phone_menu() -> HMENU {
-    let (lines, listening) = DECK.with_borrow(|d| {
-        let d = d.as_ref();
-        match d.and_then(|d| d.config()) {
-            Some(c) => {
-                let who = d.and_then(|d| d.hub.phone_name());
-                let who = who.map_or(tr("Bekliyor", "Waiting").into(), |n| {
-                    format!("{}: {n}", tr("Bağlı", "Connected"))
-                });
-                (
-                    vec![format!("⚙  {}  ·  {}  ·  {}", c.bind, c.port, c.token), who],
-                    true,
-                )
-            }
-            None => {
-                let e = DECK_ERR.with_borrow(|e| e.clone()).unwrap_or_default();
-                (
-                    vec![format!(
-                        "{}: {}",
-                        tr("Kapalı", "Off"),
-                        e.lines().next().unwrap_or("")
-                    )],
-                    false,
-                )
-            }
-        }
-    });
-    // SAFETY: dizgeler çağrı boyunca yaşar; menü tutamacı çağırana devredilir.
+fn open_folder(hwnd: HWND, dir: &std::path::Path) {
+    // SAFETY: NUL sonlu dizgeler çağrı boyunca yaşar.
     unsafe {
-        let sub = CreatePopupMenu();
-        for l in &lines {
-            AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, wide(l).as_ptr());
-        }
-        AppendMenuW(sub, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(
-            sub,
-            MF_STRING | check_flag(lowmon_deck::lan_enabled(&lowmon_deck::config_path())),
-            ID_LAN,
-            wide(tr(
-                "Yerel ağda dinle (telefon)",
-                "Listen on local network (phone)",
-            ))
-            .as_ptr(),
+        ShellExecuteW(
+            hwnd,
+            wide("open").as_ptr(),
+            wide(&dir.display().to_string()).as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
         );
-        for (id, text) in [
-            (ID_CFG, tr("Ayar dosyasını aç", "Open config file")),
-            (ID_RELOAD, tr("Ayarı yeniden yükle", "Reload config")),
-            (ID_LOG, tr("Log'u aç", "Open log")),
-        ] {
-            AppendMenuW(sub, MF_STRING, id, wide(text).as_ptr());
-        }
-        let fw = if listening { 0 } else { MF_GRAYED };
-        AppendMenuW(
-            sub,
-            MF_STRING | fw,
-            ID_FIREWALL,
-            wide(tr(
-                "Firewall kuralı ekle (yönetici)…",
-                "Add firewall rule (admin)…",
-            ))
-            .as_ptr(),
-        );
-        sub
     }
 }
 
@@ -596,5 +455,67 @@ fn open_notepad(hwnd: HWND, path: &std::path::Path) {
             ptr::null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(s: &MenuState) -> Vec<usize> {
+        rows(s)
+            .into_iter()
+            .filter(|r| r.1 != MF_SEPARATOR)
+            .map(|r| r.0)
+            .collect()
+    }
+
+    #[test]
+    fn quiet_menu_is_short() {
+        let s = MenuState {
+            ui: true,
+            ai: true,
+            sys_on: true,
+            ..MenuState::default()
+        };
+        assert_eq!(
+            ids(&s),
+            [
+                ID_UI,
+                ID_PROCS,
+                ai::ID_REPORT,
+                ID_TB_SYS,
+                ID_TB_AI,
+                ID_MUTE,
+                ID_SETTINGS,
+                ID_EXIT
+            ]
+        );
+        let sys = rows(&s).into_iter().find(|r| r.0 == ID_TB_SYS).unwrap();
+        assert_eq!(sys.1, MF_STRING | MF_CHECKED);
+    }
+
+    #[test]
+    fn conditional_rows() {
+        let s = MenuState {
+            ui: true,
+            ai: true,
+            alarms: true,
+            update: Some("v9.9.9".into()),
+            ai_error: Some("hata".into()),
+            ..MenuState::default()
+        };
+        let got = ids(&s);
+        for id in [ID_ALARM_DISMISS, ai::ID_NOW, ID_UPDATE_NOW] {
+            assert!(got.contains(&id), "{id}");
+        }
+        // Arayüz ve AI yoksa: dosya yolu satırları, AI satırı yok
+        let s = MenuState {
+            ai_error: Some("hata".into()),
+            ..MenuState::default()
+        };
+        let got = ids(&s);
+        assert!(got.contains(&ID_DIR) && got.contains(&ID_DIAG_REPORT));
+        assert!(!got.contains(&ID_UI) && !got.contains(&ID_TB_AI) && !got.contains(&ai::ID_NOW));
     }
 }

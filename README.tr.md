@@ -21,12 +21,13 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 ## Özellikler
 ### Masaüstü arayüzü
 - Windows 11 tarzı (sistem teması ve vurgu rengi); sekmeler: Canlı, Geçmiş, Süreçler, AI, Ayarlar; olaylar sağ üstteki zilde. AI sekmesi Claude, Codex, Antigravity ve OpenCode için tek pano: kota kartları, zaman içinde harcama, projeler, modeller, gün × saat ısı haritası ve en pahalı oturumlar; grafik sütununa, projeye ya da modele tıklayınca süzülür, oturuma tıklayınca ayrıntısı açılır, kota çubuğundaki işaret pencerenin neresinde olduğunu gösterir (yalnız yerel dosyalardan okunur)
+- Tepsi simgesine sol tık arayüzü açar (ya da Süreçler, AI panosu, menü, hiçbiri: Ayarlar > Genel)
 - Tepsi simgesi ilk açılışta saatin yanında görünür (siz gizlemediyseniz), sağ tık menüsü koyu / açık temayı izler (belgelenmemiş Windows davranışı)
 - Tepsi simgesi: CPU (solda) ve RAM (sağda, ortadan yarık) için dörder bölme; beyaz, %60’tan sarı, %75’ten turuncu, %90’dan kesintisiz kırmızı blok; AI ajanı çalışırken ortada mor çizgi; servise ulaşılamazsa boş çerçeveler ve kırmızı çarpı
 - `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri; pencere boyutu ve son sekme hatırlanır
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar); Canlı kartına tık Geçmiş'te büyük açar
 - Süreçler: gruplu tablo, ayrıntı, iki aşamalı sonlandırma
-- Tray menüsündeki ayarlar Ayarlar sayfasında da var
+- Sağ tık menüsü kısa ve düz: arayüzü aç, Süreçler, AI panosu, iki taskbar göstergesi, alarm susturma / kapatma, varsa güncelleme, Ayarlar, çıkış. Diğer tüm ayarlar Ayarlar sayfasında
 
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / disk kullanım % / ↓; disk sıcaklığı sürükleyip geri alınabilir); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
@@ -40,7 +41,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 - **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster"): taskbar'da hesap başına blok ve harf rozeti; balon ve çalışma rengi, çalışan hesabın bloğunda; balonun köşesinde de aynı harf durur
 - **AI panosu:** sağlayıcı ve aralık (24 sa / 7 g / 30 g) süzgeci; Claude süzgecinde hesaba göre süzme, kalem düğmesiyle hesabı yeniden adlandırma (`ai.toml` `[account_names]`; rozet yeni adı izler)
 - **Canlı sekmesi:** token tüketimi (token/dk), bugünkü toplam ve oturum / hafta limitine kalan süre tahmini
-- Göstergenin üstünde etkinlik balonu (Claude Code ve Antigravity hook'ları tray menüsünden veya Ayarlar'dan kurulur, ek Claude girişlerine de): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
+- Göstergenin üstünde etkinlik balonu (Claude Code ve Antigravity hook'ları Ayarlar'dan kurulur, ek Claude girişlerine de): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
 - Logoda durum renkleri: Claude çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
 - Her AI simgesinin üstünde oturum sayaçları: süren (sarı), seni bekleyen (turuncu), bitip henüz tıklanmamış (yeşil)
 - Sistem göstergesi yerleşimi: Ayarlar ▸ Taskbar göstergeleri'nde hücreleri sürükleyip bırakın (ya da ikisine tıklayın)
@@ -61,7 +62,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ### Güncelleme ve gizlilik
 - Tray açılışta ve 24 saatte bir GitHub'ı denetler; yalnız yeni MAJOR.MINOR sürümleri duyurur, yama sürümleri "Güncellemeyi denetle" ile görünür; kapatılabilir
-- Tray menüsünde gizlilik / ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); bildirim ve güncelleme denetimi varsayılan kapalı
+- Ayarlar sayfasında gizlilik / ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); bildirim ve güncelleme denetimi varsayılan kapalı
 - Tanılama raporu: Not Defteri'nde açılır, yalnız onaylarsanız geliştiriciye gider; GitHub hesabı gerekmez, raporlar herkese açık değildir; token satırları çıkarılır, kullanıcı adı, IP adresleri ve Claude hesap kimliği maskelenir (ADR-0076)
 - İngilizce / Türkçe arayüz (`ai.toml` `language`)
 

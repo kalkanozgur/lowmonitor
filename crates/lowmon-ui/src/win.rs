@@ -9,9 +9,10 @@ use windows::core::{PCWSTR, w};
 
 /// Komut satırıyla açılabilen sayfalar: `(argüman, sekme, isimli olay)`. İkinci kopya olayı tetikler,
 /// çalışan kopya o sekmeye geçer (taskbar göstergesi ve tray sol tık).
-pub const PAGES: [(&str, i32, PCWSTR); 2] = [
+pub const PAGES: [(&str, i32, PCWSTR); 3] = [
     ("--ai", 3, w!(r"Local\LowMonitorUi.ShowAi")),
     ("--processes", 2, w!(r"Local\LowMonitorUi.ShowProcesses")),
+    ("--settings", 4, w!(r"Local\LowMonitorUi.ShowSettings")),
 ];
 
 /// Olay her tetiklendiğinde `f(sekme)` (arka iş parçacığında) çağrılır.

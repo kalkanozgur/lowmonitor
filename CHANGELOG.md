@@ -8,6 +8,12 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Sistem göstergesi hücreleri Ayarlar'da sürükle-bırakla yeniden sıralanır (ADR-0083). Sıra değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
 - Tepsi simgesi ilk açılışta saatin yanında görünür; sağ tık menüsü sistem temasını izler (ADR-0090)
 - Yeni tepsi simgesi: CPU ve ortadan yarık RAM için dört bölme, sarı / turuncu / kırmızı yük kademeleri, AI çalışırken mor çizgi; ekran ölçeğine göre gerçek boyutunda çizilir (ADR-0086)
+- Uygulama, kısayol ve exe simgeleri tepsi simgesinin yeni temasında; servis, net ve hook exe'lerinde de simge var
+- Tepsi simgesine sol tık ayarlanabilir: arayüz (varsayılan), Süreçler, AI panosu, menü, hiçbiri (ADR-0087)
+- Ayarlar'da Codex ve OpenCode etkinlik hook'ları (kur / kaldır)
+
+### Değişti
+- Sağ tık menüsü sadeleşti, alt menüler kalktı; ayarlar Ayarlar sayfasında (ADR-0088)
 - AI sekmesi tek pano oldu: Claude, Codex, Antigravity ve OpenCode token harcaması, proje / model sıralaması, ısı haritası, kota kartları (ADR-0084)
 - Menü sırası Canlı, Geçmiş, Süreçler, AI; Olaylar sağ üstteki zilde
 - AI panosu: kota çubuğunda zaman işareti ve dolma tahmini, grafik sütunu / model / proje ile süzme, oturum ayrıntısı, "ne değişti" satırları

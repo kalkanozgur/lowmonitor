@@ -1,7 +1,7 @@
 //! lowmon-tray (spek §8): tray ikonu (CPU/RAM çift çubuk) + tooltip, pipe'tan 2 s'de bir Sample.
 //! Alarm (ADR-0028): `CH_EVENT` abonesi; AlarmRaise → balon (1 saat sessize alınabilir).
-//! Telefon sunucusu (ADR-0031): `lowmon-deck` aynı süreçte; menüde "Telefon ▸", tooltip'te bağlı telefon.
-//! AI kullanımı (ADR-0032): `ai` modülü; taskbar göstergesi + menüde "AI kullanımı ▸".
+//! Telefon sunucusu (ADR-0031): `lowmon-deck` aynı süreçte; tooltip'te bağlı telefon.
+//! AI kullanımı (ADR-0032): `ai` modülü; taskbar göstergesi.
 //! Taskbar tekerleği → ses (ADR-0039): `volume` modülü (lowvolume lib); menüde "Ses ▸".
 //! Spekten farkı: windows-rs yerine windows-sys (diğer crate'lerle aynı, ADR-0018).
 #![cfg_attr(not(test), windows_subsystem = "windows")]
