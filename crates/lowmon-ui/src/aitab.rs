@@ -1,25 +1,32 @@
-//! AI sekmesi (ADR-0032 Faz 5, ADR-0054): token harcaması (bugün / hafta / hız), zamana göre sütun grafiği, model / araç grubu /
-//! proje özeti, oturum tablosu. Rapor `lowmon_ai::report` (dosyalardan, arka iş parçacığında);
-//! görünüm / proje değişimi yalnız yeniden çizer.
+//! AI panosu (ADR-0032 Faz 5, ADR-0054, ADR-0084): kotalar, sağlayıcılar arası token defteri (`lowmon_ai::ledger`)
+//! üzerinden harcama grafiği, proje / model sıralaması, ısı haritası ve oturumlar. Dosyalar arka iş parçacığında
+//! okunur; süzgeç değişimi yalnız yeniden çizer.
 use crate::{
-    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, MainWindow, ModelRow, ProjRow, QuotaRow,
+    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, LegendItem, MainWindow, QuotaCard, RankRow,
     SessRow, fmt_time, render_slot, unix_now,
 };
-use lowmon_ai::breakdown::{Session, Spend, group_label};
+use lowmon_ai::breakdown::{Session, group_label};
+use lowmon_ai::ledger::{self, PROVIDERS, Provider, Use};
 use lowmon_ai::report::{self, Data, View, format_tokens};
 use lowmon_ai::text::{Lang, lang, tr};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 
-/// Sütun: başlangıç (Unix s), genişlik (s), model başına efektif token.
-type Column = (i64, i64, Vec<(String, f64)>);
+/// Sütun: başlangıç (Unix s), genişlik (s), seri başına efektif token.
+type Column = (i64, i64, Vec<(&'static str, f64)>);
+
+/// Panonun taradığı en çok Claude dökümü (30 gün + önceki dönem); önbellekli.
+const SESSIONS: usize = 400;
+const DAY: i64 = 86_400;
 
 thread_local! {
     static DATA: RefCell<Option<Data>> = const { RefCell::new(None) };
+    /// Claude dışındaki sağlayıcıların satırları
+    static OTHERS: RefCell<Vec<Use>> = const { RefCell::new(Vec::new()) };
     static QUOTAS: RefCell<Vec<lowmon_ai::antigravity::QuotaGroup>> = const { RefCell::new(Vec::new()) };
     static CODEX: RefCell<lowmon_ai::State> = RefCell::new(lowmon_ai::State::default());
     static COLORS: RefCell<lowmon_ai::usage::Colors> = RefCell::new(Default::default());
-    /// Son çizilen sütunlar: (başlangıç, genişlik s, model başına efektif); hover bunu kullanır.
+    /// Son çizilen sütunlar; hover bunu kullanır.
     static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
     /// Süren kurulum: `Some(kotalar dahil mi)`
     static BUSY: Cell<Option<bool>> = const { Cell::new(None) };
@@ -27,8 +34,6 @@ thread_local! {
     static AGAIN: Cell<Option<i64>> = const { Cell::new(None) };
     /// Canlı bandı için son rapor kurulumu (Unix s)
     static LIVE_AT: Cell<i64> = const { Cell::new(0) };
-    /// Son çizilen grafik aralığı (unix s); hover bunu kullanır.
-    static RANGE: Cell<(i64, i64)> = const { Cell::new((0, 0)) };
 }
 
 pub fn init(ui: &MainWindow, offset: i64) {
@@ -103,7 +108,7 @@ pub fn poll_live(ui: &MainWindow, done: fn(&MainWindow)) {
     build(ui, false, done);
 }
 
-/// `quotas`: Antigravity (RPC, yedekte `agy` süreci) ve Codex de okunsun; Canlı bandı ikisini de göstermez.
+/// `quotas`: kotalar ve Claude dışı token satırları da okunsun; Canlı bandı ikisini de göstermez.
 fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 'static) {
     if BUSY.get().is_some() {
         return;
@@ -120,9 +125,14 @@ fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 
         });
         let d = report::build(
             &lowmon_ai::report_paths(&cfg),
-            cfg.report_sessions,
+            cfg.report_sessions.max(SESSIONS),
             unix_now(),
         );
+        let others = quotas.then(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|h| ledger::others(h.as_ref(), unix_now() - 60 * DAY))
+                .unwrap_or_default()
+        });
         let q = groups.map(|g| {
             let codex =
                 lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
@@ -131,6 +141,9 @@ fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 
         let _ = w.upgrade_in_event_loop(move |ui| {
             BUSY.set(None);
             DATA.set(Some(d));
+            if let Some(o) = others {
+                OTHERS.set(o);
+            }
             if let Some((groups, codex)) = q {
                 // Okunamadıysa son kota kalır (kartta kendi zamanı yazar)
                 if let Some(g) = groups {
@@ -255,62 +268,6 @@ fn model_name(m: &str) -> &str {
     }
 }
 
-/// Model başına toplam, büyükten küçüğe.
-fn by_model<'a>(spend: impl Iterator<Item = &'a Spend>) -> Vec<(String, f64)> {
-    let mut by: Vec<(String, f64)> = Vec::new();
-    for b in spend {
-        let name = model_name(&b.model);
-        match by.iter_mut().find(|(n, _)| n == name) {
-            Some((_, v)) => *v += b.effective,
-            None => by.push((name.to_string(), b.effective)),
-        }
-    }
-    by.sort_by(|a, b| b.1.total_cmp(&a.1));
-    by
-}
-
-/// Üst kartlar: bugün / bu hafta / son 1 sa hızı (tüm projeler, efektif token).
-fn stats(ui: &MainWindow, d: &Data, offset: i64) {
-    let spend: Vec<&Spend> = d.sessions.iter().flat_map(|s| &s.spend).collect();
-    let sum = |from: i64| {
-        spend
-            .iter()
-            .filter(|b| b.at >= from)
-            .map(|b| b.effective)
-            .sum::<f64>()
-    };
-    let lead = |from: i64| {
-        by_model(spend.iter().copied().filter(|b| b.at >= from))
-            .first()
-            .map(|(m, _)| format!("{} {m}", tr("En çok:", "Top:")))
-            .unwrap_or_default()
-    };
-    let today = report::range_from(View::Today, d.now, offset);
-    let week = d.now - 7 * 86_400;
-    // 10 dk kovalar: içinde bulunulan + önceki 6 ≈ son 1 sa
-    let hour = sum(d.now - d.now.rem_euclid(lowmon_ai::breakdown::BUCKET_SEC) - 3600);
-    let t = |v: f64| format_tokens(v, lang());
-    let stats = vec![
-        AiStat {
-            label: tr("Bugün", "Today").into(),
-            value: t(sum(today)).into(),
-            note: lead(today).into(),
-        },
-        AiStat {
-            label: tr("Bu hafta", "This week").into(),
-            value: t(sum(week)).into(),
-            note: lead(week).into(),
-        },
-        AiStat {
-            label: tr("Hız (son 1 sa)", "Rate (last 1 h)").into(),
-            value: format!("{}/{}", t(hour / 60.0), tr("dk", "min")).into(),
-            note: format!("{} {}", t(hour), tr("token / sa", "tokens / h")).into(),
-        },
-    ];
-    ui.global::<Ai>()
-        .set_stats(ModelRc::new(VecModel::from(stats)));
-}
-
 /// 1·2·5×10^k yukarı yuvarlar (ölçek etiketi düzgün).
 fn nice(v: f64) -> f64 {
     let p = 10f64.powf(v.max(1.0).log10().floor());
@@ -319,94 +276,6 @@ fn nice(v: f64) -> f64 {
         .map(|m| m * p)
         .find(|x| *x >= v)
         .unwrap_or(10.0 * p)
-}
-
-/// Token grafiği (yuva `AI_SLOT`): yığılmış sütun; en çok kullanılan 2 model seri 0–1, kalanı seri 2.
-/// Son oturum 10 dk, Bugün 1 sa, Hafta 1 gün (yerel) sütun. Dönüş: lejant (seri sırasıyla).
-fn chart(
-    ui: &MainWindow,
-    spend: &[&Spend],
-    view: View,
-    from: i64,
-    to: i64,
-    offset: i64,
-) -> Vec<String> {
-    let step = match view {
-        View::LastSession => lowmon_ai::breakdown::BUCKET_SEC,
-        View::Today => 3600,
-        View::Week => 86_400,
-    };
-    let start = if step == 86_400 {
-        (from + offset).div_euclid(step) * step - offset
-    } else {
-        from - from.rem_euclid(step)
-    };
-    let n = (to - start).div_euclid(step) as usize + 1;
-    let inside: Vec<&Spend> = spend
-        .iter()
-        .copied()
-        .filter(|b| b.at >= start && b.at < to)
-        .collect();
-    let order = by_model(inside.iter().copied());
-    let series = |m: &str| order.iter().position(|(n, _)| n == m).unwrap_or(2).min(2);
-    let mut cols: Vec<Vec<(String, f64)>> = vec![Vec::new(); n];
-    for b in &inside {
-        let Some(c) = cols.get_mut(((b.at - start) / step) as usize) else {
-            continue;
-        };
-        let name = model_name(&b.model);
-        match c.iter_mut().find(|(m, _)| m == name) {
-            Some((_, v)) => *v += b.effective,
-            None => c.push((name.to_string(), b.effective)),
-        }
-    }
-    let peak = cols
-        .iter()
-        .map(|c| c.iter().map(|(_, v)| v).sum::<f64>())
-        .fold(0.0, f64::max);
-    let scale = nice(peak);
-    let w = 1.0 / n as f32;
-    let mut bars = Vec::new();
-    for (i, c) in cols.iter_mut().enumerate() {
-        c.sort_by_key(|(m, _)| series(m));
-        let mut y = 0.0f32;
-        for (m, v) in c.iter() {
-            let h = (v / scale) as f32;
-            // Sütunlar arası %20 boşluk
-            bars.push((
-                (i as f32 + 0.1) * w,
-                (i as f32 + 0.9) * w,
-                y,
-                y + h,
-                series(m),
-            ));
-            y += h;
-        }
-    }
-    BARS.set(
-        cols.into_iter()
-            .enumerate()
-            .map(|(i, c)| (start + i as i64 * step, step, c))
-            .collect(),
-    );
-    CHARTS.with_borrow_mut(|(slots, _)| {
-        slots[AI_SLOT].lines.clear();
-        slots[AI_SLOT].bars = bars;
-    });
-    ui.global::<Ai>().set_scale(
-        if peak > 0.0 {
-            format_tokens(scale, lang())
-        } else {
-            String::new()
-        }
-        .into(),
-    );
-    render_slot(ui, AI_SLOT);
-    let mut legend: Vec<String> = order.iter().take(2).map(|(m, _)| m.clone()).collect();
-    if order.len() > 2 {
-        legend.push(tr("diğer", "other").into());
-    }
-    legend
 }
 
 /// Hesap çipleri (ADR-0059): "Tüm Claude hesapları" açık ve ≥ 2 hesabın oturumu varsa. Seçili hesap
@@ -457,334 +326,603 @@ fn by_account(ui: &MainWindow, d: &Data) -> Option<Data> {
     })
 }
 
-fn quota_row(
-    name: &str,
-    detail: &str,
-    snap: &lowmon_ai::api::Snapshot,
-    now: i64,
-    colors: &lowmon_ai::usage::Colors,
-) -> QuotaRow {
+/// Claude proje etiketi klasör adından gelir ("software-lowmonitor"; ayraç kaybı): diğer sağlayıcıların
+/// bildiği bir adla bitiyorsa o ad kullanılır.
+fn unify<'a>(label: &'a str, known: &'a [String]) -> &'a str {
+    known
+        .iter()
+        .filter(|k| {
+            label == k.as_str()
+                || label
+                    .strip_suffix(k.as_str())
+                    .is_some_and(|head| head.ends_with('-'))
+        })
+        .max_by_key(|k| k.len())
+        .map_or(label, String::as_str)
+}
+
+/// Pencere: (başlangıç, sütun genişliği s, sütun sayısı); sütunlar yerel saate hizalı.
+fn window(range: i32, now: i64, offset: i64) -> (i64, i64, i64) {
+    let (step, n) = match range {
+        0 => (3600, 24),
+        1 => (4 * 3600, 42),
+        _ => (DAY, 30),
+    };
+    let end = ((now + offset).div_euclid(step) + 1) * step - offset;
+    (end - step * n, step, n)
+}
+
+/// Ada göre toplam (sağlayıcı başına efektif + ham sayaç), büyükten küçüğe.
+struct Rank {
+    name: String,
+    by: [f64; 4],
+    raw: [f64; 4],
+}
+
+impl Rank {
+    fn total(&self) -> f64 {
+        self.by.iter().sum()
+    }
+}
+
+fn rank<'a>(rows: impl Iterator<Item = &'a Use>, key: fn(&Use) -> &str) -> Vec<Rank> {
+    let mut out: Vec<Rank> = Vec::new();
+    for u in rows {
+        let name = key(u);
+        let i = out.iter().position(|r| r.name == name).unwrap_or_else(|| {
+            out.push(Rank {
+                name: name.to_string(),
+                by: [0.0; 4],
+                raw: [0.0; 4],
+            });
+            out.len() - 1
+        });
+        out[i].by[u.provider as usize] += u.effective();
+        for (r, v) in out[i]
+            .raw
+            .iter_mut()
+            .zip([u.input, u.cache_write, u.output, u.cache_read])
+        {
+            *r += v;
+        }
+    }
+    out.sort_by(|a, b| b.total().total_cmp(&a.total()));
+    out
+}
+
+fn type_names() -> [&'static str; 4] {
+    [
+        tr("girdi", "input"),
+        tr("önb. yazma", "cache write"),
+        tr("çıktı", "output"),
+        tr("önb. okuma", "cache read"),
+    ]
+}
+
+/// Token türü başına efektif (ağırlıklı) pay; sıra `type_names`.
+fn by_type(u: &Use) -> [f64; 4] {
+    let only = |input, cache_write, output, cache_read| {
+        Use {
+            input,
+            cache_write,
+            output,
+            cache_read,
+            ..Default::default()
+        }
+        .effective()
+    };
+    [
+        only(u.input, 0.0, 0.0, 0.0),
+        only(0.0, u.cache_write, 0.0, 0.0),
+        only(0.0, 0.0, u.output, 0.0),
+        only(0.0, 0.0, 0.0, u.cache_read),
+    ]
+}
+
+/// Yığılmış sütun: tüm sağlayıcılar seçiliyken sağlayıcıya, tek sağlayıcıda token türüne göre.
+fn chart(ui: &MainWindow, rows: &[&Use], by_provider: bool, start: i64, step: i64, n: i64) {
+    let names: [&'static str; 4] = if by_provider {
+        PROVIDERS.map(Provider::name)
+    } else {
+        type_names()
+    };
+    let mut cols = vec![[0.0f64; 4]; n as usize];
+    for u in rows {
+        let Some(c) = cols.get_mut((u.at - start).div_euclid(step) as usize) else {
+            continue;
+        };
+        if by_provider {
+            c[u.provider as usize] += u.effective();
+        } else {
+            for (a, b) in c.iter_mut().zip(by_type(u)) {
+                *a += b;
+            }
+        }
+    }
+    let peak = cols.iter().map(|c| c.iter().sum()).fold(0.0, f64::max);
+    let scale = nice(peak);
+    let w = 1.0 / n as f32;
+    let mut bars = Vec::new();
+    for (i, c) in cols.iter().enumerate() {
+        let mut y = 0.0f32;
+        for (s, v) in c.iter().enumerate().filter(|(_, v)| **v > 0.0) {
+            let h = (v / scale) as f32;
+            bars.push(((i as f32 + 0.12) * w, (i as f32 + 0.88) * w, y, y + h, s));
+            y += h;
+        }
+    }
+    let legend: Vec<LegendItem> = (0..4)
+        .filter(|&s| cols.iter().any(|c| c[s] > 0.0))
+        .map(|s| LegendItem {
+            name: names[s].into(),
+            color: s as i32,
+        })
+        .collect();
+    BARS.set(
+        cols.iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let parts = (0..4)
+                    .filter(|&s| c[s] > 0.0)
+                    .map(|s| (names[s], c[s]))
+                    .collect();
+                (start + i as i64 * step, step, parts)
+            })
+            .collect(),
+    );
+    CHARTS.with_borrow_mut(|(slots, _)| {
+        slots[AI_SLOT].lines.clear();
+        slots[AI_SLOT].bars = bars;
+    });
+    let g = ui.global::<Ai>();
+    g.set_legend(ModelRc::new(VecModel::from(legend)));
+    g.set_scale(
+        if peak > 0.0 {
+            format_tokens(scale, lang())
+        } else {
+            String::new()
+        }
+        .into(),
+    );
+    render_slot(ui, AI_SLOT);
+}
+
+fn level(snap: &lowmon_ai::api::Snapshot, now: i64, colors: &lowmon_ai::usage::Colors) -> [i32; 2] {
     use lowmon_ai::usage::{Level, levels};
-    let lvl = |l: Level| match l {
+    let (a, b) = levels(snap, now, colors, false);
+    [a, b].map(|l| match l {
         Level::Critical => 2,
         Level::Warn => 1,
         _ => 0,
+    })
+}
+
+fn quota_card(
+    name: &str,
+    color: Provider,
+    snap: &lowmon_ai::api::Snapshot,
+    now: i64,
+    colors: &lowmon_ai::usage::Colors,
+    note: String,
+) -> QuotaCard {
+    let [s_level, w_level] = level(snap, now, colors);
+    let pct =
+        |w: Option<lowmon_ai::api::Window>| w.map_or(-1.0, |w| (w.utilization / 100.0) as f32);
+    let text = |w: Option<lowmon_ai::api::Window>| {
+        w.map_or(String::new(), |w| {
+            lowmon_ai::text::pct(lang(), w.utilization)
+        })
     };
-    let [s, w] = lowmon_ai::text::lines(snap, now, lang());
-    let (l1, l2) = levels(snap, now, colors, false);
-    let pct = snap
-        .five_hour
-        .map_or(0.0, |x| x.utilization)
-        .max(snap.seven_day.map_or(0.0, |x| x.utilization));
-    QuotaRow {
+    // En yakın sıfırlanma (kısa pencere önce)
+    let reset = [snap.five_hour, snap.seven_day]
+        .into_iter()
+        .flatten()
+        .find_map(|w| w.resets_at.filter(|&at| at > now))
+        .map(|at| format!("{} {}", tr("sıfırlanma", "resets in"), left(at - now)));
+    QuotaCard {
         name: name.into(),
-        detail: detail.into(),
-        session: s.into(),
-        week: w.into(),
-        fill: (pct / 100.0).clamp(0.0, 1.0) as f32,
-        level: lvl(l1).max(lvl(l2)),
+        color: color as i32,
+        s_pct: pct(snap.five_hour),
+        s_text: text(snap.five_hour).into(),
+        s_level,
+        w_pct: pct(snap.seven_day),
+        w_text: text(snap.seven_day).into(),
+        w_level,
+        note: [reset.unwrap_or_default(), note]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into(),
     }
 }
 
-fn peak_stat(
-    label: &str,
-    qs: &[lowmon_ai::antigravity::QuotaGroup],
-    pick: fn(&lowmon_ai::api::Snapshot) -> Option<lowmon_ai::api::Window>,
-) -> AiStat {
-    let best = qs
-        .iter()
-        .filter_map(|q| pick(&q.snapshot).map(|w| (w.utilization, q.name.as_str())))
-        .max_by(|a, b| a.0.total_cmp(&b.0));
-    match best {
-        Some((pct, name)) => AiStat {
-            label: label.into(),
-            value: lowmon_ai::text::pct(lang(), pct).into(),
-            note: name.into(),
-        },
-        None => AiStat {
-            label: label.into(),
-            value: "—".into(),
-            note: String::new().into(),
-        },
-    }
+fn age(at: i64, now: i64) -> String {
+    format!("{} {}", (now - at).max(0) / 60, tr("dk önce", "min ago"))
 }
 
-fn render_quotas(ui: &MainWindow, now: i64) {
-    let g = ui.global::<Ai>();
-    COLORS.with_borrow(|colors| {
-        QUOTAS.with_borrow(|qs| {
-            let rows: Vec<QuotaRow> = qs
-                .iter()
-                .map(|q| {
-                    let detail = if q.name.to_ascii_lowercase().contains("gemini") {
-                        tr("Gemini modelleri", "Gemini models")
-                    } else {
-                        tr(
-                            "Antigravity içi Claude / GPT",
-                            "Claude / GPT inside Antigravity",
-                        )
-                    };
-                    quota_row(&q.name, detail, &q.snapshot, now, colors)
+/// Canlı olaylarla gelen Claude kotası değişince kart yenilenir.
+pub fn refresh_quotas(ui: &MainWindow) {
+    DATA.with_borrow(|d| {
+        if let Some(d) = d {
+            render_quotas(ui, unix_now().max(d.now), &d.samples);
+        }
+    });
+}
+
+/// Claude: tray'in canlı değeri (deck olayı), yoksa son CSV örneği.
+fn claude_card(now: i64, samples: &[report::Sample]) -> Option<QuotaCard> {
+    let live = crate::LAST_AI.with_borrow(|a| {
+        a.as_ref().map(|a| {
+            let w = |w: &Option<lowdeck_proto::AiWindow>| {
+                w.map(|w| {
+                    (
+                        w.pct as f64 / 10.0,
+                        w.resets_at as i64,
+                        i32::from(w.level.min(2)),
+                    )
                 })
-                .collect();
-            let src = qs.first().map(|q| match q.source {
-                "agy" => ("agy CLI", tr("agy CLI", "agy CLI")),
-                _ => (tr("Yerel RPC", "Local RPC"), tr("yerel RPC", "local RPC")),
-            });
-            let stats = vec![
-                AiStat {
-                    label: tr("Kaynak", "Source").into(),
-                    value: src.map_or(tr("Kapalı", "Off"), |s| s.0).into(),
-                    note: if qs.is_empty() {
-                        tr(
-                            "Antigravity / agy bekleniyor",
-                            "Waiting for Antigravity / agy",
-                        )
-                        .into()
-                    } else {
-                        // Saklı değer olabilir (ADR-0077): yaşı yazılır
-                        format!(
-                            "{} {} · {} {}",
-                            qs.len(),
-                            tr("havuz", "pools"),
-                            (now - qs[0].fetched_at).max(0) / 60,
-                            tr("dk önce", "min ago")
-                        )
-                        .into()
-                    },
-                },
-                peak_stat(tr("En yüksek (S)", "Peak (5 h)"), qs, |s| s.five_hour),
-                peak_stat(tr("En yüksek (W)", "Peak (Week)"), qs, |s| s.seven_day),
-            ];
-            g.set_ag_note(src.map_or("", |s| s.1).into());
-            g.set_ag_stats(ModelRc::new(VecModel::from(stats)));
-            g.set_antigravity(ModelRc::new(VecModel::from(rows)));
-        });
-
-        CODEX.with_borrow(|st| {
-            let (rows, status) = match &st.snapshot {
-                Some(snap) => {
-                    let row = quota_row("Codex", "rollout-*.jsonl", snap, now, colors);
-                    let status = if st.active {
-                        tr("Etkin", "Active").into()
-                    } else {
-                        format!(
-                            "{} · {} {}",
-                            tr("Boşta", "Idle"),
-                            (now - st.fetched_at).max(0) / 60,
-                            tr("dk önce", "min ago")
-                        )
-                    };
-                    (vec![row], status)
-                }
-                None => (Vec::new(), tr("Veri yok", "No data").into()),
             };
-            g.set_codex_status(status.into());
-            g.set_codex(ModelRc::new(VecModel::from(rows)));
+            (w(&a.session), w(&a.week), a.fetched_at as i64)
+        })
+    });
+    let (session, week, at) = live.or_else(|| {
+        samples.last().map(|s| {
+            let w = |p: Option<f64>| {
+                p.map(|p| {
+                    let level = if p >= 90.0 {
+                        2
+                    } else if p >= 75.0 {
+                        1
+                    } else {
+                        0
+                    };
+                    (p, 0, level)
+                })
+            };
+            (w(s.session_pct), w(s.week_pct), s.ts)
+        })
+    })?;
+    let pct = |w: Option<(f64, i64, i32)>| w.map_or(-1.0, |w| (w.0 / 100.0) as f32);
+    let text =
+        |w: Option<(f64, i64, i32)>| w.map_or(String::new(), |w| lowmon_ai::text::pct(lang(), w.0));
+    let full = session.and_then(|w| {
+        eta(samples, |s| s.session_pct, w.0, now, 3600).map(|sec| {
+            format!(
+                "{} {} {} {} {}",
+                tr("dolar:", "full in"),
+                sec / 3600,
+                tr("sa", "h"),
+                sec % 3600 / 60,
+                tr("dk", "min")
+            )
+        })
+    });
+    let reset = session
+        .filter(|w| w.1 > now)
+        .map(|w| format!("{} {}", tr("sıfırlanma", "resets in"), left(w.1 - now)));
+    Some(QuotaCard {
+        name: "Claude".into(),
+        color: Provider::Claude as i32,
+        s_pct: pct(session),
+        s_text: text(session).into(),
+        s_level: session.map_or(0, |w| w.2),
+        w_pct: pct(week),
+        w_text: text(week).into(),
+        w_level: week.map_or(0, |w| w.2),
+        note: [full.or(reset).unwrap_or_default(), age(at, now)]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into(),
+    })
+}
+
+/// Kalan süre: "4 g 13 sa" / "15 sa 20 dk".
+fn left(sec: i64) -> String {
+    let m = sec / 60;
+    if m >= 1440 {
+        format!(
+            "{} {} {} {}",
+            m / 1440,
+            tr("g", "d"),
+            m % 1440 / 60,
+            tr("sa", "h")
+        )
+    } else {
+        format!(
+            "{} {} {} {}",
+            m / 60,
+            tr("sa", "h"),
+            m % 60,
+            tr("dk", "min")
+        )
+    }
+}
+
+fn render_quotas(ui: &MainWindow, now: i64, samples: &[report::Sample]) {
+    let mut cards: Vec<QuotaCard> = claude_card(now, samples).into_iter().collect();
+    COLORS.with_borrow(|colors| {
+        CODEX.with_borrow(|st| {
+            if let Some(snap) = &st.snapshot {
+                let note = if st.active {
+                    tr("etkin", "active").into()
+                } else {
+                    age(st.fetched_at, now)
+                };
+                cards.push(quota_card(
+                    "Codex",
+                    Provider::Codex,
+                    snap,
+                    now,
+                    colors,
+                    note,
+                ));
+            }
+        });
+        QUOTAS.with_borrow(|qs| {
+            for q in qs {
+                cards.push(quota_card(
+                    &q.name,
+                    Provider::Antigravity,
+                    &q.snapshot,
+                    now,
+                    colors,
+                    age(q.fetched_at, now),
+                ));
+            }
         });
     });
+    ui.global::<Ai>()
+        .set_quotas(ModelRc::new(VecModel::from(cards)));
 }
 
 fn render(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Ai>();
     DATA.with_borrow(|d| {
         let Some(d) = d else { return };
-        render_quotas(ui, d.now);
+        render_quotas(ui, d.now, &d.samples);
         let filtered;
         let d = match by_account(ui, d) {
-            Some(f) => {
+            // Hesap süzgeci yalnız Claude görünümünde
+            Some(f) if g.get_provider() == 1 => {
                 filtered = f;
                 &filtered
             }
-            None => d,
+            _ => d,
         };
-        let view = [View::LastSession, View::Today, View::Week][g.get_view().clamp(0, 2) as usize];
-        let from = report::range_from(view, d.now, offset);
-        let to = d.now.max(from + 60);
-        RANGE.set((from, to));
-        stats(ui, d, offset);
-
-        let in_view = report::sessions_in(&d.sessions, view, from);
-        // Projeler: görünümdeki tüm oturumlar; seçili proje diğer kartları süzer
-        let all = report::merge(&in_view);
-        let mut projects: Vec<(&str, Vec<&Session>)> = Vec::new();
-        for s in &in_view {
-            let p = project_label(&s.project);
-            match projects.iter_mut().find(|(q, _)| *q == p) {
-                Some((_, v)) => v.push(s),
-                None => projects.push((p, vec![s])),
+        let only = PROVIDERS.get((g.get_provider() - 1) as usize).copied();
+        let mut rows = OTHERS.with_borrow(|o| o.clone());
+        let mut known: Vec<String> = rows.iter().map(|u| u.project.clone()).collect();
+        known.sort_unstable();
+        known.dedup();
+        known.retain(|k| !k.is_empty());
+        rows.extend(
+            ledger::claude(&d.sessions, d.now - 60 * DAY, project_label)
+                .into_iter()
+                .map(|mut u| {
+                    u.project = unify(&u.project, &known).to_string();
+                    u
+                }),
+        );
+        rows.retain(|u| only.is_none_or(|p| u.provider == p));
+        for u in &mut rows {
+            if u.project.is_empty() {
+                u.project = "—".into();
             }
+            u.model = model_name(&u.model).to_string();
         }
-        let mut projects: Vec<(&str, Session, usize)> = projects
-            .into_iter()
-            .map(|(p, v)| (p, report::merge(&v), v.len()))
-            .collect();
-        projects.sort_by(|a, b| b.1.total_effective.total_cmp(&a.1.total_effective));
+
+        let range = g.get_range().clamp(0, 2);
+        let (start, step, n) = window(range, d.now, offset);
+        let len = step * n;
+        let in_range: Vec<&Use> = rows.iter().filter(|u| u.at >= start).collect();
+        let projects = rank(in_range.iter().copied(), |u| &u.project);
         let mut sel = g.get_project().to_string();
-        if !sel.is_empty() && !projects.iter().any(|(p, ..)| *p == sel) {
-            sel.clear(); // görünüm değişti, proje bu aralıkta yok
+        if !sel.is_empty() && !projects.iter().any(|p| p.name == sel) {
+            sel.clear(); // aralıkta yok
             g.set_project("".into());
         }
-        let top_p = projects
-            .first()
-            .map_or(1.0, |p| p.1.total_effective)
-            .max(1.0);
-        let proj_rows: Vec<ProjRow> = projects
+        let chosen = |u: &&Use| sel.is_empty() || u.project == sel;
+        let shown: Vec<&Use> = in_range.iter().copied().filter(chosen).collect();
+        let previous: f64 = rows
             .iter()
-            .map(|(p, s, n)| ProjRow {
-                name: if p.is_empty() { "—" } else { p }.into(),
-                sessions: n.to_string().into(),
-                requests: s.request_count.to_string().into(),
-                tokens: format_tokens(s.total_effective, lang()).into(),
-                pct: pct1(if all.total_effective > 0.0 {
-                    s.total_effective / all.total_effective
+            .filter(|u| u.at >= start - len && u.at < start)
+            .filter(chosen)
+            .map(Use::effective)
+            .sum();
+        let t = |v: f64| format_tokens(v, lang());
+
+        let effective: f64 = shown.iter().map(|u| u.effective()).sum();
+        let output: f64 = shown.iter().map(|u| u.output).sum();
+        let cached: f64 = shown.iter().map(|u| u.cache_read).sum();
+        let prompt: f64 = shown
+            .iter()
+            .map(|u| u.input + u.cache_read + u.cache_write)
+            .sum();
+        let hour: f64 = rows
+            .iter()
+            .filter(|u| u.at >= d.now - 3600)
+            .filter(chosen)
+            .map(Use::effective)
+            .sum();
+        let delta = if previous > 0.0 {
+            format!(
+                "{:+.0}% {}",
+                100.0 * (effective - previous) / previous,
+                tr("önceki döneme göre", "vs previous")
+            )
+        } else {
+            String::new()
+        };
+        let stat = |label: &str, value: String, note: String| AiStat {
+            label: label.into(),
+            value: value.into(),
+            note: note.into(),
+        };
+        let stats = vec![
+            stat(tr("Efektif token", "Effective tokens"), t(effective), delta),
+            stat(
+                tr("Çıktı", "Output"),
+                t(output),
+                format!("{} {}", tr("toplam girdi", "prompt"), t(prompt)),
+            ),
+            stat(
+                tr("Önbellekten", "From cache"),
+                if prompt > 0.0 {
+                    pct1(cached / prompt)
+                } else {
+                    "—".into()
+                },
+                tr("girdinin payı", "share of prompt").into(),
+            ),
+            stat(
+                tr("Son 1 saat", "Last hour"),
+                t(hour),
+                format!("{}/{}", t(hour / 60.0), tr("dk", "min")),
+            ),
+        ];
+        g.set_stats(ModelRc::new(VecModel::from(stats)));
+
+        chart(ui, &shown, only.is_none(), start, step, n);
+        g.set_bin(
+            [
+                tr("saatlik", "hourly"),
+                tr("4 saatlik", "4-hour"),
+                tr("günlük", "daily"),
+            ][range as usize]
+                .into(),
+        );
+
+        let ranked = |list: &[Rank], limit: usize, sel: &str| -> Vec<RankRow> {
+            let top = list.first().map_or(1.0, Rank::total).max(1.0);
+            list.iter()
+                .take(limit)
+                .map(|r| RankRow {
+                    name: r.name.as_str().into(),
+                    value: t(r.total()).into(),
+                    note: type_names()
+                        .iter()
+                        .zip(r.raw)
+                        .filter(|(_, v)| *v > 0.0)
+                        .map(|(n, v)| format!("{n} {}", t(v)))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                        .into(),
+                    parts: ModelRc::new(VecModel::from(r.by.map(|v| (v / top) as f32).to_vec())),
+                    selected: r.name == sel,
+                })
+                .collect()
+        };
+        g.set_projects(ModelRc::new(VecModel::from(ranked(&projects, 10, &sel))));
+        let models = rank(shown.iter().copied(), |u| &u.model);
+        g.set_models(ModelRc::new(VecModel::from(ranked(&models, 10, ""))));
+
+        // Isı haritası: son 30 gün, yerel gün (Pzt = 0) × saat
+        let mut heat = [0.0f64; 168];
+        for u in rows
+            .iter()
+            .filter(|u| u.at >= d.now - 30 * DAY)
+            .filter(chosen)
+        {
+            let local = u.at + offset;
+            let day = (local.div_euclid(DAY) + 3).rem_euclid(7); // 1970-01-01 perşembe
+            heat[(day * 24 + local.rem_euclid(DAY) / 3600) as usize] += u.effective();
+        }
+        let top = heat.iter().copied().fold(0.0, f64::max);
+        let days = [
+            tr("Pzt", "Mon"),
+            tr("Sal", "Tue"),
+            tr("Çar", "Wed"),
+            tr("Per", "Thu"),
+            tr("Cum", "Fri"),
+            tr("Cmt", "Sat"),
+            tr("Paz", "Sun"),
+        ];
+        let tips: Vec<slint::SharedString> = heat
+            .iter()
+            .enumerate()
+            .map(|(i, v)| format!("{} {:02}:00 · {}", days[i / 24], i % 24, t(*v)).into())
+            .collect();
+        g.set_heat_tips(ModelRc::new(VecModel::from(tips)));
+        g.set_heat(ModelRc::new(VecModel::from(
+            // Karekök: tek uç saat diğerlerini silmesin
+            heat.map(|v| {
+                if top > 0.0 {
+                    (v / top).sqrt() as f32
                 } else {
                     0.0
-                })
-                .into(),
-                fill: (s.total_effective / top_p) as f32,
-                selected: *p == sel,
-            })
-            .collect();
-
-        let sessions: Vec<&Session> = in_view
-            .iter()
-            .copied()
-            .filter(|s| sel.is_empty() || project_label(&s.project) == sel)
-            .collect();
-        let total = report::merge(&sessions);
-        // Grafik: seçili projenin (yoksa tümünün) kovaları, oturum bitişine değil kova zamanına göre
-        let spend: Vec<&Spend> = d
-            .sessions
-            .iter()
-            .filter(|s| sel.is_empty() || project_label(&s.project) == sel)
-            .flat_map(|s| &s.spend)
-            .collect();
-        let legend: Vec<slint::SharedString> = chart(ui, &spend, view, from, to, offset)
-            .into_iter()
-            .map(Into::into)
-            .collect();
-        g.set_legend(ModelRc::new(VecModel::from(legend)));
-
-        let top_g = total.groups.first().map_or(1.0, |g| g.effective);
-        let mut groups: Vec<GroupRow> = total
-            .groups
-            .iter()
-            .filter(|g| g.effective > 0.0)
-            .map(|g| GroupRow {
-                name: group_label(lang(), &g.name).into(),
-                pct: pct1(g.share).into(),
-                tokens: format_tokens(g.effective, lang()).into(),
-                fill: (g.effective / top_g) as f32,
-                active: true,
-            })
-            .collect();
-        // İlk 8 + "Diğer (N)": uzun bağlayıcı listesi sayfayı uzatmasın
-        const GROUPS_SHOWN: usize = 8;
-        if groups.len() > GROUPS_SHOWN {
-            let rest = &total.groups[GROUPS_SHOWN..];
-            let (eff, share) = rest
-                .iter()
-                .fold((0.0, 0.0), |(e, s), g| (e + g.effective, s + g.share));
-            groups.truncate(GROUPS_SHOWN);
-            groups.push(GroupRow {
-                name: format!("{} ({})", tr("Diğer", "Other"), rest.len()).into(),
-                pct: pct1(share).into(),
-                tokens: format_tokens(eff, lang()).into(),
-                fill: (eff / top_g) as f32,
-                active: true,
-            });
-        }
-
-        let raw: f64 = total.models.iter().map(|m| m.total()).sum();
-        let top_m = total.models.first().map_or(1.0, |m| m.total()).max(1.0);
-        let t = |v: f64| format_tokens(v, lang());
-        let models: Vec<ModelRow> = total
-            .models
-            .iter()
-            .map(|m| ModelRow {
-                name: model_name(&m.model).into(),
-                requests: format!("{} {}", m.requests, tr("istek", "req.")).into(),
-                tokens: t(m.total()).into(),
-                detail: format!(
-                    "{} {} · {} {} · {} {} · {} {}",
-                    tr("girdi", "in"),
-                    t(m.input),
-                    tr("önb. okuma", "cache read"),
-                    t(m.cache_read),
-                    tr("önb. yazma", "cache write"),
-                    t(m.cache_write),
-                    tr("çıktı", "out"),
-                    t(m.output)
-                )
-                .into(),
-                fill: (m.total() / top_m) as f32,
-            })
-            .collect();
-
-        let rows: Vec<SessRow> = sessions
-            .iter()
-            .map(|s| SessRow {
-                // "MM-DD HH:MM"
-                end: s
-                    .ended_at
-                    .map_or("—".into(), |e| {
-                        fmt_time(e as u64 * 1000, offset)[5..16].to_string()
-                    })
-                    .into(),
-                project: match project_label(&s.project) {
-                    "" => "—",
-                    p => p,
                 }
-                .into(),
-                requests: s.request_count.to_string().into(),
-                tokens: format_tokens(s.total_effective, lang()).into(),
-                top: s
-                    .groups
-                    .first()
-                    .map_or("—".into(), |g| {
-                        format!("{} {}", group_label(lang(), &g.name), pct1(g.share))
-                    })
-                    .into(),
+            })
+            .to_vec(),
+        )));
+
+        // Oturumlar: en pahalı 12
+        let mut sessions: Vec<(&Use, i64, f64)> = Vec::new();
+        for u in &shown {
+            match sessions
+                .iter_mut()
+                .find(|(s, ..)| s.provider == u.provider && s.session == u.session)
+            {
+                Some((_, end, eff)) => {
+                    *end = (*end).max(u.at);
+                    *eff += u.effective();
+                }
+                None => sessions.push((u, u.at, u.effective())),
+            }
+        }
+        sessions.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let sessions: Vec<SessRow> = sessions
+            .iter()
+            .take(12)
+            .map(|(u, end, eff)| SessRow {
+                // "MM-DD HH:MM"
+                end: fmt_time(*end as u64 * 1000, offset)[5..16].into(),
+                project: u.project.as_str().into(),
+                model: u.model.as_str().into(),
+                color: u.provider as i32,
+                tokens: t(*eff).into(),
             })
             .collect();
+        g.set_sessions(ModelRc::new(VecModel::from(sessions)));
 
-        g.set_total(
-            if raw > 0.0 {
-                format!("{} {} token", tr("Toplam", "Total"), t(raw))
-            } else {
-                String::new()
-            }
-            .into(),
-        );
-        g.set_sub(
-            format!(
-                "{} {} · {} {} · {} {}",
-                sessions.len(),
-                tr("oturum", "sessions"),
-                total.request_count,
-                tr("istek", "requests"),
-                tr("efektif", "effective"),
-                format_tokens(total.total_effective, lang())
-            )
-            .into(),
-        );
+        // Claude araç grupları (oturum bütünü; bağlam dökümü yalnız Claude'da var)
+        let groups = if only == Some(Provider::Claude) {
+            let list: Vec<&Session> = report::sessions_in(&d.sessions, View::Week, start)
+                .into_iter()
+                .filter(|s| sel.is_empty() || unify(project_label(&s.project), &known) == sel)
+                .collect();
+            let total = report::merge(&list);
+            let top = total.groups.first().map_or(1.0, |g| g.effective);
+            total
+                .groups
+                .iter()
+                .take(8)
+                .map(|g| GroupRow {
+                    name: group_label(lang(), &g.name).into(),
+                    pct: pct1(g.share).into(),
+                    tokens: t(g.effective).into(),
+                    fill: (g.effective / top) as f32,
+                    active: true,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        g.set_groups(ModelRc::new(VecModel::from(groups)));
         g.set_status(
-            if in_view.is_empty() && d.samples.is_empty() {
+            if rows.is_empty() {
                 tr("Veri yok", "No data")
             } else {
                 ""
             }
             .into(),
         );
-        g.set_models(ModelRc::new(VecModel::from(models)));
-        g.set_groups(ModelRc::new(VecModel::from(groups)));
-        g.set_projects(ModelRc::new(VecModel::from(proj_rows)));
-        g.set_sessions(ModelRc::new(VecModel::from(rows)));
     });
 }
 
-/// Grafik hover kutucuğu: imleçteki sütunun zamanı + model başına token.
+/// Grafik hover kutucuğu: imleçteki sütunun zamanı + seri başına efektif token.
 pub fn hover_text(frac: f32, offset: i64) -> String {
     BARS.with_borrow(|bars| {
         let n = bars.len();
@@ -793,7 +931,7 @@ pub fn hover_text(frac: f32, offset: i64) -> String {
         }
         let (at, step, parts) = &bars[((frac.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)];
         let t = |s: i64| fmt_time(s as u64 * 1000, offset);
-        let when = if *step >= 86_400 {
+        let when = if *step >= DAY {
             t(*at)[5..10].to_string()
         } else {
             format!("{}–{}", &t(*at)[5..16], &t(at + step)[11..16])
@@ -807,7 +945,7 @@ pub fn hover_text(frac: f32, offset: i64) -> String {
             if body.is_empty() {
                 "—".into()
             } else {
-                body.join("  ")
+                body.join("\n")
             }
         )
     })
@@ -859,6 +997,10 @@ mod tests {
             "Claude Desktop"
         );
         assert_eq!(project_label("Widget (bulut)"), "Widget (bulut)");
+        let known = vec!["lowmonitor".to_string(), "monitor".to_string()];
+        assert_eq!(unify("software-lowmonitor", &known), "lowmonitor");
+        assert_eq!(unify("agema", &known), "agema");
+        assert_eq!(window(1, 100_000, 0).1, 14_400);
         assert_eq!(nice(0.0), 1.0);
         assert_eq!(nice(1_234.0), 2_000.0);
         assert_eq!(nice(5_000_000.0), 5_000_000.0);

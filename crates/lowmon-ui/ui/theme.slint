@@ -17,6 +17,11 @@ export global Theme {
     out property <brush> on-accent: Palette.accent-foreground;
     // Seri renkleri (iki temada da okunur); grafik çizgisi ve lejant aynı renk (Rust `chart::Style`)
     out property <brush> series0: accent;
+    // AI panosu: Claude, Codex, Antigravity, OpenCode (ya da girdi, önbellek yazma, çıktı, önbellek okuma)
+    out property <color> p0: dark ? #e8906a : #c2571f;
+    out property <color> p1: dark ? #3dd6a4 : #00805a;
+    out property <color> p2: dark ? #6ea8fe : #1f5fd0;
+    out property <color> p3: dark ? #c99bff : #7a3fc4;
     out property <color> series1: accent2;
     out property <color> series2: temp;
     // Turkuaz: sistem vurgu rengi mavi / pembe / mor olsa da ayırt edilir

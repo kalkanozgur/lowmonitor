@@ -5,6 +5,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ### Eklendi
 - AI simgelerinin üstünde oturum sayaçları: süren, soru bekleyen, biten (ADR-0082)
 - Sistem göstergesi hücreleri Ayarlar'da sürükle-bırakla yeniden sıralanır (ADR-0083). Sıra değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
+- AI sekmesi tek pano oldu: Claude, Codex, Antigravity ve OpenCode token harcaması, proje / model sıralaması, ısı haritası, kota kartları (ADR-0084)
+- Menü sırası Canlı, Geçmiş, Süreçler, AI; Olaylar sağ üstteki zilde
 - OpenCode çalışırken barın ucunda geçici simge (bitince 60 sn yeşil kalır); etkinlik eklentisi kendiliğinden kurulur (ADR-0081)
 - Kurulum / güncellemeden sonraki ilk açılışta seçili sağlayıcıların hook'ları kendiliğinden kurulur; menüde sağlayıcı başına tek kutu (ADR-0080)
 - Uzun satır görünümü (`S %8 · 2s14dk`) menü ve Ayarlar'dan seçilebilir

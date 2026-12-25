@@ -84,7 +84,7 @@ pub(super) fn procs_init(ui: &MainWindow, offset: i64) {
         let Some(ui) = w.upgrade() else { return };
         PROCS.with(|p| {
             let mut p = p.borrow_mut();
-            p.open = t == 3;
+            p.open = t == 2;
             p.ending = None;
         });
         procs_sync(&ui);
@@ -95,14 +95,14 @@ pub(super) fn procs_init(ui: &MainWindow, offset: i64) {
             live_cards(&ui, offset);
             render_range(&ui, 0..LIVE_SLOTS);
         }
-        if t == 2 {
+        if t == 1 {
             hist_query(&ui, offset); // her açılışta güncel veri (hazır aralıkta bitiş = şimdi)
         }
-        if t == 4 {
+        if t == 3 {
             tray_refresh(&ui, 0, false); // kurulu değil bilgisi (ADR-0058)
             aitab::refresh(&ui, offset);
         }
-        if t == 5 {
+        if t == 4 {
             if settings_clean(&ui) {
                 settings_load(&ui, None); // kaydedilmemiş değişiklik sekme değişince kaybolmaz
             }

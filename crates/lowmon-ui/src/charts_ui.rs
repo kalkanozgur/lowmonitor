@@ -46,6 +46,12 @@ fn restyle(ui: &MainWindow) {
             rgba(t.get_series1()),
             rgba(t.get_series2()),
         ],
+        bars: [
+            rgba(t.get_p0()),
+            rgba(t.get_p1()),
+            rgba(t.get_p2()),
+            rgba(t.get_p3()),
+        ],
     };
     CHARTS.with_borrow_mut(|(_, s)| *s = style);
 }
@@ -61,9 +67,9 @@ pub(super) fn render_slot(ui: &MainWindow, i: usize) {
 pub(super) fn drop_hidden(ui: &MainWindow, tab: i32) {
     let keep = match tab {
         0 => 0..LIVE_SLOTS,
-        2 => HIST_SLOT0..HIST_END,
-        3 => PROC_SLOT..AI_SLOT,
-        4 => AI_SLOT..SLOTS,
+        1 => HIST_SLOT0..HIST_END,
+        2 => PROC_SLOT..AI_SLOT,
+        3 => AI_SLOT..SLOTS,
         _ => 0..0,
     };
     let img = ui.global::<Charts>().get_img();

@@ -153,7 +153,7 @@ fn shared_cursor_tips() {
             .collect();
     });
     h.mv(-1.0, -1.0);
-    ui.set_tab(2);
+    ui.set_tab(1);
     h.draw("hist-0");
     hist_labels(&ui, v, 0);
     hist_draw(&ui, 0);
@@ -177,7 +177,7 @@ fn missing_section_is_passive() {
     });
     let mut st = tray_state(Some(&Default::default()));
     ui.set_settings_cat(3);
-    ui.set_tab(5);
+    ui.set_tab(4);
     for (missing, y) in [(false, 187.0), (true, 235.0)] {
         (st.no_phone, st.no_ai) = (missing, missing);
         ui.set_tray(st.clone());
@@ -187,7 +187,7 @@ fn missing_section_is_passive() {
         h.draw("phone-click");
         assert_eq!(sent.get(), 1, "missing={missing}");
     }
-    ui.set_tab(4);
+    ui.set_tab(3);
     h.draw("ai-missing");
 }
 
@@ -211,8 +211,8 @@ fn group_end_by_mouse() {
         .collect();
     let (h, ui) = Headless::new();
     ui.global::<Procs>().invoke_filter_changed(NAME.into());
-    ui.set_tab(3);
-    ui.invoke_tab_changed(3);
+    ui.set_tab(2);
+    ui.invoke_tab_changed(2);
     h.draw("procs-0");
     let (x, y) = (1046.0, 172.0);
     h.mv(600.0, y);
