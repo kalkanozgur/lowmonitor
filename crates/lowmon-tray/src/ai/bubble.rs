@@ -173,6 +173,16 @@ fn pulse(base: u32, to: u32, now_ms: i64) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// Herhangi bir ajan çalışıyor mu (tepsi simgesi).
+pub fn working() -> bool {
+    use lowmon_ai::activity::Source::*;
+    ACTIVITY.with_borrow(|a| {
+        [Claude, Antigravity, Codex, OpenCode]
+            .into_iter()
+            .any(|s| a.has_working(s))
+    })
+}
+
 /// Yanıp sönme zamanlayıcısı yalnız Claude ya da Antigravity "çalışıyor" ve ilgili blok görünürken kurulu.
 pub(super) fn sync_blink() {
     use lowmon_ai::activity::Source;

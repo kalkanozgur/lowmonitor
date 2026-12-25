@@ -21,6 +21,8 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 ## Özellikler
 ### Masaüstü arayüzü
 - Windows 11 tarzı (sistem teması ve vurgu rengi); sekmeler: Canlı, Geçmiş, Süreçler, AI, Ayarlar; olaylar sağ üstteki zilde. AI sekmesi Claude, Codex, Antigravity ve OpenCode için tek pano: kota kartları, zaman içinde harcama, projeler, modeller, gün × saat ısı haritası ve en pahalı oturumlar; grafik sütununa, projeye ya da modele tıklayınca süzülür, oturuma tıklayınca ayrıntısı açılır, kota çubuğundaki işaret pencerenin neresinde olduğunu gösterir (yalnız yerel dosyalardan okunur)
+- Tepsi simgesi ilk açılışta saatin yanında görünür (siz gizlemediyseniz), sağ tık menüsü koyu / açık temayı izler (belgelenmemiş Windows davranışı)
+- Tepsi simgesi: CPU (solda) ve RAM (sağda, ortadan yarık) için dörder bölme; beyaz, %60’tan sarı, %75’ten turuncu, %90’dan kesintisiz kırmızı blok; AI ajanı çalışırken ortada mor çizgi; servise ulaşılamazsa boş çerçeveler ve kırmızı çarpı
 - `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri; pencere boyutu ve son sekme hatırlanır
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar); Canlı kartına tık Geçmiş'te büyük açar
 - Süreçler: gruplu tablo, ayrıntı, iki aşamalı sonlandırma

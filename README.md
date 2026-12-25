@@ -21,6 +21,8 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 ## Features
 ### Desktop UI
 - Windows 11 style (system theme and accent colour); tabs: Live, History, Processes, AI, Settings; events behind the bell at the top right. The AI tab is one dashboard for Claude, Codex, Antigravity and OpenCode: quota cards, spend over time, projects, models, a day × hour heatmap and the costliest sessions; click a chart column, project or model to filter, click a session for its details, and see on each quota bar whether you are ahead of the window (read from local files only)
+- The tray icon is shown next to the clock on first run (unless you hid it) and its context menu follows the dark / light theme (undocumented Windows behaviour)
+- Tray icon: four cells each for CPU (left) and RAM (right, split down the middle); white, yellow from 60%, orange from 75%, one solid red block from 90%; violet centre line while an AI agent works; hollow frames with a red cross when the service is unreachable
 - `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size and last tab are remembered
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures); click a Live card to open it large in History
 - Processes: grouped table, details, two-step kill

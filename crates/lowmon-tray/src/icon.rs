@@ -7,8 +7,12 @@ use windows_sys::Win32::{
         DeleteObject, GetDC, ReleaseDC,
     },
     UI::{
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetSystemMetricsForDpi,
+            SetThreadDpiAwarenessContext,
+        },
         Shell::{NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_WARNING},
-        WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, ICONINFO},
+        WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, ICONINFO, SM_CXSMICON},
     },
 };
 
@@ -61,46 +65,104 @@ pub(super) fn tooltip(
     s
 }
 
-/// 16×16 ARGB (üstten aşağı): solda CPU, sağda RAM çubuğu; bağlı değilse yalnızca iz.
-/// Renkler uygulama paleti (`ai::color`): tema rengi, ≥%75 amber, ≥%90 kırmızı.
-pub(super) fn pixels(bars: Option<(f32, f32)>, light: bool) -> [u32; N * N] {
-    use lowmon_ai::usage::Level;
-    let track = 0x6000_0000 | ai::color(Level::Dim, light);
-    let mut px = [0u32; N * N];
-    let level = |v: f32| match v {
-        v if v >= 90.0 => Level::Critical,
-        v if v >= 75.0 => Level::Warn,
-        _ => Level::Normal,
+/// `n`×`n` ARGB (üstten aşağı), "okunur kademe" (ADR-0086): solda CPU, sağda RAM (ortadan yarık),
+/// dörder bölme. Yük rengi: ≥%60 sarı, ≥%75 turuncu, ≥%90 kırmızı ve bölmeler tek bloka birleşir.
+/// Ortada mor çizgi: AI çalışıyor. Bağlı değilse boş çerçeveler ve kırmızı çarpı.
+pub(super) fn pixels(n: usize, bars: Option<(f32, f32)>, light: bool, working: bool) -> Vec<u32> {
+    // [normal, sarı, turuncu, kırmızı, mor]
+    let [fg, yellow, orange, red, violet]: [u32; 5] = if light {
+        [0x1A1A1A, 0xB58900, 0xE8590C, 0xD6182F, 0x8B2BE2]
+    } else {
+        [0xF4F4F4, 0xFFE14D, 0xFF8A1F, 0xFF3B4E, 0xC77DFF]
     };
-    for (x0, idx) in [(1usize, 0), (9, 1)] {
-        let (v, c) = match bars {
-            None => (0.0, 0),
-            Some((cpu, _)) if idx == 0 => (cpu, 0xFF00_0000 | ai::color(level(cpu), light)),
-            Some((_, ram)) => (ram, 0xFF00_0000 | ai::color(level(ram), light)),
+    let solid = |c: u32| 0xFF00_0000 | c;
+    let mut px = vec![0u32; n * n];
+    // Koordinatlar 16'lık ızgarada; her boyutta tam piksele yuvarlanır.
+    let at = |v: usize| (v * n + 8) / 16;
+    let mut fill = |x0: usize, x1: usize, y0: usize, y1: usize, c: u32| {
+        for y in y0..y1 {
+            px[y * n + x0..y * n + x1].fill(c);
+        }
+    };
+    const CELLS: [usize; 4] = [12, 8, 4, 0]; // alttan üste; yükseklik 3
+    for (idx, x) in [0usize, 10].into_iter().enumerate() {
+        let (left, right) = (at(x), at(x + 6));
+        let Some(v) = bars.map(|b| if idx == 0 { b.0 } else { b.1 }) else {
+            let c = 0x5900_0000 | fg;
+            for y in CELLS {
+                let (top, bottom) = (at(y), at(y + 3));
+                fill(left, right, top, top + 1, c);
+                fill(left, right, bottom - 1, bottom, c);
+                fill(left, left + 1, top, bottom, c);
+                fill(right - 1, right, top, bottom, c);
+            }
+            continue;
         };
-        // En az 1 px: %0 bile "bağlı" olarak görünsün
-        let h = if bars.is_some() {
-            ((v / 100.0 * N as f32).round() as usize).clamp(1, N)
+        // RAM ortadan yarık: renk göremeden de CPU'dan ayrılır
+        let parts = if idx == 0 {
+            [(left, right), (left, left)]
         } else {
-            0
+            [(left, at(x + 2)), (at(x + 4), right)]
         };
-        for y in 0..N {
-            for x in x0..x0 + 6 {
-                px[y * N + x] = if y >= N - h { c } else { track };
+        let mut part = |y0, y1, c| {
+            for (a, b) in parts {
+                fill(a, b, y0, y1, c);
+            }
+        };
+        let c = solid(match v {
+            v if v >= 90.0 => red,
+            v if v >= 75.0 => orange,
+            v if v >= 60.0 => yellow,
+            _ => fg,
+        });
+        if v >= 90.0 {
+            part(0, at(15), c);
+            continue;
+        }
+        // %0'da da alt satır dolu: "bağlı" olduğu görünsün
+        let lit = (v / 25.0).max(0.01);
+        for (k, y) in CELLS.into_iter().enumerate() {
+            let (top, bottom) = (at(y), at(y + 3));
+            part(top, bottom, 0x4000_0000 | fg);
+            let f = (lit - k as f32).clamp(0.0, 1.0);
+            if f > 0.0 {
+                let h = ((f * (bottom - top) as f32).round() as usize).max(1);
+                part(bottom - h, bottom, c);
             }
         }
+    }
+    if bars.is_none() {
+        for d in 0..4 {
+            for x in [6 + d, 9 - d] {
+                fill(at(x), at(x + 1), at(6 + d), at(7 + d), solid(red));
+            }
+        }
+    } else if working {
+        fill(at(7), at(9), 0, at(15), solid(violet));
     }
     px
 }
 
-fn make_icon(px: &[u32; N * N]) -> HICON {
+/// Kabuğun küçük simge boyutu (DPI'a göre 16–32 px); süreç DPI-farkında olmadığından iş parçacığı geçici yükseltilir.
+fn icon_size() -> usize {
+    // SAFETY: yalnız bu iş parçacığının DPI bağlamı değişir ve hemen geri alınır.
+    unsafe {
+        let old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let n = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
+        SetThreadDpiAwarenessContext(old);
+        n.clamp(16, 32) as usize
+    }
+}
+
+fn make_icon(px: &[u32]) -> HICON {
+    let n = px.len().isqrt();
     // SAFETY: bits DIB'in N*N*4 B'lık tamponunu gösterir; GDI nesneleri ikon oluşunca silinir.
     unsafe {
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader = BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: N as i32,
-            biHeight: -(N as i32),
+            biWidth: n as i32,
+            biHeight: -(n as i32),
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB,
@@ -113,9 +175,10 @@ fn make_icon(px: &[u32; N * N]) -> HICON {
         if color.is_null() {
             return ptr::null_mut();
         }
-        ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u32>(), N * N);
-        let mask_bits = [0u8; N * N / 8];
-        let mask = CreateBitmap(N as i32, N as i32, 1, 1, mask_bits.as_ptr().cast());
+        ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u32>(), px.len());
+        // 1 bpp maske satırları WORD hizalı
+        let mask_bits = vec![0u8; n.div_ceil(16) * 2 * n];
+        let mask = CreateBitmap(n as i32, n as i32, 1, 1, mask_bits.as_ptr().cast());
         let ii = ICONINFO {
             fIcon: 1,
             xHotspot: 0,
@@ -134,11 +197,15 @@ pub(super) fn notify(hwnd: HWND, msg: u32) {
     let live = *LATEST.lock().unwrap_or_else(|e| e.into_inner());
     let total = TOTAL_KB.get();
     let px = pixels(
+        icon_size(),
         live.map(|l| (l.cpu as f32 / 100.0, pct(l.ram_kb, total))),
         lowmon_taskbar::light_theme(),
+        ai::working(),
     );
-    // Çubuklar aynıysa simge yeniden üretilmez, yalnız ipucu gider
-    let same = msg == NIM_MODIFY && ICON_PX.get() == Some(px) && lock(&BALLOON).is_none();
+    // Pikseller aynıysa simge yeniden üretilmez, yalnız ipucu gider
+    let same = msg == NIM_MODIFY
+        && ICON_PX.with_borrow(|p| p.as_ref() == Some(&px))
+        && lock(&BALLOON).is_none();
     let icon = if same { ICON.get() } else { make_icon(&px) };
     // SAFETY: nid tam doldurulmuş; eski ikon kabuk yeni ikonu aldıktan sonra yok edilir.
     unsafe {

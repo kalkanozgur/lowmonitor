@@ -100,18 +100,29 @@ fn timer_ids_are_distinct() {
 }
 
 #[test]
-fn bars() {
-    let p = pixels(Some((50.0, 95.0)), false);
-    let col = |x: usize| (0..N).filter(|y| p[y * N + x] >> 24 == 0xFF).count();
-    assert_eq!((col(1), col(9), col(0)), (8, 15, 0));
-    assert_eq!(p[(N - 1) * N + 9], 0xFFE5_484D, "≥%90 kırmızı");
-    assert_eq!(p[(N - 1) * N + 1], 0xFFFF_FFFF, "koyu temada beyaz");
-    let q = pixels(Some((80.0, 10.0)), true);
-    assert_eq!(q[(N - 1) * N + 1], 0xFFF0_A030, "≥%75 amber");
-    assert_eq!(q[(N - 1) * N + 9], 0xFF1A_1A1A, "açık temada koyu");
-    assert!(
-        pixels(None, false).iter().all(|&c| c >> 24 != 0xFF),
-        "gri: dolu çubuk yok"
+fn icon_cells() {
+    let at = |p: &[u32], x: usize, y: usize| p[y * 16 + x];
+    let p = pixels(16, Some((30.0, 95.0)), false, false);
+    // CPU %30: alt bölme dolu, ikinci bölmenin yalnız alt satırı
+    assert_eq!(at(&p, 0, 14), 0xFFF4_F4F4);
+    assert_eq!(at(&p, 0, 10), 0xFFF4_F4F4);
+    assert_eq!(at(&p, 0, 9) >> 24, 0x40);
+    // RAM ≥%90: kesintisiz kırmızı blok, ortası yarık
+    assert!((0..15).all(|y| at(&p, 10, y) == 0xFFFF_3B4E && at(&p, 15, y) == 0xFFFF_3B4E));
+    assert_eq!((at(&p, 12, 0), at(&p, 7, 0)), (0, 0));
+    let q = pixels(16, Some((65.0, 80.0)), true, true);
+    assert_eq!(at(&q, 0, 14), 0xFFB5_8900, "≥%60 sarı");
+    assert_eq!(at(&q, 10, 14), 0xFFE8_590C, "≥%75 turuncu");
+    assert_eq!(at(&q, 7, 0), 0xFF8B_2BE2, "AI çalışıyor");
+    let off = pixels(16, None, false, true);
+    assert_eq!(at(&off, 6, 6), 0xFFFF_3B4E, "çarpı");
+    assert_eq!(
+        (at(&off, 1, 13), at(&off, 7, 0)),
+        (0, 0),
+        "boş çerçeve, AI yok"
     );
-    assert_eq!(col(16 - 1), 0);
+    for n in [20, 24, 32] {
+        assert_eq!(pixels(n, Some((100.0, 100.0)), false, true).len(), n * n);
+        pixels(n, None, false, false);
+    }
 }
