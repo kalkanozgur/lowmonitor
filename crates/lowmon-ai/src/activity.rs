@@ -10,7 +10,7 @@ const WORKING_STALE_SEC: i64 = 10 * 60;
 /// "Bekliyor" daha uzun yaşar (kullanıcı uzaklaşmış olabilir) ama sonsuza dek değil.
 const WAITING_STALE_SEC: i64 = 60 * 60;
 /// OpenCode "bitti"si bu kadar saniye görünür, sonra simgesiyle birlikte kalkar (ADR-0081).
-pub const OC_DONE_SEC: i64 = 20;
+pub const OC_DONE_SEC: i64 = 60;
 const MAX_SESSIONS: usize = 16;
 const LABEL_MAX: usize = 24;
 /// Balonun ayrıntı satırı en fazla bu kadar karakter.
@@ -489,6 +489,12 @@ impl Activity {
         }
         let (kind, label) = match ev.hook {
             Hook::SessionEnd => {
+                // `codex exec` `Stop`'tan hemen sonra `SessionEnd` yollar: "bitti" tıklanana dek kalsın
+                if ev.source == Source::Codex
+                    && pos.is_some_and(|i| self.sessions[i].kind == Kind::Done)
+                {
+                    return;
+                }
                 if let Some(i) = pos {
                     self.sessions.remove(i);
                 }
@@ -1386,5 +1392,23 @@ mod tests {
         assert!(!a.has_stale(100 + OC_DONE_SEC - 1));
         assert!(a.prune(100 + OC_DONE_SEC));
         assert_eq!(a.shown_source(), Some(Source::Claude));
+    }
+
+    #[test]
+    fn codex_done_survives_session_end() {
+        let mut a = Activity::default();
+        let cx = |hook| {
+            let mut e = ev("cx", hook, "");
+            e.source = Source::Codex;
+            e
+        };
+        a.apply(&cx(Hook::UserPromptSubmit), 1);
+        a.apply(&cx(Hook::Stop), 2);
+        a.apply(&cx(Hook::SessionEnd), 3);
+        assert_eq!(a.current().map(|c| c.0), Some(Kind::Done));
+        // çalışırken gelen `SessionEnd` (alt ajan bitişi) oturumu düşürür
+        a.apply(&cx(Hook::UserPromptSubmit), 4);
+        a.apply(&cx(Hook::SessionEnd), 5);
+        assert!(a.is_empty());
     }
 }

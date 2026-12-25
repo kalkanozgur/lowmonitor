@@ -3,10 +3,10 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
-- OpenCode çalışırken barın ucunda geçici simge (bitince 20 sn yeşil kalır); etkinlik eklentisi kendiliğinden kurulur (ADR-0081)
+- OpenCode çalışırken barın ucunda geçici simge (bitince 60 sn yeşil kalır); etkinlik eklentisi kendiliğinden kurulur (ADR-0081)
 - Kurulum / güncellemeden sonraki ilk açılışta seçili sağlayıcıların hook'ları kendiliğinden kurulur; menüde sağlayıcı başına tek kutu (ADR-0080)
 - Uzun satır görünümü (`S %8 · 2s14dk`) menü ve Ayarlar'dan seçilebilir
-- Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken yeşil nabız (ADR-0079)
+- Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
 - Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
