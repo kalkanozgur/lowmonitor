@@ -20,7 +20,7 @@ use std::{
 /// Dosya sonundan okunan en çok bayt (son `token_count` satırı sonda)
 const TAIL: u64 = 256 * 1024;
 /// Bakılan en yeni dosya sayısı (yeni gün klasörü boşsa / `rate_limits: null` ise geriye gider)
-const MAX_FILES: usize = 3;
+const MAX_FILES: usize = 20; // art arda `codex exec` kayıtları (penceresiz) gerçek anlık görüntüyü gömmesin
 /// Tek pencereli planda `S` üst sınırı (dk)
 const SHORT_MAX_MIN: i64 = 12 * 60;
 /// Son kayıt bundan eskiyse (sn) Codex "etkin değil" sayılır → gri
@@ -48,8 +48,13 @@ pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
         return None;
     }
     let rl = p.get("rate_limits").filter(|r| r.is_object())?;
+    let has = |k| rl.get(k).is_some_and(|w| w.is_object());
+    // Penceresiz kayıt (limit dolunca `codex exec`): daha eski satıra bakılır
+    if !has("primary") && !has("secondary") {
+        return None;
+    }
     let mut s = Snapshot::default();
-    let pair = rl.get("secondary").is_some_and(|w| w.is_object());
+    let pair = has("secondary");
     for key in ["primary", "secondary"] {
         let Some(w) = rl.get(key).filter(|w| w.is_object()) else {
             continue;
@@ -226,6 +231,10 @@ mod tests {
         let s = parse_line(&l, NOW).unwrap();
         assert_eq!((s.five_hour, s.seven_day), (None, None));
         assert_eq!(parse_line(&line("null"), NOW), None); // codex exec: rate_limits null
+        assert_eq!(
+            parse_line(&line(r#"{"primary":null,"secondary":null}"#), NOW),
+            None
+        );
         assert_eq!(
             parse_line(
                 r#"{"type":"event_msg","payload":{"type":"task_started"}}"#,

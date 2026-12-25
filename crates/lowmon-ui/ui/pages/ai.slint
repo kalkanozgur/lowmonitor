@@ -8,14 +8,17 @@ import { Chip, IconButton } from "../components/controls.slint";
 
 export struct AiStat { label: string, value: string, note: string }
 // pct < 0 = o pencere yok
-export struct QuotaCard { name: string, color: int, s-pct: float, s-text: string, s-level: int, w-pct: float, w-text: string, w-level: int, note: string }
+export struct QuotaCard { name: string, color: int, s-pct: float, s-text: string, s-level: int, w-pct: float, w-text: string, w-level: int, note: string, s-tick: float, w-tick: float }
+// kind: tıklanınca ne olacağı (0 = yalnız bilgi)
+export struct Insight { text: string, kind: int, arg: string }
 // parts: sağlayıcı başına dolgu payı (yığılmış çubuk)
 export struct RankRow { name: string, value: string, note: string, parts: [float], selected: bool }
 export struct LegendItem { name: string, color: int }
 export struct GroupRow { name: string, pct: string, tokens: string, fill: float, active: bool }
 // Hesap seçici (ADR-0059): label = giriş adı (anahtar; "?" = eşlemesiz eski oturumlar), name = görünen ad
 export struct AcctChip { label: string, name: string }
-export struct SessRow { end: string, project: string, model: string, color: int, tokens: string }
+// open: açık satır; detail/strip/split yalnız o satırda dolu
+export struct SessRow { key: string, end: string, project: string, model: string, color: int, tokens: string, open: bool, detail: [string], strip: [float], split: [float], labels: [string] }
 
 export global Ai {
     in property <[AiStat]> stats;
@@ -33,6 +36,14 @@ export global Ai {
     in-out property <int> provider: 0; // 0 = tümü, 1.. = Claude, Codex, Antigravity, OpenCode
     in-out property <int> range: 1; // 0 = 24 sa, 1 = 7 gün, 2 = 30 gün
     in-out property <string> project; // "" = tümü
+    in-out property <string> model; // "" = tümü
+    in-out property <int> from; // seçili grafik sütunu (Unix s)
+    in-out property <int> len; // 0 = zaman süzgeci yok
+    in property <string> time-label;
+    in-out property <string> open; // açık oturum anahtarı
+    in property <[Insight]> insights;
+    callback column(float); // grafikte tıklanan x oranı
+    callback insight(int, string);
     in property <[AcctChip]> accounts; // boş = gizli
     in-out property <string> account; // seçili label; "" = tümü
     callback rename(string, string); // label, yeni ad ("" = giriş adına dön)
@@ -71,6 +82,7 @@ component Meter inherits HorizontalLayout {
     in property <int> level;
     in property <string> text;
     in property <color> tint;
+    in property <float> tick: -1; // pencerenin geçen payı
     spacing: 6px;
     height: 16px;
     Text { text: root.label; color: Theme.dim; font-size: 11px; width: 14px; vertical-alignment: center; }
@@ -85,6 +97,13 @@ component Meter inherits HorizontalLayout {
             width: parent.width * clamp(root.pct, 0, 1);
             border-radius: 3px;
             background: root.level == 2 ? Theme.critical : root.level == 1 ? Theme.caution : root.tint;
+        }
+        if root.tick >= 0: Rectangle {
+            x: parent.width * clamp(root.tick, 0, 1) - 1px;
+            y: -3px;
+            width: 2px;
+            height: 12px;
+            background: Theme.text;
         }
     }
     Text { text: root.text; color: Theme.text; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; min-width: 34px; }
@@ -111,8 +130,8 @@ component Quotas inherits Rectangle {
                 Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(q.color); }
                 Text { text: q.name; color: Theme.text; font-size: Theme.font-body; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
             }
-            if q.s-pct >= 0: Meter { label: "S"; pct: q.s-pct; level: q.s-level; text: q.s-text; tint: Pal.pick(q.color); }
-            if q.w-pct >= 0: Meter { label: "W"; pct: q.w-pct; level: q.w-level; text: q.w-text; tint: Pal.pick(q.color); }
+            if q.s-pct >= 0: Meter { label: "S"; pct: q.s-pct; level: q.s-level; text: q.s-text; tick: q.s-tick; tint: Pal.pick(q.color); }
+            if q.w-pct >= 0: Meter { label: "W"; pct: q.w-pct; level: q.w-level; text: q.w-text; tick: q.w-tick; tint: Pal.pick(q.color); }
             Text { text: q.note; color: Theme.dim; font-size: 11px; overflow: elide; vertical-stretch: 1; vertical-alignment: bottom; }
         }
     }
@@ -189,8 +208,12 @@ component Projects inherits Card {
 
 component Models inherits Card {
     title: Lang.t("Modeller", "Models");
-    note: Lang.t("üzerine gel → ham sayaçlar", "hover → raw counters");
-    for m in Ai.models: Rank { item: m; }
+    note: Lang.t("tıkla → süz · üzerine gel → sayaçlar", "click → filter · hover → counters");
+    for m in Ai.models: Rank {
+        item: m;
+        clickable: true;
+        clicked => { Ai.model = m.selected ? "" : m.name; Ai.report(false); }
+    }
     if Ai.models.length == 0: Text { text: "—"; color: Theme.dim; }
     Rectangle { vertical-stretch: 1; }
 }
@@ -245,13 +268,13 @@ export component AiPage inherits ScrollView {
             for name[i] in [Lang.t("Tümü", "All"), "Claude", "Codex", root.wide ? "Antigravity" : "AG", root.wide ? "OpenCode" : "OC"]: Chip {
                 label: name;
                 active: Ai.provider == i;
-                clicked => { Ai.provider = i; Ai.project = ""; root.editing = false; Ai.report(false); }
+                clicked => { Ai.provider = i; Ai.project = ""; Ai.model = ""; Ai.len = 0; Ai.open = ""; root.editing = false; Ai.report(false); }
             }
             Rectangle { horizontal-stretch: 1; }
             for l[i] in [Lang.t("24 sa", "24 h"), Lang.t("7 g", "7 d"), Lang.t("30 g", "30 d")]: Chip {
                 label: l;
                 active: Ai.range == i;
-                clicked => { Ai.range = i; Ai.report(false); }
+                clicked => { Ai.range = i; Ai.len = 0; Ai.report(false); }
             }
             IconButton { icon: "\u{E72C}"; tip: Lang.t("Yenile", "Refresh"); clicked => { Ai.report(true); } }
         }
@@ -279,11 +302,32 @@ export component AiPage inherits ScrollView {
         }
         if Ai.status != "": Text { text: Ai.status; color: Theme.warn; font-size: Theme.font-caption; }
 
+        // Etkin süzgeçler
+        if Ai.project != "" || Ai.model != "" || Ai.len > 0: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            if Ai.project != "": Chip { label: Ai.project + "  ×"; active: true; clicked => { Ai.project = ""; Ai.report(false); } }
+            if Ai.model != "": Chip { label: Ai.model + "  ×"; active: true; clicked => { Ai.model = ""; Ai.report(false); } }
+            if Ai.len > 0: Chip { label: Ai.time-label + "  ×"; active: true; clicked => { Ai.len = 0; Ai.report(false); } }
+            Chip { label: Lang.t("Temizle", "Clear"); clicked => { Ai.project = ""; Ai.model = ""; Ai.len = 0; Ai.report(false); } }
+        }
+
         Quotas { }
         Stats { }
+        for n in Ai.insights: Rectangle {
+            height: 28px;
+            border-radius: Theme.radius-small;
+            background: it.has-hover && n.kind > 0 ? Theme.surface-hover : Theme.surface;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            it := TouchArea { clicked => { Ai.insight(n.kind, n.arg); } }
+            Rectangle { x: 0; width: 3px; height: parent.height - 10px; y: 5px; border-radius: 2px; background: Theme.accent; }
+            Text { x: 12px; width: parent.width - 36px; height: parent.height; text: n.text; color: Theme.text; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; }
+            if n.kind > 0: Text { x: parent.width - 20px; height: parent.height; text: "→"; color: Theme.dim; vertical-alignment: center; }
+        }
         Card {
             title: Lang.t("Zaman içinde harcama", "Spend over time");
-            note: Lang.t("efektif token · ", "effective tokens · ") + Ai.bin;
+            note: Lang.t("efektif token · tıkla → o dilim · ", "effective tokens · click a column · ") + Ai.bin;
             HorizontalLayout {
                 spacing: 12px;
                 alignment: start;
@@ -294,7 +338,7 @@ export component AiPage inherits ScrollView {
                     Text { text: l.name; color: Theme.dim; font-size: Theme.font-caption; vertical-alignment: center; }
                 }
             }
-            Chart { slot: 11; kind: 20; scale: Ai.scale; height: 170px; }
+            Chart { slot: 11; kind: 20; scale: Ai.scale; height: 170px; clicked-at(f) => { Ai.column(f); } }
         }
         if root.wide: HorizontalLayout {
             spacing: Theme.gap;
@@ -325,14 +369,61 @@ export component AiPage inherits ScrollView {
         }
         Card {
             title: Lang.t("En pahalı oturumlar", "Costliest sessions");
-            for s in Ai.sessions: HorizontalLayout {
-                spacing: 8px;
-                height: 24px;
-                Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(s.color); }
-                Text { text: s.end; color: Theme.dim; font-size: Theme.font-caption; width: 84px; vertical-alignment: center; }
-                Text { text: s.project; color: Theme.text; font-size: Theme.font-body; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
-                if root.wide: Text { text: s.model; color: Theme.dim; font-size: Theme.font-caption; width: 150px; overflow: elide; vertical-alignment: center; }
-                Text { text: s.tokens; color: Theme.text; font-size: Theme.font-caption; width: 64px; horizontal-alignment: right; vertical-alignment: center; }
+            note: Lang.t("tıkla → ayrıntı", "click for details");
+            for s in Ai.sessions: Rectangle {
+                border-radius: Theme.radius-small;
+                background: s.open ? Theme.subtle : st.has-hover ? Theme.surface-hover : transparent;
+                st := TouchArea { clicked => { Ai.open = s.open ? "" : s.key; Ai.report(false); } }
+                VerticalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 24px;
+                        Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(s.color); }
+                        Text { text: s.end; color: Theme.dim; font-size: Theme.font-caption; width: 84px; vertical-alignment: center; }
+                        Text { text: s.project; color: Theme.text; font-size: Theme.font-body; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                        if root.wide: Text { text: s.model; color: Theme.dim; font-size: Theme.font-caption; width: 150px; overflow: elide; vertical-alignment: center; }
+                        Text { text: s.tokens; color: Theme.text; font-size: Theme.font-caption; width: 64px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    // Token türü payı (girdi, önbellek yazma, çıktı, okuma)
+                    if s.open: Rectangle {
+                        height: 6px;
+                        clip: true;
+                        border-radius: 3px;
+                        for v[i] in s.split: Rectangle {
+                            x: parent.width * ((i > 0 ? s.split[0] : 0) + (i > 1 ? s.split[1] : 0) + (i > 2 ? s.split[2] : 0));
+                            width: parent.width * clamp(v, 0, 1);
+                            background: Pal.pick(i);
+                        }
+                    }
+                    if s.open: HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        for label[i] in s.labels: HorizontalLayout {
+                            spacing: 5px;
+                            Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Pal.pick(i); }
+                            Text { text: label; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                        }
+                    }
+                    if s.open && s.strip.length > 0: Rectangle {
+                        height: 36px;
+                        for v[i] in s.strip: Rectangle {
+                            x: i * parent.width / s.strip.length;
+                            width: max(1px, parent.width / s.strip.length - 2px);
+                            height: v > 0 ? max(2px, parent.height * v) : 0px;
+                            y: parent.height - self.height;
+                            background: Pal.pick(s.color);
+                        }
+                    }
+                    for line in s.detail: Text { text: line; color: Theme.dim; font-size: Theme.font-caption; wrap: word-wrap; }
+                    if s.open: HorizontalLayout {
+                        alignment: start;
+                        padding-bottom: 6px;
+                        Chip { label: Lang.t("Bu projeye süz", "Filter to this project"); clicked => { Ai.project = s.project; Ai.report(false); } }
+                    }
+                }
             }
             if Ai.sessions.length == 0: Text { text: "—"; color: Theme.dim; }
         }

@@ -2,8 +2,8 @@
 //! üzerinden harcama grafiği, proje / model sıralaması, ısı haritası ve oturumlar. Dosyalar arka iş parçacığında
 //! okunur; süzgeç değişimi yalnız yeniden çizer.
 use crate::{
-    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, LegendItem, MainWindow, QuotaCard, RankRow,
-    SessRow, fmt_time, render_slot, unix_now,
+    AI_SLOT, AcctChip, Ai, AiStat, CHARTS, GroupRow, Insight, LegendItem, MainWindow, QuotaCard,
+    RankRow, SessRow, fmt_time, render_slot, unix_now,
 };
 use lowmon_ai::breakdown::{Session, group_label};
 use lowmon_ai::ledger::{self, PROVIDERS, Provider, Use};
@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 type Column = (i64, i64, Vec<(&'static str, f64)>);
 
 /// Panonun taradığı en çok Claude dökümü (30 gün + önceki dönem); önbellekli.
-const SESSIONS: usize = 400;
+const SESSIONS: usize = 600;
 const DAY: i64 = 86_400;
 
 thread_local! {
@@ -46,6 +46,43 @@ pub fn init(ui: &MainWindow, offset: i64) {
         } else {
             render(&ui, offset);
         }
+    });
+    let w = ui.as_weak();
+    g.on_column(move |frac| {
+        let Some(ui) = w.upgrade() else { return };
+        let hit = BARS.with_borrow(|b| {
+            let n = b.len();
+            (n > 0).then(|| {
+                let (at, step, _) = &b[((frac.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)];
+                (*at as i32, *step as i32)
+            })
+        });
+        let Some((at, step)) = hit else { return };
+        let g = ui.global::<Ai>();
+        // Aynı sütuna tekrar tıklamak süzgeci kaldırır
+        if g.get_len() > 0 && g.get_from() == at {
+            g.set_len(0);
+        } else {
+            g.set_from(at);
+            g.set_len(step);
+        }
+        render(&ui, offset);
+    });
+    let w = ui.as_weak();
+    g.on_insight(move |kind, arg| {
+        let Some(ui) = w.upgrade() else { return };
+        let g = ui.global::<Ai>();
+        match kind {
+            1 => g.set_project(arg),
+            2 => g.set_open(arg),
+            3 => {
+                let step = BARS.with_borrow(|b| b.first().map_or(0, |b| b.1 as i32));
+                g.set_from(arg.parse().unwrap_or(0));
+                g.set_len(step);
+            }
+            _ => return,
+        }
+        render(&ui, offset);
     });
     let w = ui.as_weak();
     g.on_rename(move |label, name| {
@@ -419,8 +456,44 @@ fn by_type(u: &Use) -> [f64; 4] {
     ]
 }
 
+struct Sess<'a> {
+    first: &'a Use,
+    start: i64,
+    end: i64,
+    eff: f64,
+}
+
+/// Satırları (sağlayıcı, oturum) başına toplar, pahalıdan ucuza.
+fn by_session<'a>(rows: &[&'a Use]) -> Vec<Sess<'a>> {
+    let mut map = std::collections::HashMap::new();
+    for &u in rows {
+        let s = map
+            .entry((u.provider as u8, u.session.as_str()))
+            .or_insert(Sess {
+                first: u,
+                start: u.at,
+                end: u.at,
+                eff: 0.0,
+            });
+        s.start = s.start.min(u.at);
+        s.end = s.end.max(u.at);
+        s.eff += u.effective();
+    }
+    let mut out: Vec<Sess> = map.into_values().collect();
+    out.sort_by(|a, b| b.eff.total_cmp(&a.eff).then(b.end.cmp(&a.end)));
+    out
+}
+
 /// Yığılmış sütun: tüm sağlayıcılar seçiliyken sağlayıcıya, tek sağlayıcıda token türüne göre.
-fn chart(ui: &MainWindow, rows: &[&Use], by_provider: bool, start: i64, step: i64, n: i64) {
+fn chart(
+    ui: &MainWindow,
+    rows: &[&Use],
+    by_provider: bool,
+    start: i64,
+    step: i64,
+    n: i64,
+    picked: Option<i64>,
+) {
     let names: [&'static str; 4] = if by_provider {
         PROVIDERS.map(Provider::name)
     } else {
@@ -447,7 +520,15 @@ fn chart(ui: &MainWindow, rows: &[&Use], by_provider: bool, start: i64, step: i6
         let mut y = 0.0f32;
         for (s, v) in c.iter().enumerate().filter(|(_, v)| **v > 0.0) {
             let h = (v / scale) as f32;
-            bars.push(((i as f32 + 0.12) * w, (i as f32 + 0.88) * w, y, y + h, s));
+            let dim = picked.is_some_and(|p| (p - start).div_euclid(step) != i as i64);
+            let color = if dim { s + 4 } else { s };
+            bars.push((
+                (i as f32 + 0.12) * w,
+                (i as f32 + 0.88) * w,
+                y,
+                y + h,
+                color,
+            ));
             y += h;
         }
     }
@@ -487,6 +568,47 @@ fn chart(ui: &MainWindow, rows: &[&Use], by_provider: bool, start: i64, step: i6
     render_slot(ui, AI_SLOT);
 }
 
+/// Pencerenin geçen payı (-1 = bilinmiyor) ve ortalama hızla tahmin: `Some(Some(s))` = s saniye sonra
+/// dolar (sıfırlanmadan önce), `Some(None)` = sıfırlanmaya yeter, `None` = söylemek için erken.
+fn pace(pct: f64, resets_at: i64, len: i64, at: i64) -> (f32, Option<Option<i64>>) {
+    let left = resets_at - at;
+    if left <= 0 || left > len {
+        return (-1.0, None);
+    }
+    let elapsed = len - left;
+    let tick = elapsed as f32 / len as f32;
+    if elapsed < len / 10 || pct < 5.0 {
+        return (tick, None);
+    }
+    let full = ((100.0 - pct).max(0.0) * elapsed as f64 / pct) as i64;
+    (tick, Some((full < left).then_some(full)))
+}
+
+const SHORT_WINDOW: i64 = 5 * 3600;
+const LONG_WINDOW: i64 = 7 * DAY;
+
+/// İki pencerenin işaretleri ve tek satırlık tahmin (dolacak olan öncelikli).
+fn paces(
+    session: Option<(f64, i64)>,
+    week: Option<(f64, i64)>,
+    at: i64,
+    now: i64,
+) -> (f32, f32, String) {
+    let one = |w: Option<(f64, i64)>, len| w.map_or((-1.0, None), |(p, r)| pace(p, r, len, at));
+    let (s, w) = (one(session, SHORT_WINDOW), one(week, LONG_WINDOW));
+    let full = [(tr("kısa", "short"), s.1), (tr("hafta", "week"), w.1)]
+        .into_iter()
+        .find_map(|(name, p)| p.flatten().map(|sec| (name, sec)));
+    let text = if now - at > 3600 {
+        String::new() // bayat okuma: tahmin yok
+    } else if let Some((name, sec)) = full {
+        format!("{name}: {} {}", tr("dolar ~", "full in ~"), left(sec))
+    } else {
+        String::new() // yetiyorsa çubuktaki işaret yeter
+    };
+    (s.0, w.0, text)
+}
+
 fn level(snap: &lowmon_ai::api::Snapshot, now: i64, colors: &lowmon_ai::usage::Colors) -> [i32; 2] {
     use lowmon_ai::usage::{Level, levels};
     let (a, b) = levels(snap, now, colors, false);
@@ -503,8 +625,12 @@ fn quota_card(
     snap: &lowmon_ai::api::Snapshot,
     now: i64,
     colors: &lowmon_ai::usage::Colors,
+    at: i64,
     note: String,
 ) -> QuotaCard {
+    let win =
+        |w: Option<lowmon_ai::api::Window>| w.and_then(|w| w.resets_at.map(|r| (w.utilization, r)));
+    let (s_tick, w_tick, forecast) = paces(win(snap.five_hour), win(snap.seven_day), at, now);
     let [s_level, w_level] = level(snap, now, colors);
     let pct =
         |w: Option<lowmon_ai::api::Window>| w.map_or(-1.0, |w| (w.utilization / 100.0) as f32);
@@ -528,7 +654,9 @@ fn quota_card(
         w_pct: pct(snap.seven_day),
         w_text: text(snap.seven_day).into(),
         w_level,
-        note: [reset.unwrap_or_default(), note]
+        s_tick,
+        w_tick,
+        note: [forecast, reset.unwrap_or_default(), note]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
@@ -601,6 +729,8 @@ fn claude_card(now: i64, samples: &[report::Sample]) -> Option<QuotaCard> {
     let reset = session
         .filter(|w| w.1 > now)
         .map(|w| format!("{} {}", tr("sıfırlanma", "resets in"), left(w.1 - now)));
+    let win = |w: Option<(f64, i64, i32)>| w.map(|w| (w.0, w.1));
+    let (s_tick, w_tick, forecast) = paces(win(session), win(week), at, now);
     Some(QuotaCard {
         name: "Claude".into(),
         color: Provider::Claude as i32,
@@ -610,12 +740,18 @@ fn claude_card(now: i64, samples: &[report::Sample]) -> Option<QuotaCard> {
         w_pct: pct(week),
         w_text: text(week).into(),
         w_level: week.map_or(0, |w| w.2),
-        note: [full.or(reset).unwrap_or_default(), age(at, now)]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
-            .into(),
+        s_tick,
+        w_tick,
+        note: [
+            full.unwrap_or(forecast),
+            reset.unwrap_or_default(),
+            age(at, now),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+        .into(),
     })
 }
 
@@ -657,6 +793,7 @@ fn render_quotas(ui: &MainWindow, now: i64, samples: &[report::Sample]) {
                     snap,
                     now,
                     colors,
+                    st.fetched_at,
                     note,
                 ));
             }
@@ -669,6 +806,7 @@ fn render_quotas(ui: &MainWindow, now: i64, samples: &[report::Sample]) {
                     &q.snapshot,
                     now,
                     colors,
+                    q.fetched_at,
                     age(q.fetched_at, now),
                 ));
             }
@@ -716,27 +854,62 @@ fn render(ui: &MainWindow, offset: i64) {
 
         let range = g.get_range().clamp(0, 2);
         let (start, step, n) = window(range, d.now, offset);
-        let len = step * n;
+        let span = step * n;
         let in_range: Vec<&Use> = rows.iter().filter(|u| u.at >= start).collect();
-        let projects = rank(in_range.iter().copied(), |u| &u.project);
+        // Aralıkta karşılığı kalmayan süzgeç düşer
         let mut sel = g.get_project().to_string();
-        if !sel.is_empty() && !projects.iter().any(|p| p.name == sel) {
-            sel.clear(); // aralıkta yok
+        if !sel.is_empty() && !in_range.iter().any(|u| u.project == sel) {
+            sel.clear();
             g.set_project("".into());
         }
-        let chosen = |u: &&Use| sel.is_empty() || u.project == sel;
-        let shown: Vec<&Use> = in_range.iter().copied().filter(chosen).collect();
-        let previous: f64 = rows
-            .iter()
-            .filter(|u| u.at >= start - len && u.at < start)
-            .filter(chosen)
-            .map(Use::effective)
-            .sum();
+        let mut model = g.get_model().to_string();
+        if !model.is_empty() && !in_range.iter().any(|u| u.model == model) {
+            model.clear();
+            g.set_model("".into());
+        }
+        let time = (g.get_len() > 0)
+            .then(|| (i64::from(g.get_from()), i64::from(g.get_len())))
+            .filter(|t| t.0 >= start && t.0 < start + span);
+        if time.is_none() {
+            g.set_len(0);
+        }
+        let by_project = |u: &&Use| sel.is_empty() || u.project == sel;
+        let by_model = |u: &&Use| model.is_empty() || u.model == model;
+        let by_time = |u: &&Use| time.is_none_or(|(a, len)| u.at >= a && u.at < a + len);
+        let chosen = |u: &&Use| by_project(u) && by_model(u);
         let t = |v: f64| format_tokens(v, lang());
+        let when = |a: i64| {
+            let s = fmt_time(a as u64 * 1000, offset);
+            if step >= DAY {
+                s[5..10].to_string()
+            } else {
+                s[5..16].to_string()
+            }
+        };
+        g.set_time_label(time.map_or(String::new(), |(a, _)| when(a)).into());
 
-        let effective: f64 = shown.iter().map(|u| u.effective()).sum();
+        let charted: Vec<&Use> = in_range.iter().copied().filter(chosen).collect();
+        let shown: Vec<&Use> = charted.iter().copied().filter(by_time).collect();
+        // Önceki dönem: aynı geçen süre; zaman süzgecinde ya da tarama sınırı dolmuşken yok
+        let comparable = time.is_none()
+            && (only.is_some_and(|p| p != Provider::Claude) || d.sessions.len() < SESSIONS);
+        let previous: Vec<&Use> = rows
+            .iter()
+            .filter(|u| comparable && u.at >= start - span && u.at <= d.now - span)
+            .filter(chosen)
+            .collect();
+        let sum = |l: &[&Use]| l.iter().map(|u| u.effective()).sum::<f64>();
+        let share = |l: &[&Use]| {
+            let prompt: f64 = l
+                .iter()
+                .map(|u| u.input + u.cache_read + u.cache_write)
+                .sum();
+            (prompt > 0.0).then(|| l.iter().map(|u| u.cache_read).sum::<f64>() / prompt)
+        };
+
+        let effective = sum(&shown);
+        let before = sum(&previous);
         let output: f64 = shown.iter().map(|u| u.output).sum();
-        let cached: f64 = shown.iter().map(|u| u.cache_read).sum();
         let prompt: f64 = shown
             .iter()
             .map(|u| u.input + u.cache_read + u.cache_write)
@@ -747,10 +920,10 @@ fn render(ui: &MainWindow, offset: i64) {
             .filter(chosen)
             .map(Use::effective)
             .sum();
-        let delta = if previous > 0.0 {
+        let delta = if before > 0.0 {
             format!(
                 "{:+.0}% {}",
-                100.0 * (effective - previous) / previous,
+                100.0 * (effective - before) / before,
                 tr("önceki döneme göre", "vs previous")
             )
         } else {
@@ -770,11 +943,7 @@ fn render(ui: &MainWindow, offset: i64) {
             ),
             stat(
                 tr("Önbellekten", "From cache"),
-                if prompt > 0.0 {
-                    pct1(cached / prompt)
-                } else {
-                    "—".into()
-                },
+                share(&shown).map_or_else(|| "—".into(), pct1),
                 tr("girdinin payı", "share of prompt").into(),
             ),
             stat(
@@ -785,7 +954,15 @@ fn render(ui: &MainWindow, offset: i64) {
         ];
         g.set_stats(ModelRc::new(VecModel::from(stats)));
 
-        chart(ui, &shown, only.is_none(), start, step, n);
+        chart(
+            ui,
+            &charted,
+            only.is_none(),
+            start,
+            step,
+            n,
+            time.map(|t| t.0),
+        );
         g.set_bin(
             [
                 tr("saatlik", "hourly"),
@@ -815,9 +992,102 @@ fn render(ui: &MainWindow, offset: i64) {
                 })
                 .collect()
         };
+        // Her liste kendi süzgeci dışındakilerle: seçim değiştirilebilsin
+        let projects = rank(
+            in_range.iter().copied().filter(by_model).filter(by_time),
+            |u| &u.project,
+        );
         g.set_projects(ModelRc::new(VecModel::from(ranked(&projects, 10, &sel))));
-        let models = rank(shown.iter().copied(), |u| &u.model);
-        g.set_models(ModelRc::new(VecModel::from(ranked(&models, 10, ""))));
+        let models = rank(
+            in_range.iter().copied().filter(by_project).filter(by_time),
+            |u| &u.model,
+        );
+        g.set_models(ModelRc::new(VecModel::from(ranked(&models, 10, &model))));
+
+        let sessions = by_session(&shown);
+        let key = |u: &Use| format!("{}/{}", u.provider as i32, u.session);
+
+        // Kurala dayalı en çok 3 cümle
+        let mut insights: Vec<Insight> = Vec::new();
+        let mut add = |text: String, kind: i32, arg: String| {
+            insights.push(Insight {
+                text: text.into(),
+                kind,
+                arg: arg.into(),
+            })
+        };
+        if time.is_none() && effective > 0.0 {
+            // Önceki dönem çok küçükse fark yanıltır
+            if sel.is_empty() && before > 0.1 * effective {
+                let was = rank(previous.iter().copied(), |u| &u.project);
+                let grew = rank(shown.iter().copied(), |u| &u.project)
+                    .iter()
+                    .map(|p| {
+                        let old = was.iter().find(|w| w.name == p.name);
+                        (p.name.clone(), p.total() - old.map_or(0.0, Rank::total))
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((name, up)) = grew.filter(|g| g.1 > 0.05 * effective) {
+                    add(
+                        format!(
+                            "{name}: +{} {}",
+                            t(up),
+                            tr(
+                                "ile önceki döneme göre en çok artan",
+                                "vs previous, the biggest rise"
+                            )
+                        ),
+                        1,
+                        name,
+                    );
+                }
+            }
+            if let Some(s) = sessions.first().filter(|s| s.eff >= 0.2 * effective) {
+                add(
+                    format!(
+                        "{} {}: {}",
+                        tr("Tek oturum, toplamın", "One session is"),
+                        pct1(s.eff / effective),
+                        s.first.project
+                    ),
+                    2,
+                    key(s.first),
+                );
+            }
+            if let (Some(a), Some(b)) = (share(&previous), share(&shown))
+                && a - b >= 0.05
+            {
+                add(
+                    format!(
+                        "{} {} → {}",
+                        tr("Önbellek payı düştü:", "Cache share fell:"),
+                        pct1(a),
+                        pct1(b)
+                    ),
+                    0,
+                    String::new(),
+                );
+            }
+            let peak = BARS.with_borrow(|b| {
+                b.iter()
+                    .map(|(at, _, parts)| (*at, parts.iter().map(|p| p.1).sum::<f64>()))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+            });
+            if let Some((at, v)) = peak.filter(|p| p.1 >= 0.15 * effective) {
+                add(
+                    format!(
+                        "{} {}: {}",
+                        tr("En yoğun dilim", "Busiest slot"),
+                        when(at),
+                        pct1(v / effective)
+                    ),
+                    3,
+                    at.to_string(),
+                );
+            }
+        }
+        insights.truncate(3);
+        g.set_insights(ModelRc::new(VecModel::from(insights)));
 
         // Isı haritası: son 30 gün, yerel gün (Pzt = 0) × saat
         let mut heat = [0.0f64; 168];
@@ -858,34 +1128,118 @@ fn render(ui: &MainWindow, offset: i64) {
             .to_vec(),
         )));
 
-        // Oturumlar: en pahalı 12
-        let mut sessions: Vec<(&Use, i64, f64)> = Vec::new();
-        for u in &shown {
-            match sessions
-                .iter_mut()
-                .find(|(s, ..)| s.provider == u.provider && s.session == u.session)
-            {
-                Some((_, end, eff)) => {
-                    *end = (*end).max(u.at);
-                    *eff += u.effective();
-                }
-                None => sessions.push((u, u.at, u.effective())),
-            }
-        }
-        sessions.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let sessions: Vec<SessRow> = sessions
+        // Oturumlar: en pahalı 12; açık olanın ayrıntısı
+        let open = g.get_open();
+        let rows_out: Vec<SessRow> = sessions
             .iter()
             .take(12)
-            .map(|(u, end, eff)| SessRow {
-                // "MM-DD HH:MM"
-                end: fmt_time(*end as u64 * 1000, offset)[5..16].into(),
-                project: u.project.as_str().into(),
-                model: u.model.as_str().into(),
-                color: u.provider as i32,
-                tokens: t(*eff).into(),
+            .map(|s| {
+                let u = s.first;
+                let k = key(u);
+                let is_open = open == k.as_str();
+                let mut detail: Vec<slint::SharedString> = Vec::new();
+                let mut strip = Vec::new();
+                let mut split = Vec::new();
+                let mut labels: Vec<slint::SharedString> = Vec::new();
+                if is_open {
+                    let own: Vec<&Use> = shown
+                        .iter()
+                        .copied()
+                        .filter(|x| x.provider == u.provider && x.session == u.session)
+                        .collect();
+                    let raw = rank(own.iter().copied(), |_| "");
+                    let parts = own.iter().map(|x| by_type(x)).fold([0.0; 4], |mut a, b| {
+                        a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+                        a
+                    });
+                    split = parts.map(|v| (v / s.eff.max(1.0)) as f32).to_vec();
+                    labels = type_names()
+                        .iter()
+                        .zip(raw.first().map_or([0.0; 4], |r| r.raw))
+                        .map(|(n, v)| format!("{n} {}", t(v)).into())
+                        .collect();
+                    if u.provider == Provider::OpenCode {
+                        detail.push(
+                            tr(
+                                "Yalnız oturum toplamı var; zaman çizelgesi yok.",
+                                "Session totals only; no timeline.",
+                            )
+                            .into(),
+                        );
+                    } else {
+                        let mins = (s.end - s.start) / 60;
+                        detail.push(
+                            format!(
+                                "{} – {} · {} {} {} {} · {} {}",
+                                when(s.start),
+                                when(s.end),
+                                mins / 60,
+                                tr("sa", "h"),
+                                mins % 60,
+                                tr("dk", "min"),
+                                tr("önbellekten", "from cache"),
+                                share(&own).map_or_else(|| "—".into(), pct1),
+                            )
+                            .into(),
+                        );
+                        if s.end > s.start {
+                            let mut bins = [0.0f64; 32];
+                            for x in &own {
+                                let i = (x.at - s.start) * 31 / (s.end - s.start);
+                                bins[i.clamp(0, 31) as usize] += x.effective();
+                            }
+                            let top = bins.iter().copied().fold(1.0, f64::max);
+                            strip = bins.map(|v| (v / top) as f32).to_vec();
+                        }
+                    }
+                    let mut used: Vec<&str> = own.iter().map(|x| x.model.as_str()).collect();
+                    used.sort_unstable();
+                    used.dedup();
+                    detail.push(used.join(", ").into());
+                    if let Some(c) = d
+                        .sessions
+                        .iter()
+                        .find(|c| u.provider == Provider::Claude && c.session_id == u.session)
+                    {
+                        let tools: Vec<String> = c
+                            .groups
+                            .iter()
+                            .take(5)
+                            .map(|x| {
+                                format!(
+                                    "{} {}",
+                                    group_label(lang(), &x.name),
+                                    pct1(x.effective / c.total_effective.max(1.0))
+                                )
+                            })
+                            .collect();
+                        detail.push(
+                            format!(
+                                "{} {}",
+                                tr("Bağlam (oturumun tamamı):", "Context (whole session):"),
+                                tools.join(" · ")
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                SessRow {
+                    key: k.into(),
+                    // "MM-DD HH:MM"
+                    end: fmt_time(s.end as u64 * 1000, offset)[5..16].into(),
+                    project: u.project.as_str().into(),
+                    model: u.model.as_str().into(),
+                    color: u.provider as i32,
+                    tokens: t(s.eff).into(),
+                    open: is_open,
+                    detail: ModelRc::new(VecModel::from(detail)),
+                    strip: ModelRc::new(VecModel::from(strip)),
+                    split: ModelRc::new(VecModel::from(split)),
+                    labels: ModelRc::new(VecModel::from(labels)),
+                }
             })
             .collect();
-        g.set_sessions(ModelRc::new(VecModel::from(sessions)));
+        g.set_sessions(ModelRc::new(VecModel::from(rows_out)));
 
         // Claude araç grupları (oturum bütünü; bağlam dökümü yalnız Claude'da var)
         let groups = if only == Some(Provider::Claude) {
@@ -1001,6 +1355,11 @@ mod tests {
         assert_eq!(unify("software-lowmonitor", &known), "lowmonitor");
         assert_eq!(unify("agema", &known), "agema");
         assert_eq!(window(1, 100_000, 0).1, 14_400);
+        // Pencerenin yarısında %80: kalan 20 puan 2250 s'de dolar; %40 ise yeter
+        assert_eq!(pace(80.0, 18_000, 18_000, 9_000), (0.5, Some(Some(2_250))));
+        assert_eq!(pace(40.0, 18_000, 18_000, 9_000), (0.5, Some(None)));
+        assert_eq!(pace(80.0, 18_000, 18_000, 600).1, None);
+        assert_eq!(pace(80.0, 100, 18_000, 200).0, -1.0);
         assert_eq!(nice(0.0), 1.0);
         assert_eq!(nice(1_234.0), 2_000.0);
         assert_eq!(nice(5_000_000.0), 5_000_000.0);
