@@ -1,7 +1,7 @@
 # ADR-0070: "Çalışıyor" ve dikkat isteyen oturumlar için ayrı iki balon
 - Tarih: 2026-12-22
 - Durum: Kabul (kullanıcı, 2026-12-22: "iş hesabımdan gelen ai bubble'a tıklayamadım"; üç seçenekten "İki balon")
-- İlgili: ADR-0051'in tek balon önceliğini değiştirir; ADR-0056 (tıklama), ADR-0059 (hesap bloğu), ADR-0067, ADR-0069
+- İlgili: madde 3'ün yerini ADR-0078 aldı; ADR-0051'in tek balon önceliğini değiştirir; ADR-0056 (tıklama), ADR-0059 (hesap bloğu), ADR-0067, ADR-0069
 
 ## Bağlam
 Tek balonda "çalışıyor" "bitti"nin önündeydi. Bir hesapta oturum biterken başka bir oturum çalışıyorsa "bitti" görünmüyor, görünen "çalışıyor" balonu da tıklamayı alttaki pencereye geçiriyordu. 2026-12-22 olayında iş oturumu 19:20:06'da bitti, kişisel oturum o sırada çalışıyordu; tıklama tray günlüğünde iz bırakmadı.

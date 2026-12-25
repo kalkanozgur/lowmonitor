@@ -121,15 +121,7 @@ impl Bar {
         }
         let over = {
             let _dpi = Pmv2::enter();
-            // SAFETY: yerel çıktılar; geçersiz tutamaçta IsWindowVisible 0 döner.
-            unsafe {
-                let (mut p, mut r): (POINT, RECT) = std::mem::zeroed();
-                IsWindowVisible(b.hwnd) != 0
-                    && GetCursorPos(&mut p) != 0
-                    && GetWindowRect(b.hwnd, &mut r) != 0
-                    && (r.left..r.right).contains(&p.x)
-                    && (r.top..r.bottom).contains(&p.y)
-            }
+            cursor_over(b.hwnd)
         };
         std::mem::replace(&mut b.hover, over) != over
     }
@@ -200,9 +192,10 @@ impl Bar {
         unsafe {
             let mut r: RECT = std::mem::zeroed();
             GetWindowRect(block, &mut r);
+            let hold = !working && cursor_over(b.hwnd);
             let up = |prev, w| {
                 let overlap = r.right - w < below.1 && below.0 < r.right;
-                lift(prev, below.2, overlap)
+                lift(prev, below.2, overlap, hold)
             };
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
@@ -284,5 +277,18 @@ impl Bar {
             ShowWindow(b.hwnd, SW_SHOWNOACTIVATE);
             (b.anchor, b.dirty, b.alpha_dirty) = (anchor, false, false);
         }
+    }
+}
+
+/// İmleç görünür pencerenin üstünde mi (çağıran `Pmv2` içinde).
+fn cursor_over(hwnd: HWND) -> bool {
+    // SAFETY: yerel çıktılar; geçersiz tutamaçta IsWindowVisible 0 döner.
+    unsafe {
+        let (mut p, mut r): (POINT, RECT) = std::mem::zeroed();
+        IsWindowVisible(hwnd) != 0
+            && GetCursorPos(&mut p) != 0
+            && GetWindowRect(hwnd, &mut r) != 0
+            && (r.left..r.right).contains(&p.x)
+            && (r.top..r.bottom).contains(&p.y)
     }
 }

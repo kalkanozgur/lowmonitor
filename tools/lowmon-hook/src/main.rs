@@ -424,7 +424,13 @@ fn read_stdin(reader: &mut impl Read) -> (Vec<u8>, Vec<u8>) {
     (head, tail)
 }
 
-fn ag_message(head: &[u8], tail: &[u8], window: impl FnOnce() -> Option<usize>) -> Option<Vec<u8>> {
+/// `child`: `agy`'yi Claude Code başlattı (alt ajan / konsey); normal bitişi "Bitti" balonu bırakmaz (ADR-0078).
+fn ag_message(
+    head: &[u8],
+    tail: &[u8],
+    window: impl FnOnce() -> Option<usize>,
+    child: bool,
+) -> Option<Vec<u8>> {
     let ag_ev = field_tail_first(head, tail, "hookEventName")?;
     let session = field_tail_first(head, tail, "conversationId").filter(|s| !s.is_empty())?;
     let err = field_tail_first(head, tail, "error").filter(|e| !e.is_empty());
@@ -442,6 +448,8 @@ fn ag_message(head: &[u8], tail: &[u8], window: impl FnOnce() -> Option<usize>) 
             if err.is_some() || field_tail_first(head, tail, "terminationReason") == Some(b"ERROR")
             {
                 b"StopFailure"
+            } else if child {
+                b"SessionEnd"
             } else {
                 b"Stop"
             }
@@ -497,6 +505,7 @@ fn parse_message(
     window: impl FnOnce() -> Option<usize>,
     host: Option<&str>,
     org: Option<&str>,
+    child: bool,
 ) -> (Option<Vec<u8>>, Option<&'static [u8]>) {
     if field(head, "hook_event_name").is_some() {
         return (message(head, window, host, org), None);
@@ -515,7 +524,7 @@ fn parse_message(
         } else {
             b"{}\n"
         };
-        return (ag_message(head, tail, window), Some(reply));
+        return (ag_message(head, tail, window, child), Some(reply));
     }
     (None, None)
 }
@@ -738,6 +747,8 @@ fn main() {
         window,
         host_session().as_deref(),
         org().as_deref(),
+        // Claude Code alt süreçlerine geçer; `agy` hook'u da miras alır
+        std::env::var_os("CLAUDECODE").is_some(),
     );
     if let Some(msg) = msg {
         send(&msg);
@@ -934,7 +945,7 @@ mod tests {
     #[test]
     fn antigravity_pre_tool_and_safe_detail() {
         let cmd_doc = br#"{"conversationId":"conv-1","cwd":"E:\\Projects\\lowmonitor","hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"curl -H secret","toolSummary":"Run unit tests"}}}"#;
-        let (out, reply) = parse_message(cmd_doc, &[], || Some(77), None, None);
+        let (out, reply) = parse_message(cmd_doc, &[], || Some(77), None, None, false);
         assert_eq!(reply, Some(b"{\"decision\":\"ask\"}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(s.contains(r#""source":"antigravity""#) && s.contains(r#""project":"lowmonitor""#));
@@ -945,13 +956,13 @@ mod tests {
         assert!(!s.contains("curl") && !s.contains("secret") && !s.contains("hwnd"));
 
         let edit_doc = br#"{"conversationId":"conv-1","hookEventName":"PreToolUse","toolCall":{"name":"edit_file","args":{"Path":"C:\\Users\\xan\\secret\\bar.rs"}}}"#;
-        let (out, reply) = parse_message(edit_doc, &[], || Some(77), None, None);
+        let (out, reply) = parse_message(edit_doc, &[], || Some(77), None, None, false);
         assert_eq!(reply, Some(b"{\"decision\":\"ask\"}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(s.contains(r#""detail":"bar.rs""#) && !s.contains("xan"));
 
         let ask_doc = br#"{"conversationId":"conv-1","hookEventName":"PreToolUse","toolCall":{"name":"ask_question","args":{}}}"#;
-        let (out, reply) = parse_message(ask_doc, &[], || Some(77), None, None);
+        let (out, reply) = parse_message(ask_doc, &[], || Some(77), None, None, false);
         assert_eq!(reply, Some(b"{\"decision\":\"allow\"}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(s.contains(r#""hwnd":"77""#));
@@ -959,7 +970,7 @@ mod tests {
         // Claude Code olayı stdout yanıtı üretmez
         let claude_doc = br#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash"}"#;
         assert!(
-            parse_message(claude_doc, &[], || None, None, None)
+            parse_message(claude_doc, &[], || None, None, None, false)
                 .1
                 .is_none()
         );
@@ -968,27 +979,37 @@ mod tests {
     #[test]
     fn antigravity_post_tool_error_and_stop() {
         let fail = br#"{"conversationId":"c1","hookEventName":"PostToolUse","error":"exit status 1","toolCall":{"name":"run_command","args":{"toolSummary":"Build"}}}"#;
-        let (out, reply) = parse_message(fail, &[], || None, None, None);
+        let (out, reply) = parse_message(fail, &[], || None, None, None, false);
         assert_eq!(reply, Some(b"{}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(s.contains(r#""hook_event_name":"PostToolUseFailure""#));
 
         let stop_ok =
             br#"{"conversationId":"c1","hookEventName":"Stop","terminationReason":"NO_TOOL_CALL"}"#;
-        let (out, reply) = parse_message(stop_ok, &[], || Some(5), None, None);
+        let (out, reply) = parse_message(stop_ok, &[], || Some(5), None, None, false);
         assert_eq!(reply, Some(b"{}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(s.contains(r#""hook_event_name":"Stop""#) && s.contains(r#""hwnd":"5""#));
 
         let stop_err =
             br#"{"conversationId":"c1","hookEventName":"Stop","terminationReason":"ERROR"}"#;
-        let (out, reply) = parse_message(stop_err, &[], || Some(5), None, None);
+        let (out, reply) = parse_message(stop_err, &[], || Some(5), None, None, false);
         assert_eq!(reply, Some(b"{}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(s.contains(r#""hook_event_name":"StopFailure""#));
 
+        // Claude'un başlattığı agy: normal bitiş kaydı siler, hata yine görünür (ADR-0078)
+        for (doc, want) in [
+            (stop_ok.as_slice(), "SessionEnd"),
+            (stop_err, "StopFailure"),
+        ] {
+            let (out, _) = parse_message(doc, &[], || Some(5), None, None, true);
+            let s = String::from_utf8(out.unwrap()).unwrap();
+            assert!(s.contains(&format!(r#""hook_event_name":"{want}""#)));
+        }
+
         let pre0 = br#"{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":0}"#;
-        let (out, reply) = parse_message(pre0, &[], || Some(5), None, None);
+        let (out, reply) = parse_message(pre0, &[], || Some(5), None, None, false);
         assert_eq!(reply, Some(b"{}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(
@@ -996,13 +1017,13 @@ mod tests {
         );
 
         let pre2 = br#"{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":2}"#;
-        let (out, reply) = parse_message(pre2, &[], || Some(5), None, None);
+        let (out, reply) = parse_message(pre2, &[], || Some(5), None, None, false);
         assert_eq!(reply, Some(b"{}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(!s.contains("hwnd"));
 
         let sess = br#"{"conversationId":"c1","hookEventName":"SessionStart"}"#;
-        let (out, reply) = parse_message(sess, &[], || None, None, None);
+        let (out, reply) = parse_message(sess, &[], || None, None, None, false);
         assert!(out.is_none() && reply == Some(b"{}\n".as_slice()));
     }
 
@@ -1109,7 +1130,7 @@ mod tests {
     #[test]
     fn antigravity_unknown_tool_arg_keys() {
         let doc = br#"{"conversationId":"c1","hookEventName":"PostToolUse","toolCall":{"name":"task_boundary","args":{"TaskName":"Build X","TaskStatus":"Coding","Mode":"EXECUTION","bad-key":"v","Nested":{"Inner":"y"}}}}"#;
-        let (out, _) = parse_message(doc, &[], || None, None, None);
+        let (out, _) = parse_message(doc, &[], || None, None, None, false);
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(
             s.contains(r#""arg_keys":"TaskName,TaskStatus,Mode,Nested""#),
@@ -1122,7 +1143,7 @@ mod tests {
                 && !s.contains("Inner")
         );
         let known = br#"{"conversationId":"c1","hookEventName":"PostToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"x","toolSummary":"Build"}}}"#;
-        let (out, _) = parse_message(known, &[], || None, None, None);
+        let (out, _) = parse_message(known, &[], || None, None, None, false);
         assert!(
             !String::from_utf8(out.unwrap())
                 .unwrap()
@@ -1148,7 +1169,7 @@ mod tests {
         let (head, tail) = read_stdin(&mut cursor);
         assert_eq!(head.len(), HEAD);
         assert_eq!(tail.len(), TAIL);
-        let (out, reply) = parse_message(&head, &tail, || None, None, None);
+        let (out, reply) = parse_message(&head, &tail, || None, None, None, false);
         assert_eq!(reply, Some(b"{}\n".as_slice()));
         let s = String::from_utf8(out.unwrap()).unwrap();
         assert!(
@@ -1165,7 +1186,7 @@ mod tests {
     #[test]
     fn antigravity_toolcall_keys_fallback_when_no_args() {
         let doc = br#"{"toolCall":{"id":"t1","name":"update_steps","arguments":{"steps":[]}},"conversationId":"c1","hookEventName":"PostToolUse"}"#;
-        let out = String::from_utf8(ag_message(doc, b"", || None).unwrap()).unwrap();
+        let out = String::from_utf8(ag_message(doc, b"", || None, false).unwrap()).unwrap();
         assert!(
             out.contains(r#""arg_keys":"tc:id,name,arguments""#),
             "{out}"
@@ -1175,7 +1196,7 @@ mod tests {
     #[test]
     fn antigravity_update_focus_emits_detail() {
         let doc = br#"{"toolCall":{"id":"t2","name":"update_focus","args":{"focus":"Running unit tests"}},"conversationId":"c1","hookEventName":"PostToolUse"}"#;
-        let out = String::from_utf8(ag_message(doc, b"", || None).unwrap()).unwrap();
+        let out = String::from_utf8(ag_message(doc, b"", || None, false).unwrap()).unwrap();
         assert!(out.contains(r#""detail":"Running unit tests""#), "{out}");
     }
 
