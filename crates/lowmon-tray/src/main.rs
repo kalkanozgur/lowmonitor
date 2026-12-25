@@ -49,7 +49,7 @@ use windows_sys::Win32::{
             MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_YESNO, MSG, MessageBoxW,
             PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
             SetForegroundWindow, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE,
-            WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+            WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
         },
     },
 };
@@ -76,6 +76,7 @@ const WM_DEFER: u32 = WM_APP + 11;
 const DEFER_PAUSE: usize = 1;
 const DEFER_THEME: usize = 2;
 const DEFER_MENU: usize = 3;
+const DEFER_CLICK: usize = 4;
 /// İkinci tray kopyası (Başlat kısayolu / autostart) → çalışan kopya: ikon + göstergeyi yeniden kur
 pub(crate) const WM_REBUILD: u32 = WM_APP + 12;
 /// Uyandıktan / ekran değişiminden sonra göstergeyi geri kurma gecikmesi (explorer taskbar'ı kursun)
@@ -271,6 +272,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // SAFETY: kendi penceremiz.
             unsafe { PostMessageW(hwnd, WM_DEFER, DEFER_MENU, 0) };
         }
+        WM_TRAY if lp as u32 == WM_LBUTTONUP => {
+            // SAFETY: kendi penceremiz.
+            unsafe { PostMessageW(hwnd, WM_DEFER, DEFER_CLICK, 0) };
+        }
         ai::WM_AI => ai::render(),
         // Adres değişimi birkaç bildirim üretir (eski sil + yeni ekle); bind hâlâ doğruysa iş yok.
         WM_NETCHANGE if DECK.with_borrow(|d| d.as_ref().is_some_and(|d| d.bind_stale())) => {
@@ -355,6 +360,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             ai::pause();
         }
         WM_DEFER if wp == DEFER_MENU => menu(hwnd),
+        WM_DEFER if wp == DEFER_CLICK => left_click(hwnd),
         WM_DEFER if wp == DEFER_THEME => {
             shell::theme_menu();
             ai::render();

@@ -110,6 +110,10 @@ pub(super) fn tray_state(m: Option<&std::collections::HashMap<String, String>>) 
         autostart: b("autostart"),
         balloons: b("balloons"),
         mute: b("mute"),
+        left_click: m
+            .get("left_click")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
         update: s("update"),
         update_busy: b("update_busy"),
         update_avail: b("update_avail"),
@@ -129,6 +133,8 @@ pub(super) fn tray_state(m: Option<&std::collections::HashMap<String, String>>) 
         ai_key: b("ai_key"),
         ai_hooks: b("ai_hooks"),
         ag_hooks: b("ag_hooks"),
+        codex_hooks: b("codex_hooks"),
+        oc_hooks: b("oc_hooks"),
         vol_status: s("vol_status"),
         vol_enabled: m
             .get("vol_enabled")

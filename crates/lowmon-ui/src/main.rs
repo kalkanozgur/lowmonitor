@@ -45,11 +45,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(code) = kill_mode() {
         std::process::exit(code);
     }
-    let ai = std::env::args().any(|a| a == "--ai");
+    let page = page_arg(std::env::args());
     // Yükseltilmiş servis ayarı kopyası tek örnek kuralının dışında (ADR-0030 eki).
     let admin = std::env::args().any(|a| a == "--service-settings");
     #[cfg(windows)]
-    if !admin && !win::single_instance(ai) {
+    if !admin && !win::single_instance(page) {
         return Ok(());
     }
 
@@ -80,8 +80,8 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     {
         let w = ui.as_weak();
-        win::on_show_ai(move || {
-            let _ = w.upgrade_in_event_loop(|ui| ui.set_tab(3));
+        win::on_show_page(move |tab| {
+            let _ = w.upgrade_in_event_loop(move |ui| ui.set_tab(tab));
         });
     }
     if !admin {
@@ -92,8 +92,8 @@ fn main() -> Result<(), slint::PlatformError> {
             slint::CloseRequestResponse::HideWindow
         });
     }
-    if ai {
-        ui.set_tab(3);
+    if let Some(tab) = page {
+        ui.set_tab(tab);
     }
 
     match target() {
@@ -293,13 +293,19 @@ thread_local! {
     static HIST: std::cell::RefCell<(History, String)> = std::cell::RefCell::new((History::default(), String::new()));
 }
 
+/// `--ai` / `--processes` → açılacak sekme.
+fn page_arg(mut args: impl Iterator<Item = String>) -> Option<i32> {
+    args.find_map(|a| match a.as_str() {
+        "--ai" => Some(3),
+        "--processes" => Some(2),
+        _ => None,
+    })
+}
+
 /// (port, token): argümanlar, yoksa `deck.toml` (`bind` LAN adresi; arayüz loopback'e bağlanır).
 fn target() -> Option<(u16, String)> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let a: Vec<String> = a
-        .into_iter()
-        .filter(|x| x != "--ai" && x != "--service-settings")
-        .collect();
+    let a: Vec<String> = a.into_iter().filter(|x| !x.starts_with("--")).collect();
     if let [port, token] = a.as_slice() {
         return Some((port.parse().ok()?, token.clone()));
     }

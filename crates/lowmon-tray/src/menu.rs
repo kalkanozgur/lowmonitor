@@ -30,6 +30,21 @@ pub(super) fn open_ui(hwnd: HWND, args: &str) {
     }
 }
 
+/// Simgeye sol tık (ADR-0087). Açılacak arayüz yoksa menü: kullanıcı nedenini orada görür.
+pub(super) fn left_click(hwnd: HWND) {
+    use prefs::LeftClick::*;
+    let ready = matches!(autostart::ui(), autostart::Ui::Ready(_));
+    match prefs::left_click() {
+        None => {}
+        Menu => menu(hwnd),
+        _ if !ready => menu(hwnd),
+        Open => open_ui(hwnd, ""),
+        Processes => open_ui(hwnd, "--processes"),
+        Ai if autostart::installed("Claude") => open_ui(hwnd, "--ai"),
+        Ai => open_ui(hwnd, ""),
+    }
+}
+
 pub(super) fn menu(hwnd: HWND) {
     // SAFETY: menü bu fonksiyonda oluşturulup yok edilir.
     unsafe {
@@ -93,6 +108,9 @@ pub(super) fn menu(hwnd: HWND) {
         command(hwnd, cmd as usize);
     }
 }
+
+const CLICK: usize = lowmon_core::tray::cmd::CLICK;
+const CLICK_LAST: usize = CLICK + prefs::LeftClick::ALL.len() - 1;
 
 /// Menü öğesi ya da arayüzden gelen komut (ADR-0055, `WM_TRAY_CMD`): aynı kod yolu.
 pub(super) fn command(hwnd: HWND, cmd: usize) {
@@ -173,6 +191,9 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                     ptr::null(),
                     SW_SHOWNORMAL,
                 );
+            }
+            id @ CLICK..=CLICK_LAST => {
+                let _ = prefs::set(|p| p.left_click = prefs::LeftClick::ALL[id - CLICK]);
             }
             ID_BALLOONS => {
                 let _ = prefs::set(|p| p.balloons = !p.balloons);

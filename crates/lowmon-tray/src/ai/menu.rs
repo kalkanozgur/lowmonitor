@@ -140,6 +140,11 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
         .is_ok_and(|t| lowmon_ai::hooks::ag_installed(&t));
     out.push(("ag_hooks", u8::from(ag_hooks).to_string()));
     out.push(("ai_long", u8::from(LONG.get()).to_string()));
+    let codex = std::fs::read_to_string(lowmon_ai::hooks::codex_config_path())
+        .is_ok_and(|t| lowmon_ai::hooks::installed(&t));
+    out.push(("codex_hooks", u8::from(codex).to_string()));
+    let oc = lowmon_ai::hooks::oc_plugin_path().exists();
+    out.push(("oc_hooks", u8::from(oc).to_string()));
 }
 
 /// Hesap başına durum satırı (ADR-0059): "work · S 12% · W 30%" ya da hata.

@@ -32,13 +32,13 @@ export struct SettingsForm {
 // Tray durum dosyasından (ADR-0055); running = false → tray kapalı, komutlar pasif
 export struct TrayState {
     running: bool,
-    autostart: bool, balloons: bool, mute: bool,
+    autostart: bool, balloons: bool, mute: bool, left-click: int,
     update: string, update-busy: bool, update-avail: bool, update-check: bool,
     no-phone: bool, no-ai: bool, // kurulumda seçilmedi (ADR-0058)
     phone: string, phone-listening: bool, lan: bool,
     ai-status: string, ag-status: string, ai-hint: string, ai-side: bool, ai-long: bool,
     prov-names: [string], providers: [bool],
-    ai-key: bool, ai-hooks: bool, ag-hooks: bool,
+    ai-key: bool, ai-hooks: bool, ag-hooks: bool, codex-hooks: bool, oc-hooks: bool,
     vol-status: string, vol-enabled: int, // -1 = ses modülü çalışmıyor
     cells: [bool],
 }
@@ -247,6 +247,23 @@ export component SettingsPage inherits Rectangle {
                             sub: Lang.t("Oturum açınca tray başlar", "Tray starts at sign-in");
                             Toggle { checked: root.tray.autostart; enabled: root.on; toggled => { root.cmd(4); } }
                         }
+                        Row {
+                            title: Lang.t("Tepsi simgesine sol tık", "Left click on the tray icon");
+                            sub: Lang.t("Sağ tık her zaman menüyü açar", "Right click always opens the menu");
+                            ComboBox {
+                                width: 160px;
+                                enabled: root.on;
+                                model: [
+                                    Lang.t("Arayüzü aç", "Open window"),
+                                    Lang.t("Süreçler", "Processes"),
+                                    Lang.t("AI panosu", "AI dashboard"),
+                                    Lang.t("Menüyü aç", "Open menu"),
+                                    Lang.t("Hiçbir şey", "Nothing"),
+                                ];
+                                current-index: root.tray.left-click;
+                                selected => { root.cmd(90 + self.current-index); }
+                            }
+                        }
                         Group { text: Lang.t("Bildirimler", "Notifications"); }
                         Row {
                             title: Lang.t("Alarm balonları", "Alarm balloons");
@@ -449,6 +466,18 @@ export component SettingsPage inherits Rectangle {
                                 sub: root.tray.ag-hooks ? Lang.t("Kurulu (~/.gemini/config/hooks.json)", "Installed (~/.gemini/config/hooks.json)") : Lang.t("Kurulu değil", "Not installed");
                                 Button { text: root.tray.ag-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(38); } }
                                 Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && !root.tray.no-ai && root.tray.ag-hooks; clicked => { root.cmd(39); } }
+                            }
+                            Group { text: Lang.t("Codex ve OpenCode etkinliği", "Codex and OpenCode activity"); }
+                            Row {
+                                title: Lang.t("Codex hook'ları", "Codex hooks");
+                                sub: Lang.t("Kurulumdan sonra Codex içinde güven onayı ister", "Codex asks you to trust them after install");
+                                Button { text: root.tray.codex-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(44); } }
+                                Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && !root.tray.no-ai && root.tray.codex-hooks; clicked => { root.cmd(45); } }
+                            }
+                            Row {
+                                title: Lang.t("OpenCode eklentisi", "OpenCode plugin");
+                                Button { text: root.tray.oc-hooks ? Lang.t("Yeniden kur", "Reinstall") : Lang.t("Kur", "Install"); enabled: root.on && !root.tray.no-ai; clicked => { root.cmd(47); } }
+                                Button { text: Lang.t("Kaldır", "Remove"); enabled: root.on && !root.tray.no-ai && root.tray.oc-hooks; clicked => { root.cmd(48); } }
                             }
                             Group { text: Lang.t("Claude kimlik ve hook'lar", "Claude credentials & hooks"); }
                             Row {
