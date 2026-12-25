@@ -19,6 +19,8 @@ mod win;
 pub struct Reading {
     pub gpu_pct: Option<u32>,
     pub gpu_c: Option<i32>,
+    /// İkinci adaptörün (hibritte tümleşik) kullanımı %.
+    pub gpu2_pct: Option<u32>,
     pub cpu_c: Option<i32>,
     pub disk_c: Option<i32>,
     /// En meşgul fiziksel diskin aktif süresi, 0..100
@@ -46,11 +48,13 @@ impl Default for Sources {
 }
 
 #[cfg(windows)]
-pub use win::Sensors;
+pub use win::{GpuSample, ProcGpu, Sensors, hybrid};
 
 /// `D3DKMT_ADAPTERTYPE` bitleri (d3dkmthk.h).
 pub const ADAPTER_SOFTWARE: u32 = 1 << 2;
+const ADAPTER_RENDER: u32 = 1;
 const ADAPTER_HYBRID_DISCRETE: u32 = 1 << 4;
+const ADAPTER_HYBRID_INTEGRATED: u32 = 1 << 5;
 
 /// Gösterilecek adaptör: ayrık (hibrit) GPU, yoksa ilk donanım adaptörü; yazılım aygıtları atlanır.
 pub fn pick_adapter(types: &[u32]) -> Option<usize> {
@@ -59,6 +63,18 @@ pub fn pick_adapter(types: &[u32]) -> Option<usize> {
         .iter()
         .position(|t| hw(&t) && t & ADAPTER_HYBRID_DISCRETE != 0)
         .or_else(|| types.iter().position(|t| hw(&t)))
+}
+
+/// İkinci seri: hibrit tümleşik GPU, yoksa çizim yapabilen başka bir donanım adaptörü.
+pub fn second_adapter(types: &[u32], first: usize) -> Option<usize> {
+    let ok = |&(i, t): &(usize, &u32)| {
+        i != first && t & ADAPTER_SOFTWARE == 0 && t & ADAPTER_RENDER != 0
+    };
+    let all = || types.iter().enumerate().filter(ok);
+    all()
+        .find(|(_, t)| *t & ADAPTER_HYBRID_INTEGRATED != 0)
+        .or_else(|| all().next())
+        .map(|(i, _)| i)
 }
 
 /// En yoğun motorun çalışma süresi farkı / geçen süre (ikisi de 100 ns) → 0..100.

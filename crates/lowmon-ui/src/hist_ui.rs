@@ -203,7 +203,17 @@ pub(super) fn hist_draw(ui: &MainWindow, offset: i64) {
             (0, 0, true, p(&|q| q.cpu_avg as f32 / 10_000.0)),
             (0, 1, false, p(&|q| q.cpu_max as f32 / 10_000.0)),
             (1, 0, true, t(&|r| r.gpu_pct.avg.map(|v| v / 100.0))),
-            (1, 1, false, t(&|r| r.gpu_pct.max.map(|v| v / 100.0))),
+            // İki GPU'lu sistemde ikinci seri tümleşik adaptör, aksi halde en yüksek (ADR-0089)
+            (
+                1,
+                1,
+                false,
+                if two_gpus(h) {
+                    t(&|r| r.gpu2_pct.avg.map(|v| v / 100.0))
+                } else {
+                    t(&|r| r.gpu_pct.max.map(|v| v / 100.0))
+                },
+            ),
             (2, 0, true, p(&|q| q.ram_mb as f32 / ram)),
             (3, 0, true, p(&|q| q.disk_r_kbps as f32 / disk)),
             (3, 1, false, p(&|q| q.disk_w_kbps as f32 / disk)),
@@ -230,6 +240,27 @@ pub(super) fn hist_draw(ui: &MainWindow, offset: i64) {
     let cursor = ui.global::<Hist>().get_cursor();
     hist_cards(ui, (cursor >= 0.0).then_some(cursor), offset);
     render_range(ui, HIST_SLOT0..HIST_END);
+}
+
+/// Görünümde ikinci adaptörün verisi var mı.
+fn two_gpus(h: &HistRx) -> bool {
+    h.temps.iter().flatten().any(|r| r.gpu2_pct.avg.is_some())
+}
+
+/// İki GPU serisinin adı.
+pub(super) fn gpu_names() -> (&'static str, &'static str) {
+    #[cfg(windows)]
+    let hybrid = {
+        static HYBRID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *HYBRID.get_or_init(lowmon_sensors::hybrid)
+    };
+    #[cfg(not(windows))]
+    let hybrid = false;
+    if hybrid {
+        (tr("Ayrık", "Discrete"), tr("Tümleşik", "Integrated"))
+    } else {
+        ("GPU 1", "GPU 2")
+    }
 }
 
 /// Alarm aralıkları (olay günlüğünden) görünüm içinde x0..x1.
@@ -294,6 +325,7 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
         let cpu_max = mx(&mut pts().map(|p| p.cpu_max as f32 / 100.0));
         let gpu_avg = avg(&mut recs().filter_map(|r| r.gpu_pct.avg));
         let gpu_max = mx(&mut recs().filter_map(|r| r.gpu_pct.max));
+        let gpu2_avg = avg(&mut recs().filter_map(|r| r.gpu2_pct.avg));
         let ram_avg = avg(&mut pts().map(|p| p.ram_mb as f32 / 1024.0));
         let ram_max = mx(&mut pts().map(|p| p.ram_mb as f32 / 1024.0));
         let rk = |v: Option<f32>| v.map(|v| rate(v as u32)).unwrap_or_default();
@@ -320,8 +352,18 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
                 label: "GPU".into(),
                 value: pct(gpu_avg).into(),
                 temp: c(gpu_c).unwrap_or_default().into(),
-                l0: ln(avg_s, pct(gpu_avg)).into(),
-                l1: ln(max_s, pct(gpu_max)).into(),
+                l0: if two_gpus(h) {
+                    ln(gpu_names().0, pct(gpu_avg))
+                } else {
+                    ln(avg_s, pct(gpu_avg))
+                }
+                .into(),
+                l1: if two_gpus(h) {
+                    ln(gpu_names().1, pct(gpu2_avg))
+                } else {
+                    ln(max_s, pct(gpu_max))
+                }
+                .into(),
                 ..Default::default()
             },
             MetricData {

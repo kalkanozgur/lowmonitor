@@ -145,7 +145,8 @@ fn shared_cursor_tips() {
                 Some(Rec {
                     ts_min: (v.from_ms / 60_000 + i) as u32,
                     cpu: agg(wave(i, 60.0, 8.0)),
-                    gpu_pct: agg(20.0),
+                    gpu_pct: agg(wave(i, 12.0, 10.0)),
+                    gpu2_pct: agg(wave(i + 40, 35.0, 20.0)),
                     gpu_c: agg(48.0),
                     disk: agg(41.0),
                 })
@@ -158,6 +159,13 @@ fn shared_cursor_tips() {
     hist_labels(&ui, v, 0);
     hist_draw(&ui, 0);
     h.draw("hist-1");
+    // İki GPU'lu sistem: kartta iki ayrı seri
+    let gpu = ui.global::<Hist>().get_cards().row_data(1).unwrap();
+    let (first, second) = gpu_names();
+    assert!(
+        gpu.l0.starts_with(first) && gpu.l1.starts_with(second),
+        "{gpu:?}"
+    );
     h.mv(300.0, 300.0);
     h.draw("hist-2-cursor");
     check(ui.global::<Hist>().get_cards());

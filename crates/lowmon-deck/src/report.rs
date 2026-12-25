@@ -129,6 +129,7 @@ mod tests {
             gpu_c: Agg::default(),
             disk: a(30.0),
             gpu_pct: a(12.6),
+            gpu2_pct: Agg::default(),
         };
         let p = to_points(&[Some(r), None]);
         assert_eq!(

@@ -337,6 +337,7 @@ mod tests {
             cpu_c: Some(81),
             disk_c: None,
             disk_pct: Some(12),
+            gpu2_pct: None,
         };
         let c = Sys::default();
         let g = grid(Some(&live), &r, 16_000_000, &c, false);
