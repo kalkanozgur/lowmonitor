@@ -84,12 +84,12 @@ pub(super) fn ag_activity(light: bool) -> (Option<u32>, Option<u8>) {
     }
 }
 
-/// Codex simgesinin etkinlik rengi (ADR-0079): çalışırken metin rengi ↔ ChatGPT yeşili nabzı.
+/// Codex simgesinin etkinlik rengi (ADR-0079): çalışırken ChatGPT yeşilinde nabız (hep yeşil).
 pub(super) fn codex_activity(light: bool) -> Option<u32> {
     use lowmon_ai::activity::{Kind, Source};
     let kind = ACTIVITY.with_borrow(|a| a.kinds_for(Source::Codex).map(|(k, _)| k).min())?;
     Some(if kind == Kind::Working {
-        codex_pulse(color(Level::Normal, light), anim_ms())
+        codex_pulse(light, anim_ms())
     } else {
         kind_rgb(kind, light)
     })
@@ -110,8 +110,8 @@ fn opencode_pulse(base: u32, now_ms: i64) -> u32 {
     pulse(base, 0xFAB283, now_ms)
 }
 
-fn codex_pulse(base: u32, now_ms: i64) -> u32 {
-    pulse(base, 0x10A37F, now_ms)
+fn codex_pulse(light: bool, now_ms: i64) -> u32 {
+    pulse(0x10A37F, if light { 0x0A6B53 } else { 0x5CF2C8 }, now_ms)
 }
 
 /// Hesabın (giriş sırası) etkinlik rengi: her blok kendi oturumlarıyla yanar, hepsi aynı anda yanıp
@@ -241,7 +241,7 @@ pub fn blink_tick() {
     // Kademe yeter: tema (kayıt defteri) her tikte okunmaz, değişimi `DEFER_THEME` çizer
     let c = c_work.then(|| blink(color(Level::Normal, false), anim_ms()));
     let w = ag_work.then(|| wave_phase(anim_ms()));
-    let x = cx_work.then(|| codex_pulse(color(Level::Normal, false), anim_ms()));
+    let x = cx_work.then(|| codex_pulse(false, anim_ms()));
     let o = oc_work.then(|| opencode_pulse(color(Level::Normal, false), anim_ms()));
     if BLINK_LAST.replace(Some((c, w, x, o))) != Some((c, w, x, o)) {
         let (at, light) = RENDERED.get();
