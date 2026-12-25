@@ -1,6 +1,6 @@
 # ADR-0084 — AI panosu ve sağlayıcılar arası token defteri
 
-- **Durum:** Taslak (kullanıcı isteği, 2026-12-25; ekran onayı bekliyor). Konsey: 2 Gemini (Helium, Hydrogen), 2 ChatGPT (Luna, Terra), Opus, 2 OpenCode, Claude denetmen.
+- **Durum:** Kabul (kullanıcı ekranda onayladı, 2026-12-25). Konsey: 2 Gemini (Helium, Hydrogen), 2 ChatGPT (Luna, Terra), Opus, 2 OpenCode, Claude denetmen.
 - **İlgili:** ADR-0032, ADR-0054 (AI sayfasını değiştirir), ADR-0064, ADR-0066, ADR-0081
 - **Bağlam:** AI sekmesinde Antigravity ve Codex için token verisi yoktu; grafikler 3–4 kalın sütundu; proje toplamları aralık yerine oturum bütününü sayıyordu.
 - **Karar:**
