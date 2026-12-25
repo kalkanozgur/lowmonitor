@@ -378,16 +378,25 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
     let (changed, wait) = ACTIVITY.with_borrow_mut(|a| {
         let keys =
             |a: &lowmon_ai::activity::Activity| [true, false].map(|w| bubble_key(&a.split(w)));
-        // OpenCode simgesi balondaki öncelikli oturum değişmese de belirip kalkmalı (ADR-0081)
-        let oc = |a: &lowmon_ai::activity::Activity| {
-            a.kinds_for(lowmon_ai::activity::Source::OpenCode)
-                .next()
-                .is_some()
+        // Simge sayaçları ve OpenCode simgesi, balondaki öncelikli oturum değişmese de güncellenmeli
+        let tally = |a: &lowmon_ai::activity::Activity| {
+            use lowmon_ai::activity::Source;
+            [
+                Source::Claude,
+                Source::Antigravity,
+                Source::Codex,
+                Source::OpenCode,
+            ]
+            .map(|s| {
+                a.kinds_for(s)
+                    .map(|(k, o)| (k, o.to_owned()))
+                    .collect::<Vec<_>>()
+            })
         };
-        let (before, waited, had) = (keys(a), a.any_waiting(), oc(a));
+        let (before, waited, had) = (keys(a), a.any_waiting(), tally(a));
         f(a);
         let wait = (a.any_waiting() != waited).then_some(!waited);
-        (keys(a) != before || oc(a) != had, wait)
+        (keys(a) != before || tally(a) != had, wait)
     });
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
@@ -463,7 +472,7 @@ pub fn render() {
             let light = lowmon_taskbar::light_theme();
             RENDERED.set((lowmon_ai::fetch::now_ms(), light));
             // Her Claude bloğu kendi hesabının oturumlarıyla yanar (balon gösterilenin bloğundan, `bubble_block`)
-            let grid = |(p, i): (Provider, usize)| match p {
+            let bare = |(p, i): (Provider, usize)| match p {
                 Provider::Claude if LABELS.with_borrow(|l| !l.is_empty()) => {
                     account_grid(&st, i, cfg, now, light, account_rgb(i, light))
                 }
@@ -474,6 +483,7 @@ pub fn render() {
                 Provider::Gemini => gemini_grid(i, cfg, now, light),
                 Provider::OpenCode => opencode_grid(light),
             };
+            let grid = |s: (Provider, usize)| bare(s).with_counts(icon_counts(s.0, s.1, light));
             if side {
                 for (k, &s) in slots.iter().enumerate() {
                     b.show(BLOCK + k, grid(s));

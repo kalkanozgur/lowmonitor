@@ -98,6 +98,8 @@ pub struct Icon {
     pub badge: Option<char>,
     /// Antigravity 4-renk akış fazı (`0..8`, ADR-0066); `None` = tek renk `rgb`
     pub wave: Option<u8>,
+    /// Simgenin üstündeki sayaçlar (sayı, 0xRRGGBB): süren, soru, biten; 0 çizilmez (ADR-0082)
+    pub counts: [(u8, u32); 3],
 }
 
 /// Bir bloğun içeriği: iki satır, satır başına aynı sayıda hücre; sütunlar hizalanır.
@@ -127,9 +129,18 @@ impl Grid {
                 rgb,
                 badge: None,
                 wave: None,
+                counts: Default::default(),
             }),
             ..self
         }
+    }
+
+    /// Simge sayaçları; simge yoksa etkisiz.
+    pub fn with_counts(mut self, counts: [(u8, u32); 3]) -> Self {
+        if let Some(i) = &mut self.icon {
+            i.counts = counts;
+        }
+        self
     }
 
     /// Antigravity 4-renk akış animasyonu fazı (`0..8`); `None` = tek renk `rgb`.

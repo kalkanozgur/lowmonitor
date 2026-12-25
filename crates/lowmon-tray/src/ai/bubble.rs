@@ -128,6 +128,30 @@ fn kind_rgb(kind: lowmon_ai::activity::Kind, light: bool) -> u32 {
     }
 }
 
+/// Bir bloğun simge sayaçları ve renkleri (ADR-0082). Antigravity'de hesap/havuz ayrımı yok: ilk blokta.
+pub(super) fn icon_counts(p: Provider, i: usize, light: bool) -> [(u8, u32); 3] {
+    use lowmon_ai::activity::Source;
+    let accounts = LABELS.with_borrow(|l| !l.is_empty());
+    let src = match p {
+        Provider::Claude => Source::Claude,
+        Provider::Codex => Source::Codex,
+        Provider::Gemini if i == 0 => Source::Antigravity,
+        Provider::Gemini => return Default::default(),
+        Provider::OpenCode => Source::OpenCode,
+    };
+    let n = ACTIVITY.with_borrow(|a| {
+        a.counts(src, |org| {
+            p != Provider::Claude || !accounts || account_of(org).unwrap_or(0) == i
+        })
+    });
+    let yellow = if light { 0x8D6E00 } else { 0xFFE082 };
+    [
+        (n[0], yellow),
+        (n[1], color(Level::Warn, light)),
+        (n[2], done_rgb(light)),
+    ]
+}
+
 /// "Bitti" yeşili: simge ve balon kenarı (ADR-0051).
 fn done_rgb(light: bool) -> u32 {
     if light { 0x2E7D32 } else { 0x66BB6A }

@@ -192,3 +192,40 @@ fn icon_only_block_has_room_for_the_icon() {
     }
     assert!(w >= 18, "genişlik {w}");
 }
+
+#[test]
+fn counts_are_drawn_above_the_icon() {
+    use windows_sys::Win32::Graphics::Gdi::GetPixel;
+    let cfg = Config::default();
+    let mut token = 0;
+    let input = GdiplusStartupInput {
+        GdiplusVersion: 1,
+        ..Default::default()
+    };
+    // SAFETY: girdi geçerli; jeton aşağıda kapatılır.
+    unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
+    let line = || crate::Line {
+        text: "42% · 2h".into(),
+        rgb: 0x00FF00,
+    };
+    let fam = draw::font_family(&cfg.font);
+    // simgenin üstündeki alanda kırmızı (COLORREF alt baytı) piksel
+    let red_on_top = |counts| {
+        let grid = Grid::lines([line(), line()])
+            .with_icon(crate::Provider::Claude, 0x0000FF)
+            .with_counts(counts);
+        let img = draw::draw(&grid, 48, 96, &cfg, fam, &mut Vec::new()).unwrap();
+        // SAFETY: DC görüntüyle birlikte yaşar.
+        (0..12).any(|y| (0..24).any(|x| unsafe { GetPixel(img.dc, x, y) } & 0xFF > 0x80))
+    };
+    let (some, none) = (
+        red_on_top([(2, 0xFF0000), (0, 0), (0, 0)]),
+        red_on_top(Default::default()),
+    );
+    // SAFETY: yukarıda alınanlar, bir kez.
+    unsafe {
+        GdipDeleteFontFamily(fam);
+        GdiplusShutdown(token);
+    }
+    assert!(some && !none, "{some} {none}");
+}

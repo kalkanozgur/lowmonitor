@@ -735,6 +735,27 @@ impl Activity {
             .map(|s| (s.kind, s.org.as_str()))
     }
 
+    /// Simge sayaçları (ADR-0082): [süren, soru bekleyen, biten (tıklanmamış)]; `org` süzer.
+    /// Araç hatası sürmekte olan iştir (sayaç 1→0→1 titremesin); API hatası sayılmaz.
+    pub fn counts(&self, src: Source, org: impl Fn(&str) -> bool) -> [u8; 3] {
+        let mut n = [0u8; 3];
+        for s in self
+            .sessions
+            .iter()
+            .filter(|s| s.source == src && org(&s.org))
+        {
+            let i = match s.kind {
+                Kind::Working => 0,
+                Kind::Error if matches!(s.label, Label::ToolFailed(_)) => 0,
+                Kind::Waiting => 1,
+                Kind::Done => 2,
+                Kind::Error => continue,
+            };
+            n[i] = n[i].saturating_add(1);
+        }
+        n
+    }
+
     /// Belirli kaynakta çalışan (`Kind::Working`) oturum var mı?
     pub fn has_working(&self, src: Source) -> bool {
         self.sessions
@@ -1410,5 +1431,24 @@ mod tests {
         a.apply(&cx(Hook::UserPromptSubmit), 4);
         a.apply(&cx(Hook::SessionEnd), 5);
         assert!(a.is_empty());
+    }
+
+    #[test]
+    fn counts_working_waiting_done() {
+        let mut a = Activity::default();
+        for (s, h) in [
+            ("w", Hook::UserPromptSubmit),
+            ("f", Hook::PostToolUseFailure),
+            ("q", Hook::UserPromptSubmit),
+            ("q", Hook::Notification),
+            ("d", Hook::UserPromptSubmit),
+            ("d", Hook::Stop),
+            ("e", Hook::StopFailure),
+        ] {
+            a.apply(&ev(s, h, ""), 1);
+        }
+        assert_eq!(a.counts(Source::Claude, |_| true), [2, 1, 1]);
+        assert_eq!(a.counts(Source::Codex, |_| true), [0, 0, 0]);
+        assert_eq!(a.counts(Source::Claude, |o| !o.is_empty()), [0, 0, 0]);
     }
 }
