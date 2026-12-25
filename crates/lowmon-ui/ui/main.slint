@@ -9,13 +9,13 @@ import { Hover, Charts } from "components/chart.slint";
 import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
 import { HistoryPage, Hist } from "pages/history.slint";
-import { ProcessesPage, Procs, ProcRow, ProcDetail } from "pages/processes.slint";
+import { ProcessesPage, Procs, ProcRow, ProcDetail, ProcTotal } from "pages/processes.slint";
 import { AiPage, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight } from "pages/ai.slint";
 import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.slint";
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
 // Rust erişimi için
-export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
+export { Theme, Lang, Keys, Hover, Charts, MetricData, Live, Hist, Procs, ProcRow, ProcDetail, ProcTotal, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight, Events, EventRow, ActiveAlarm, SettingsForm, SvcForm, TrayState }
 
 export component MainWindow inherits Window {
     // Tek örnek: ikinci kopya bu başlıkla pencereyi bulup öne getirir.
@@ -243,7 +243,7 @@ export component MainWindow inherits Window {
         if root.tab == 1: HistoryPage { vertical-stretch: 1; }
 
         // --- Süreçler (ADR-0054): gruplu tablo + ayrıntı paneli; sonlandırma iki aşamalı (spek §10) ---
-        if root.tab == 2: ProcessesPage { vertical-stretch: 1; }
+        if root.tab == 2: ProcessesPage { vertical-stretch: 1; room: root.width - (root.wide ? 140px : 48px) - 48px; }
 
         // --- AI (ADR-0054): limit göstergeleri + yakım hızı, grafik, model / grup / proje özeti ---
         if root.tab == 3: Installable {

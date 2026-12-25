@@ -16,15 +16,23 @@ export struct ProcRow {
     cpu-frac: float,
     ws: string,
     ws-frac: float,
+    io: string, // disk ve aygıt G/Ç hızı
+    io-frac: float,
+    gpu: string,
+    gpu-frac: float,
     protected: bool, // sonlandırılamaz
     selected: bool,
     confirm: bool, // ilk tık yapıldı, onay bekliyor
 }
 
-export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, scale: string }
+export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, io: string, gpu: string, scale: string }
+
+// Üst şeritteki sistem toplamı
+export struct ProcTotal { label: string, value: string }
 
 export global Procs {
     in property <[ProcRow]> rows;
+    in property <[ProcTotal]> totals;
     in property <string> status;
     in property <bool> has-detail;
     in property <ProcDetail> detail;
@@ -32,7 +40,7 @@ export global Procs {
     in property <bool> confirm; // bir sonlandırma onay bekliyor
     in property <bool> detail-confirm; // ayrıntıdaki süreç için
     in property <bool> busy; // UAC bekleniyor
-    // Sıralama: 0 ad, 1 PID, 2 CPU, 3 bellek; desc = büyükten küçüğe
+    // Sıralama: 0 ad, 1 PID, 2 CPU, 3 bellek, 4 G/Ç, 5 GPU; desc = büyükten küçüğe
     in-out property <int> sort-key: 2;
     in-out property <bool> sort-desc: true;
     in-out property <bool> hover; // fare listede → liste sabit
@@ -155,9 +163,35 @@ component RowActions inherits HorizontalLayout {
 
 export component ProcessesPage inherits HorizontalLayout {
     spacing: Theme.gap;
+    // Dar listede sütunlar sırayla gizlenir (PID → GPU → G/Ç); değerler ayrıntı panelinde kalır.
+    // Genişlik pencereden gelir: sayfanın kendi genişliğine bağlamak yerleşim döngüsü olur.
+    in property <length> room;
+    property <length> list-width: self.room - (Procs.has-detail ? 300px + Theme.gap : 0px);
+    property <bool> show-pid: list-width >= 730px;
+    property <bool> show-gpu: list-width >= 660px;
+    property <bool> show-io: list-width >= 600px;
     VerticalLayout {
         spacing: 8px;
         horizontal-stretch: 1;
+        Rectangle {
+            height: 52px;
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            clip: true;
+            HorizontalLayout {
+                padding: 8px;
+                padding-left: 16px;
+                spacing: 16px;
+                for t in Procs.totals: VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text { text: t.label; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+                    Text { text: t.value; color: Theme.text; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+                }
+            }
+        }
         search := LineEdit {
             property <int> find: Keys.find;
             changed find => { self.focus(); }
@@ -184,9 +218,11 @@ export component ProcessesPage inherits HorizontalLayout {
                     padding-right: 12px;
                     spacing: 8px;
                     Header { label: Lang.t("Ad", "Name"); key: 0; align: left; horizontal-stretch: 1; }
-                    Header { label: "PID"; key: 1; width: 56px; }
+                    if root.show-pid: Header { label: "PID"; key: 1; width: 56px; }
                     Header { label: "CPU"; key: 2; width: 64px; }
                     Header { label: Lang.t("Bellek", "Memory"); key: 3; width: 80px; }
+                    if root.show-io: Header { label: Lang.t("G/Ç", "I/O"); key: 4; width: 80px; }
+                    if root.show-gpu: Header { label: "GPU"; key: 5; width: 56px; }
                     Rectangle { width: 148px; }
                 }
                 Rectangle { height: 1px; background: Theme.stroke; }
@@ -234,7 +270,7 @@ export component ProcessesPage inherits HorizontalLayout {
                                         overflow: elide;
                                         vertical-alignment: center;
                                     }
-                                    Text {
+                                    if root.show-pid: Text {
                                         text: p.count > 1 ? "" : p.pid;
                                         color: Theme.dim;
                                         font-size: Theme.font-caption;
@@ -244,6 +280,8 @@ export component ProcessesPage inherits HorizontalLayout {
                                     }
                                     Meter { text: p.cpu; frac: p.cpu-frac; bar: Theme.series0; width: 64px; }
                                     Meter { text: p.ws; frac: p.ws-frac; bar: Theme.series1; width: 80px; }
+                                    if root.show-io: Meter { text: p.io; frac: p.io-frac; bar: Theme.p3; width: 80px; }
+                                    if root.show-gpu: Meter { text: p.gpu; frac: p.gpu-frac; bar: Theme.p0; width: 56px; }
                                     RowActions { p: p; shown: row-ta.has-hover; }
                                 }
                             }
@@ -278,6 +316,11 @@ export component ProcessesPage inherits HorizontalLayout {
                 Field { label: "PID"; value: Procs.detail.pid; }
                 Field { label: "CPU"; value: Procs.detail.cpu; }
                 Field { label: Lang.t("Bellek", "Memory"); value: Procs.detail.ws; }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                Field { label: Lang.t("Disk G/Ç", "Disk I/O"); value: Procs.detail.io; }
+                Field { label: "GPU"; value: Procs.detail.gpu; }
             }
             Chart { slot: 10; height: 72px; scale: Procs.detail.scale; }
             Text { text: Lang.t("CPU · son 2 dk", "CPU · last 2 min"); color: Theme.dim; font-size: Theme.font-caption; }

@@ -11,6 +11,24 @@ pub fn fmt_cpu(cpu: u16) -> String {
     }
 }
 
+/// "1.20 MB/s"; < 1 KB/s → boş.
+pub fn fmt_io(kbps: u32) -> String {
+    if kbps == 0 {
+        String::new()
+    } else {
+        lowmon_core::fmt::rate(u64::from(kbps) * 1024)
+    }
+}
+
+/// GPU sütunu: `None` = süreç açılamadı ("—"); örnek henüz yoksa boş.
+pub fn fmt_gpu(gpu: Option<u32>, sampled: bool) -> String {
+    match gpu {
+        _ if !sampled => String::new(),
+        None => "—".into(),
+        Some(v) => fmt_cpu(v.min(10_000) as u16),
+    }
+}
+
 /// Toplu sonlandırılabilir mi: `svchost.exe` ayrı ayrı sistem servisleridir, hepsini kapatmak Windows'u bozar.
 pub fn group_endable(name: &str) -> bool {
     !name.eq_ignore_ascii_case("svchost.exe")
@@ -34,9 +52,13 @@ pub struct Group<'a> {
     pub rows: Vec<&'a Row>,
     pub cpu: u32,
     pub ws_mb: u32,
+    pub io_kbps: u32,
+    /// Açılabilen üyelerin toplamı; hiçbiri açılamadıysa `None`.
+    pub gpu: Option<u32>,
 }
 
-/// Süzgeçten geçenleri ada göre gruplar, gruplar ve üyeleri `key` (0 ad, 1 PID, 2 CPU, 3 bellek) ile sıralanır.
+/// Süzgeçten geçenleri ada göre gruplar, gruplar ve üyeleri `key` (0 ad, 1 PID, 2 CPU, 3 bellek, 4 G/Ç,
+/// 5 GPU) ile sıralanır.
 pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Group<'a>> {
     let mut map: std::collections::HashMap<&str, Group> = std::collections::HashMap::new();
     for r in rows.iter().filter(|r| matches(r, filter)) {
@@ -45,7 +67,13 @@ pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Gro
             rows: Vec::new(),
             cpu: 0,
             ws_mb: 0,
+            io_kbps: 0,
+            gpu: None,
         });
+        g.io_kbps = g.io_kbps.saturating_add(r.io_kbps);
+        if let Some(v) = r.gpu {
+            g.gpu = Some(g.gpu.unwrap_or(0) + u32::from(v));
+        }
         g.cpu += r.cpu as u32;
         g.ws_mb += r.ws_mb;
         g.rows.push(r);
@@ -57,6 +85,8 @@ pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Gro
             ord(match key {
                 0 | 1 => a.pid.cmp(&b.pid),
                 3 => a.ws_mb.cmp(&b.ws_mb),
+                4 => a.io_kbps.cmp(&b.io_kbps),
+                5 => a.gpu.cmp(&b.gpu),
                 _ => a.cpu.cmp(&b.cpu),
             })
         });
@@ -66,6 +96,8 @@ pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Gro
             0 => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
             1 => a.rows[0].pid.cmp(&b.rows[0].pid),
             3 => a.ws_mb.cmp(&b.ws_mb),
+            4 => a.io_kbps.cmp(&b.io_kbps),
+            5 => a.gpu.cmp(&b.gpu),
             _ => a.cpu.cmp(&b.cpu),
         })
         .then_with(|| a.name.cmp(b.name))
@@ -165,6 +197,8 @@ mod tests {
             name: name.into(),
             cpu,
             ws_mb,
+            io_kbps: cpu as u32,
+            gpu: (pid != 5).then_some(cpu),
         };
         let rows = [
             r(10, "chrome.exe", 100, 50),
@@ -184,5 +218,16 @@ mod tests {
         let g = group(&rows, "", 0, false);
         assert_eq!(g[0].name, "a.exe");
         assert_eq!(group(&rows, "11", 2, true)[0].rows.len(), 1); // PID süzgeci
+        // G/Ç ve GPU toplanır; açılamayan süreç GPU'da en sona düşer
+        let g = group(&rows, "", 4, true);
+        assert_eq!((g[0].name, g[0].io_kbps), ("chrome.exe", 400));
+        let g = group(&rows, "", 5, true);
+        assert_eq!((g[0].gpu, g[1].gpu), (Some(400), None));
+        assert_eq!(fmt_gpu(None, true), "—");
+        assert_eq!(fmt_gpu(Some(1234), false), "");
+        assert_eq!(
+            (fmt_io(0), fmt_gpu(Some(1234), true)),
+            ("".into(), "12.3%".into())
+        );
     }
 }

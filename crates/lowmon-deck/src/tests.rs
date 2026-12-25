@@ -331,6 +331,7 @@ fn procs_flow() {
         name: name.into(),
         cpu,
         ws_mb,
+        ..Default::default()
     };
     let long = "x".repeat(100);
     let mut rows = vec![row(4, "System", 0, 1), row(10, "Chrome.exe", 50, 900)];
