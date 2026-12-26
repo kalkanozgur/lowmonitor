@@ -41,6 +41,17 @@ fn tooltip_format() {
 }
 
 #[test]
+fn cpu_is_a_mean_of_the_last_three_samples() {
+    let mut last = Vec::new();
+    // tek örneklik sıçrama "%100" olmaz; süren yük 3 örnekte %100'e ulaşır
+    let shown: Vec<u16> = [1000, 10_000, 1000, 10_000, 10_000, 10_000]
+        .iter()
+        .map(|&v| smooth_cpu(&mut last, v))
+        .collect();
+    assert_eq!(shown, [1000, 5500, 4000, 7000, 7000, 10_000]);
+}
+
+#[test]
 fn events_update_active_list() {
     let mut a = vec!["old".to_string()];
     let b = on_event(&mut a, EventKind::AlarmRaise, "cpu_high", 9350);
