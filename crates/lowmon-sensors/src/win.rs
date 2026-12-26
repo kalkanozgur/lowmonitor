@@ -125,10 +125,7 @@ impl Gpu {
 
     /// En yoğun motorun son okumadan bu yana kullanımı %. İlk okumada önceki örnek yok → 0.
     fn busy(&mut self) -> u32 {
-        self.reads += 1;
-        if self.reads.is_multiple_of(RESCAN_EVERY) {
-            self.rescan();
-        }
+        self.tick();
         let now = Instant::now();
         let dt = now.duration_since(self.at).as_nanos() as f64 / 100.0; // RunningTime birimi: 100 ns
         self.at = now;
@@ -141,6 +138,14 @@ impl Gpu {
             }
         }
         usage_pct(busiest, dt)
+    }
+
+    /// Okuma sayacı: yeni çalışmaya başlayan motorlar (süreç sorguları için de) aralıkla taranır.
+    fn tick(&mut self) {
+        self.reads += 1;
+        if self.reads.is_multiple_of(RESCAN_EVERY) {
+            self.rescan();
+        }
     }
 
     /// (kullanım %, °C).
@@ -285,9 +290,25 @@ impl ProcGpu {
     }
 
     /// `(pid, başlangıç zamanı)` listesini örnekler. Listede olmayan süreçlerin tutamaçları kapanır.
-    /// İlk örnek 0'dır.
-    pub fn sample(&mut self, procs: impl Iterator<Item = (u32, i64)>) -> GpuSample {
-        let totals = self.gpus.iter_mut().map(Gpu::busy).collect();
+    /// İlk örnek 0'dır. `primary`: ana adaptörün toplamı başka yerden (tray) biliniyorsa sorgulanmaz;
+    /// uyuyan ayrık GPU'nun sorgusu ~65 ms ve örnek başına ~2 ms CPU tutar.
+    pub fn sample(
+        &mut self,
+        procs: impl Iterator<Item = (u32, i64)>,
+        primary: Option<u32>,
+    ) -> GpuSample {
+        let totals = self
+            .gpus
+            .iter_mut()
+            .enumerate()
+            .map(|(i, g)| match primary.filter(|_| i == 0) {
+                Some(v) => {
+                    g.tick();
+                    v
+                }
+                None => g.busy(),
+            })
+            .collect();
         let now = Instant::now();
         let elapsed = now.duration_since(self.at).as_nanos() as f64 / 100.0;
         self.at = now;
