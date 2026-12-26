@@ -46,6 +46,75 @@ pub fn set_window_icon(w: &slint::winit_030::winit::window::Window) {
     w.set_taskbar_icon(load(32.0));
 }
 
+/// Büyük monitörden kalan pencere küçük ekrana sığmıyorsa varsayılan boyuta döner, ortalanır. Büyütülmüş /
+/// küçültülmüş pencereye dokunulmaz.
+pub fn fit_to_monitor(w: &slint::winit_030::winit::window::Window) {
+    use slint::winit_030::winit::dpi::{PhysicalPosition, PhysicalSize};
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    if w.is_maximized() || w.is_minimized() == Some(true) {
+        return;
+    }
+    let Ok(pos) = w.outer_position() else { return };
+    let (outer, inner) = (w.outer_size(), w.inner_size());
+    let center = POINT {
+        x: pos.x + outer.width as i32 / 2,
+        y: pos.y + outer.height as i32 / 2,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: saf sorgu; yapı boyutuyla verilir.
+    let ok = unsafe {
+        GetMonitorInfoW(
+            MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+    };
+    if !ok.as_bool() {
+        return;
+    }
+    let r = info.rcWork;
+    let s = w.scale_factor();
+    let px = |v: f64| (v * s).round() as i32;
+    let frame = (
+        outer.width as i32 - inner.width as i32,
+        outer.height as i32 - inner.height as i32,
+    );
+    let Some((x, y, width, height)) = refit(
+        (outer.width as i32, outer.height as i32),
+        (r.left, r.top, r.right, r.bottom),
+        (px(1000.0) + frame.0, px(640.0) + frame.1),
+        px(20.0),
+    ) else {
+        return;
+    };
+    let _ = w.request_inner_size(PhysicalSize::new(
+        (width - frame.0).max(0) as u32,
+        (height - frame.1).max(0) as u32,
+    ));
+    w.set_outer_position(PhysicalPosition::new(x, y));
+}
+
+/// `outer` çalışma alanından (`slack`'ten fazla: görünmez kenarlıklar) taşıyorsa yeni `(x, y, en, boy)`:
+/// `def` boyu (alana sığdığı kadar), ortada.
+fn refit(
+    outer: (i32, i32),
+    work: (i32, i32, i32, i32),
+    def: (i32, i32),
+    slack: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    let (ww, wh) = (work.2 - work.0, work.3 - work.1);
+    if outer.0 <= ww + slack && outer.1 <= wh + slack {
+        return None;
+    }
+    let (w, h) = (def.0.min(ww), def.1.min(wh));
+    Some((work.0 + (ww - w) / 2, work.1 + (wh - h) / 2, w, h))
+}
+
 /// İkinci kopya mevcut pencereyi öne getirip çıkar (tray "Arayüzü aç" tekrar tıklanınca).
 /// Ayarlar kaydedildi → tray yeniden yükler (`lowmon-tray` `WM_RELOAD`). bit 0 = ai + taskbar, bit 1 = deck.
 /// Tray kapalıysa `false` (ayar sonraki açılışta okunur).
@@ -387,6 +456,24 @@ mod tests {
         let mut r = b.as_slice();
         assert_eq!(super::ack(&mut r), Ok(())); // Hello
         assert!(super::ack(&mut r).is_err()); // ReloadConfig reddedildi
+    }
+
+    #[test]
+    fn oversized_window_returns_to_default() {
+        // 1920×1020 çalışma alanı (%125), pencere büyük monitörden 1936×1090 gelmiş
+        let work = (0, 0, 1920, 1020);
+        assert_eq!(
+            super::refit((1936, 1090), work, (1266, 839), 25),
+            Some((327, 90, 1266, 839))
+        );
+        // sığan ve yalnız görünmez kenarlık kadar taşan pencereye dokunulmaz
+        assert_eq!(super::refit((1400, 900), work, (1266, 839), 25), None);
+        assert_eq!(super::refit((960, 1030), work, (1266, 839), 25), None);
+        // varsayılan bile sığmıyorsa alana kırpılır; soldaki monitör (eksi koordinat)
+        assert_eq!(
+            super::refit((2000, 900), (-1280, 0, 0, 720), (1266, 839), 25),
+            Some((-1273, 0, 1266, 720))
+        );
     }
 
     #[test]

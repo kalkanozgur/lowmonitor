@@ -182,6 +182,11 @@ fn window_events(ui: &MainWindow) {
         {
             return EventResult::PreventDefault;
         }
+        // Açılışta ve sonradan öne gelince (monitör çıkarılmış olabilir) pencere ekrana sığsın
+        #[cfg(windows)]
+        if let WindowEvent::Focused(true) = ev {
+            _window.with_winit_window(win::fit_to_monitor);
+        }
         // Kutu / UAC / Notepad'den dönüş: tray durumu değişmiş olabilir
         if let WindowEvent::Focused(true) = ev
             && let Some(ui) = weak.upgrade()
