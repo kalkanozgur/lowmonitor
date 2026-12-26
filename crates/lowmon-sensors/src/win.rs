@@ -263,6 +263,8 @@ pub struct ProcGpu {
     gpus: Vec<Gpu>,
     seen: HashMap<(u32, i64), Seen>,
     at: Instant,
+    /// Ana adaptörün son dışarıdan gelen toplamı; sorgulanmadığı sürece sayaç tabanı eskir
+    borrowed: Option<u32>,
 }
 
 impl ProcGpu {
@@ -273,6 +275,7 @@ impl ProcGpu {
             gpus,
             seen: HashMap::new(),
             at: Instant::now(),
+            borrowed: None,
         })
     }
 
@@ -304,9 +307,15 @@ impl ProcGpu {
             .map(|(i, g)| match primary.filter(|_| i == 0) {
                 Some(v) => {
                     g.tick();
+                    self.borrowed = Some(v);
                     v
                 }
-                None => g.busy(),
+                // Dışarıdan değer kesilince ilk kendi okuması uzun aralığın ortalaması olur:
+                // tabanı yenile, o turda son bilineni göster
+                None => {
+                    let own = g.busy();
+                    self.borrowed.take_if(|_| i == 0).unwrap_or(own)
+                }
             })
             .collect();
         let now = Instant::now();

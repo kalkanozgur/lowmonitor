@@ -51,7 +51,8 @@ pub fn snapshot(buf: &mut Vec<u64>) -> bool {
             return st >= 0;
         }
         // Sabit bir ilk blok ya da geniş pay servisin belleğinde kalıcı yer tutar (heap geri vermez)
-        *buf = vec![0; ((len as usize).max(buf.len() * 8) * 5 / 4).div_ceil(8)];
+        // 4096 tabanı: boyut 0 bildirilirse boş tamponla döngüde kalınmasın
+        *buf = vec![0; ((len as usize).max(buf.len() * 8).max(4096) * 5 / 4).div_ceil(8)];
     }
 }
 
