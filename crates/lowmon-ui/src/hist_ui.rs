@@ -29,6 +29,17 @@ thread_local! {
 pub(super) fn hist_init(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Hist>();
     g.set_cards(ModelRc::new(VecModel::from(vec![MetricData::default(); 5])));
+    g.set_pos(ModelRc::new(VecModel::from((0..5).collect::<Vec<i32>>())));
+    let w = ui.as_weak();
+    g.on_move(move |card, to| {
+        let Some(ui) = w.upgrade() else { return };
+        let pos = ui.global::<Hist>().get_pos();
+        let other = (0..pos.row_count()).find(|&i| pos.row_data(i) == Some(to));
+        if let (Some(from), Some(other)) = (pos.row_data(card as usize), other) {
+            pos.set_row_data(card as usize, to);
+            pos.set_row_data(other, from);
+        }
+    });
     let w = ui.as_weak();
     g.on_choose(move |i| {
         HVIEW.set(Some(histview::View::preset(i, now_ms(), offset)));

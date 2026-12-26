@@ -437,6 +437,14 @@ fn or_last(
     }
 }
 
+/// Son saklanan kotalar; sorgu yapmaz, süreç başlatmaz (ADR-0093).
+pub fn last_groups() -> Vec<QuotaGroup> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    or_last(Ok(Vec::new()), &crate::data_dir().join(LAST_FILE), now).unwrap_or_default()
+}
+
 /// Kota gruplarını okur: önce Antigravity yerel RPC, olmazsa `agy` (ADR-0065); ikisi de yoksa
 /// son saklanan değer (ADR-0077). `refresh_sec`: `agy usage` en çok bu aralıkta bir çalışır.
 #[cfg(windows)]

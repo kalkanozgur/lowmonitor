@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::breakdown::{CACHE_READ_WEIGHT, CACHE_WRITE_WEIGHT, OUTPUT_WEIGHT};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Provider {
     #[default]
     Claude,
@@ -38,7 +38,7 @@ impl Provider {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Use {
     /// Unix s
     pub at: i64,
@@ -79,7 +79,41 @@ pub fn project_of(dir: &str) -> String {
 
 /// (yol) → (değişme zamanı + boyut, satırlar): değişmeyen dosya yeniden okunmaz.
 type Cache = HashMap<PathBuf, ((u128, u64), Vec<Use>)>;
-static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+/// `dirty`: diske yazılmamış yeni satır var.
+#[derive(Default)]
+struct Store {
+    files: Cache,
+    dirty: bool,
+}
+static CACHE: Mutex<Option<Store>> = Mutex::new(None);
+
+/// Arayüz her açılışta yeni süreç: yüzlerce MB SQLite'ı yeniden okumak saniyeler sürer, önbellek diske de
+/// yazılır. Okunamayan / bozuk dosya boş sayılır. Ayrıştırma mantığı değişirse dosya adındaki sürüm artar.
+fn load_cache(file: &Path) {
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_insert_with(|| Store {
+        files: std::fs::read(file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default(),
+        dirty: false,
+    });
+}
+
+fn save_cache(file: &Path) {
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(s) = guard.as_mut().filter(|s| s.dirty) else {
+        return;
+    };
+    s.files.retain(|p, _| p.exists());
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // Yazılamazsa bir sonraki açılış yine kaynaktan okur
+    s.dirty = serde_json::to_vec(&s.files)
+        .ok()
+        .is_none_or(|b| lowmon_core::fs::write_atomic(file, &b).is_err());
+}
 
 fn stamp(p: &Path) -> Option<(u128, u64, i64)> {
     let m = std::fs::metadata(p).ok()?;
@@ -91,8 +125,9 @@ fn cached(path: &Path, extra: &Path, from: i64, read: impl FnOnce() -> Vec<Use>)
     let Some((mut ms, mut len, mut secs)) = stamp(path) else {
         return Vec::new();
     };
-    // SQLite WAL: yeni satırlar ana dosyaya sonra geçer
-    if let Some((m, l, s)) = stamp(extra) {
+    // SQLite WAL: yeni satırlar ana dosyaya sonra geçer. Boş WAL'ı salt okunur açılış da yaratır: veri
+    // taşımaz, damgayı değiştirmesin
+    if let Some((m, l, s)) = stamp(extra).filter(|e| e.1 > 0) {
         ms = ms.max(m);
         len += l;
         secs = secs.max(s);
@@ -101,12 +136,15 @@ fn cached(path: &Path, extra: &Path, from: i64, read: impl FnOnce() -> Vec<Use>)
         return Vec::new();
     }
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = guard.get_or_insert_default();
-    match cache.get(path) {
+    let store = guard.get_or_insert_default();
+    match store.files.get(path) {
         Some((k, rows)) if *k == (ms, len) => rows.clone(),
         _ => {
             let rows = read();
-            cache.insert(path.to_path_buf(), ((ms, len), rows.clone()));
+            store
+                .files
+                .insert(path.to_path_buf(), ((ms, len), rows.clone()));
+            store.dirty = true;
             rows
         }
     }
@@ -399,7 +437,8 @@ pub fn claude(
 }
 
 /// Claude dışındaki kaynaklar, kullanıcı klasöründen.
-pub fn others(home: &Path, from: i64) -> Vec<Use> {
+pub fn others(home: &Path, from: i64, cache: &Path) -> Vec<Use> {
+    load_cache(cache);
     let mut out = codex(&crate::codex::home_dir().join("sessions"), from);
     let gemini = home.join(".gemini");
     let dirs: Vec<PathBuf> = ["antigravity-cli", "antigravity", "antigravity-ide"]
@@ -411,6 +450,7 @@ pub fn others(home: &Path, from: i64) -> Vec<Use> {
         &home.join(".local/share/opencode/opencode.db"),
         from,
     ));
+    save_cache(cache);
     out
 }
 
@@ -613,6 +653,34 @@ mod tests {
         );
         assert_eq!(antigravity_gen(&blob[..5]), None);
         assert_eq!(antigravity_gen(&[0xff; 4]), None);
+    }
+
+    /// Diske yazılan önbellek yeni süreçte dosyayı yeniden okutmaz; dosya değişince okutur.
+    #[test]
+    fn disk_cache_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("lowmon-ledger-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, store) = (dir.join("a.db"), dir.join("cache.json"));
+        std::fs::write(&file, "x").unwrap();
+        let row = Use {
+            at: 5,
+            provider: Provider::Antigravity,
+            project: "p".into(),
+            output: 7.0,
+            ..Use::default()
+        };
+        let wal = file.with_extension("db-wal");
+        load_cache(&store);
+        let first = cached(&file, &wal, 0, || vec![row.clone()]);
+        assert_eq!(first, std::slice::from_ref(&row));
+        save_cache(&store);
+        *CACHE.lock().unwrap() = None; // yeni süreç
+        std::fs::write(&wal, "").unwrap(); // boş WAL damgayı değiştirmez
+        load_cache(&store);
+        assert_eq!(cached(&file, &wal, 0, || panic!("yeniden okudu")), [row]);
+        std::fs::write(&wal, "yeni").unwrap();
+        assert_eq!(cached(&file, &wal, 0, Vec::new), []);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

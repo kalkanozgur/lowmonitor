@@ -139,6 +139,75 @@ fn grid_click_toggles_and_drag_enables() {
     assert_eq!(log.take(), ["swap 8 0", "cmd 60"]);
 }
 
+/// Geçmiş kartı başlığından sürüklenince hedefteki kartla yer değiştirir; tık büyütür (ADR-0093).
+#[cfg(windows)]
+#[test]
+fn history_cards_reorder_by_drag() {
+    use slint::platform::{PointerEventButton::Left as button, WindowEvent as E};
+    let (h, ui) = Headless::new();
+    ui.set_tab(1);
+    h.draw("hist-order-0");
+    let pos = || ui.global::<Hist>().get_pos().iter().collect::<Vec<i32>>();
+    let drag = |from: (f32, f32), to: (f32, f32)| {
+        h.mv(from.0, from.1);
+        h.0.dispatch_event(E::PointerPressed {
+            position: slint::LogicalPosition::new(from.0, from.1),
+            button,
+        });
+        h.mv(to.0, to.1);
+        h.draw("hist-order-drag");
+        h.0.dispatch_event(E::PointerReleased {
+            position: slint::LogicalPosition::new(to.0, to.1),
+            button,
+        });
+    };
+    assert_eq!(pos(), [0, 1, 2, 3, 4]);
+    // ilk kartın başlığı → alt sıranın sağ kartı (konum 4)
+    drag(HIST_TITLE, (800.0, 550.0));
+    assert_eq!(pos(), [4, 1, 2, 3, 0]);
+    h.draw("hist-order-1");
+    // pencere dışına bırakılırsa değişmez
+    drag(HIST_TITLE, (-20.0, -20.0));
+    assert_eq!(pos(), [4, 1, 2, 3, 0]);
+    // tık: o konumdaki kart (4) büyür
+    h.click(HIST_TITLE.0, HIST_TITLE.1);
+    assert_eq!(ui.global::<Hist>().get_focus(), 4);
+}
+
+/// İlk açılışta (rapor yokken) AI sekmesi iskelet gösterir; Canlı'da kota kartları görünür.
+#[cfg(windows)]
+#[test]
+fn ai_skeleton_and_live_limits() {
+    let (h, ui) = Headless::new();
+    let card = |name: &str, color, s: f32| QuotaCard {
+        name: name.into(),
+        color,
+        s_pct: s,
+        s_text: "%42".into(),
+        w_pct: 0.8,
+        w_text: "%80".into(),
+        w_level: 1,
+        s_tick: 0.5,
+        w_tick: 0.7,
+        note: "sıfırlanma 3 sa 12 dk · 2 dk önce".into(),
+        ..Default::default()
+    };
+    ui.global::<Ai>()
+        .set_quotas(ModelRc::new(VecModel::from(vec![
+            card("Claude", 0, 0.42),
+            card("Codex", 1, 0.2),
+            card("Gemini", 2, 0.6),
+        ])));
+    ui.set_tab(0);
+    h.draw("live-limits");
+    ui.set_tab(3);
+    h.draw("ai-skeleton");
+    assert!(!ui.global::<Ai>().get_ready());
+}
+
+/// Geçmiş'te ilk kartın başlığı.
+const HIST_TITLE: (f32, f32) = (250.0, 200.0);
+
 const TASKBAR_CAT: i32 = 1;
 const GRID: (f32, f32) = (480.0, 938.0);
 
@@ -339,24 +408,6 @@ fn event_desc_maps_system_and_alarm() {
         event_desc(&ev(1, "mem.used", 0)),
         "Memory usage back to normal"
     );
-}
-
-#[test]
-fn ai_line_format() {
-    let _l = with_lang(lowmon_ai::text::Lang::Tr);
-    let w = Some(AiWindow {
-        pct: 334,
-        resets_at: 1_000 + 4 * 3600 + 16 * 60,
-        level: 1,
-    });
-    assert_eq!(ai_line("Oturum", &w, 1_000), "Oturum %33 · 4s16dk");
-    assert_eq!(ai_line("Hafta", &None, 0), "Hafta —");
-    let w = Some(AiWindow {
-        pct: 1000,
-        resets_at: 0,
-        level: 2,
-    });
-    assert_eq!(ai_line("Hafta", &w, 0), "Hafta %100 · —");
 }
 
 #[test]

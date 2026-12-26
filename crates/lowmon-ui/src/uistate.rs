@@ -1,8 +1,8 @@
-//! Pencere boyutu, konumu ve son sekme: `%LOCALAPPDATA%\LowMonitor\ui-state.txt` (`anahtar\tdeğer`).
+//! Pencere boyutu, konumu, son sekme ve Geçmiş kart sırası: `%LOCALAPPDATA%\LowMonitor\ui-state.txt` (`anahtar\tdeğer`).
 //! Kapanışta yazılır; bozuk / eksik alan yok sayılır.
-use crate::MainWindow;
+use crate::{Hist, MainWindow};
 use lowmon_core::tray::{format_status, parse_status, status_path};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct State {
@@ -14,6 +14,23 @@ struct State {
     y: i32,
     max: bool,
     tab: i32,
+    /// Geçmiş: kart i'nin konumu (0..5'in bir sıralaması)
+    hist: [u8; 5],
+}
+
+const HIST_DEFAULT: [u8; 5] = [0, 1, 2, 3, 4];
+
+/// "20134" → konumlar; 0..5'in her biri tam bir kez değilse `None`.
+fn parse_hist(s: &str) -> Option<[u8; 5]> {
+    let v: [u8; 5] = s
+        .bytes()
+        .map(|b| b.wrapping_sub(b'0'))
+        .collect::<Vec<_>>()
+        .try_into()
+        .ok()?;
+    let mut sorted = v;
+    sorted.sort_unstable();
+    (sorted == HIST_DEFAULT).then_some(v)
 }
 
 fn path() -> std::path::PathBuf {
@@ -30,6 +47,10 @@ fn parse(text: &str) -> Option<State> {
         y: n("y")?,
         max: n("max")? == 1,
         tab: n("tab")?.clamp(0, 5),
+        hist: m
+            .get("hist")
+            .and_then(|s| parse_hist(s))
+            .unwrap_or(HIST_DEFAULT),
     })
 }
 
@@ -41,6 +62,7 @@ fn format(s: &State) -> String {
         ("y", s.y.to_string()),
         ("max", u8::from(s.max).to_string()),
         ("tab", s.tab.to_string()),
+        ("hist", s.hist.iter().map(u8::to_string).collect()),
     ])
 }
 
@@ -59,6 +81,8 @@ pub fn restore(ui: &MainWindow) {
     }
     win.set_maximized(s.max);
     ui.set_tab(s.tab);
+    ui.global::<Hist>()
+        .set_pos(ModelRc::new(VecModel::from(s.hist.map(i32::from).to_vec())));
 }
 
 pub fn save(ui: &MainWindow) {
@@ -75,6 +99,7 @@ pub fn save(ui: &MainWindow) {
             y: pos.y + 50,
             max,
             tab: 0,
+            hist: HIST_DEFAULT,
         })) else {
             return;
         };
@@ -88,11 +113,15 @@ pub fn save(ui: &MainWindow) {
             y: pos.y,
             max,
             tab: 0,
+            hist: HIST_DEFAULT,
         }
     };
+    let pos = ui.global::<Hist>().get_pos();
+    let order: String = pos.iter().map(|p| p.to_string()).collect();
     let s = State {
         max,
         tab: ui.get_tab(),
+        hist: parse_hist(&order).unwrap_or(HIST_DEFAULT),
         ..s
     };
     let path = path();
@@ -113,8 +142,12 @@ mod tests {
             y: 20,
             max: true,
             tab: 3,
+            hist: [2, 0, 1, 4, 3],
         };
         assert_eq!(parse(&format(&s)), Some(s));
+        // bozuk / yinelenen sıra varsayılana döner
+        assert_eq!(parse_hist("00123"), None);
+        assert_eq!(parse_hist("012345"), None);
         let small = parse("w\t1\nh\t1\nx\t0\ny\t0\nmax\t0\ntab\t99\n").unwrap();
         assert_eq!((small.w, small.h, small.tab), (560.0, 360.0, 5));
         assert_eq!(parse("w\t10\n"), None);

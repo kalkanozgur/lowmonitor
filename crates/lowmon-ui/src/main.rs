@@ -22,7 +22,7 @@ mod win;
 use history::{History, Sample, nice_scale};
 use lowdeck_client::{Client, Config, Event};
 use lowdeck_proto::{
-    AiUsage, AiWindow, C2S, EventItem, HistPoint, Metrics, S2C, Sensors, TOPIC_AI, TOPIC_EVENTS,
+    AiUsage, C2S, EventItem, HistPoint, Metrics, S2C, Sensors, TOPIC_AI, TOPIC_EVENTS,
     TOPIC_METRICS, TOPIC_SENSORS,
 };
 use lowmon_ai::text::tr;
@@ -371,8 +371,8 @@ fn apply(ui: &MainWindow, ev: Event, offset: i64) {
         Event::Msg(S2C::Metrics(Some(m))) => {
             show_metrics(ui, &m, offset);
             LAST_AI.with_borrow(|a| show_ai(ui, a.as_ref(), unix_now()));
-            // Canlı AI bandı: token tüketimi + limite kalan süre (2 dk'da bir rapor)
-            if ui.get_tab() == 0 && ui.get_ai_state() == 1 {
+            // Canlı AI kartları: kotalar + token tüketimi (2 dk'da bir rapor)
+            if ui.get_tab() == 0 && ui.get_ai_state() != 0 {
                 aitab::poll_live(ui, |ui| {
                     LAST_AI.with_borrow(|a| show_ai(ui, a.as_ref(), unix_now()));
                 });

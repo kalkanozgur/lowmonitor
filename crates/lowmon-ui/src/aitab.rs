@@ -28,8 +28,10 @@ thread_local! {
     static COLORS: RefCell<lowmon_ai::usage::Colors> = RefCell::new(Default::default());
     /// Son çizilen sütunlar; hover bunu kullanır.
     static BARS: RefCell<Vec<Column>> = const { RefCell::new(Vec::new()) };
-    /// Süren kurulum: `Some(kotalar dahil mi)`
+    /// Süren kurulum: `Some(diğer sağlayıcılar dahil mi)`
     static BUSY: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Süren canlı kota sorgusu (`agy usage` saniyeler sürebilir; ikincisi başlamasın)
+    static FETCHING: Cell<bool> = const { Cell::new(false) };
     /// Kotasız kurulum sürerken istenen yenileme (yerel saat farkı); bitince çalışır
     static AGAIN: Cell<Option<i64>> = const { Cell::new(None) };
     /// Canlı bandı için son rapor kurulumu (Unix s)
@@ -127,6 +129,7 @@ fn rename(label: &str, name: &str) -> Result<(), String> {
 pub fn refresh(ui: &MainWindow, offset: i64) {
     ui.global::<Ai>()
         .set_status(tr("Yükleniyor…", "Loading…").into());
+    limits(ui, true);
     if BUSY.get() == Some(false) {
         return AGAIN.set(Some(offset));
     }
@@ -142,51 +145,80 @@ pub fn poll_live(ui: &MainWindow, done: fn(&MainWindow)) {
         return;
     }
     LIVE_AT.set(now);
+    limits(ui, false);
     build(ui, false, done);
 }
 
-/// `quotas`: kotalar ve Claude dışı token satırları da okunsun; Canlı bandı ikisini de göstermez.
-fn build(ui: &MainWindow, quotas: bool, then: impl FnOnce(&MainWindow) + Send + 'static) {
+/// Kota kartları (ADR-0093): önce saklı değerler (dosyadan, hemen); `live` ise ardından Antigravity'nin
+/// canlı sorgusu. Raporu beklemez, rapor da bunu beklemez.
+pub fn limits(ui: &MainWindow, live: bool) {
+    let live = live && !FETCHING.replace(true);
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
+        let codex =
+            lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
+        let saved = lowmon_ai::antigravity::last_groups();
+        let colors = cfg.colors;
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            CODEX.set(codex);
+            // Saklı dosyayı tray de yazar: eldekinden yeniyse alınır
+            QUOTAS.with_borrow_mut(|q| {
+                let newest =
+                    |g: &[lowmon_ai::antigravity::QuotaGroup]| g.iter().map(|g| g.fetched_at).max();
+                if newest(&saved) > newest(q) {
+                    *q = saved;
+                }
+            });
+            COLORS.set(colors);
+            refresh_quotas(&ui);
+        });
+        if live {
+            let groups = lowmon_ai::antigravity::fetch_groups(cfg.refresh_sec).ok();
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                FETCHING.set(false);
+                // Okunamadıysa son kota kalır (kartta kendi zamanı yazar)
+                if let Some(g) = groups {
+                    QUOTAS.set(g);
+                    refresh_quotas(&ui);
+                }
+            });
+        }
+    });
+}
+
+/// `full`: Claude dışı token satırları da okunsun; Canlı sekmesi onları göstermez.
+fn build(ui: &MainWindow, full: bool, then: impl FnOnce(&MainWindow) + Send + 'static) {
     if BUSY.get().is_some() {
         return;
     }
-    BUSY.set(Some(quotas));
+    BUSY.set(Some(full));
     let w = ui.as_weak();
     std::thread::spawn(move || {
         // ai.toml bozuksa tray zaten hata gösterir; rapor varsayılanla çıkar.
         let cfg = lowmon_ai::Config::load(&lowmon_ai::config_path()).unwrap_or_default();
-        // Antigravity RPC rapora paralel (yerel sunucu yanıtsızsa süreler toplanmasın)
-        let groups = quotas.then(|| {
-            let r = cfg.refresh_sec;
-            std::thread::spawn(move || lowmon_ai::antigravity::fetch_groups(r).ok())
+        // Diğer sağlayıcılar rapora paralel (süreler toplanmasın)
+        let others = full.then(|| {
+            std::thread::spawn(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(|h| {
+                        let cache = lowmon_ai::data_dir().join("ledger-cache-v1.json");
+                        ledger::others(h.as_ref(), unix_now() - 60 * DAY, &cache)
+                    })
+                    .unwrap_or_default()
+            })
         });
         let d = report::build(
             &lowmon_ai::report_paths(&cfg),
             cfg.report_sessions.max(SESSIONS),
             unix_now(),
         );
-        let others = quotas.then(|| {
-            std::env::var_os("USERPROFILE")
-                .map(|h| ledger::others(h.as_ref(), unix_now() - 60 * DAY))
-                .unwrap_or_default()
-        });
-        let q = groups.map(|g| {
-            let codex =
-                lowmon_ai::codex::state(&lowmon_ai::codex::home_dir().join("sessions"), unix_now());
-            (g.join().ok().flatten(), codex)
-        });
+        let others = others.and_then(|t| t.join().ok());
         let _ = w.upgrade_in_event_loop(move |ui| {
             BUSY.set(None);
             DATA.set(Some(d));
             if let Some(o) = others {
                 OTHERS.set(o);
-            }
-            if let Some((groups, codex)) = q {
-                // Okunamadıysa son kota kalır (kartta kendi zamanı yazar)
-                if let Some(g) = groups {
-                    QUOTAS.set(g);
-                }
-                CODEX.set(codex);
             }
             COLORS.set(cfg.colors);
             then(&ui);
@@ -245,30 +277,6 @@ fn eta(
     }
     let rate = (p1 - p0) / (t1 - t0) as f64;
     Some(((100.0 - live).max(0.0) / rate) as i64)
-}
-
-/// Bant satırı eki: " · ~1s20dk'da dolar" / " · sıfırlanmaya dek yeter"; tahmin yoksa "".
-/// `session`: true = 5 sa penceresi (son 1 sa'e bakılır), false = hafta (son 24 sa).
-pub fn eta_text(session: bool, pct: f64, resets_at: i64, now: i64) -> String {
-    DATA.with_borrow(|d| {
-        let Some(d) = d else { return String::new() };
-        let (pick, win): (fn(&report::Sample) -> Option<f64>, i64) = if session {
-            (|s| s.session_pct, 3600)
-        } else {
-            (|s| s.week_pct, 86_400)
-        };
-        match eta(&d.samples, pick, pct, now, win) {
-            Some(e) if resets_at > 0 && now + e >= resets_at => {
-                format!(" · {}", tr("sıfırlanmaya dek yeter", "lasts until reset"))
-            }
-            Some(e) => format!(
-                " · ~{} {}",
-                lowmon_ai::text::remaining(lang(), e),
-                tr("sonra dolar", "to limit")
-            ),
-            None => String::new(),
-        }
-    })
 }
 
 /// "%47,7" / "47.7%"
@@ -669,12 +677,13 @@ fn age(at: i64, now: i64) -> String {
     format!("{} {}", (now - at).max(0) / 60, tr("dk önce", "min ago"))
 }
 
-/// Canlı olaylarla gelen Claude kotası değişince kart yenilenir.
+/// Kota kartları yeniden çizilir; rapor henüz yoksa Claude yalnız canlı değerden.
 pub fn refresh_quotas(ui: &MainWindow) {
     DATA.with_borrow(|d| {
-        if let Some(d) = d {
-            render_quotas(ui, unix_now().max(d.now), &d.samples);
-        }
+        let (now, samples) = d.as_ref().map_or((unix_now(), &[][..]), |d| {
+            (unix_now().max(d.now), &d.samples[..])
+        });
+        render_quotas(ui, now, samples);
     });
 }
 
@@ -820,6 +829,7 @@ fn render(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Ai>();
     DATA.with_borrow(|d| {
         let Some(d) = d else { return };
+        g.set_ready(true);
         render_quotas(ui, d.now, &d.samples);
         let filtered;
         let d = match by_account(ui, d) {
