@@ -2,6 +2,8 @@
 
 pub use lowmon_deck::procs::*;
 
+use crate::netuse::Usage;
+
 /// "12.3%"; < %0,05 → boş (liste sakin okunur; EMA kuyruğu "0.0%" göstermesin).
 pub fn fmt_cpu(cpu: u16) -> String {
     if cpu < 5 {
@@ -55,11 +57,19 @@ pub struct Group<'a> {
     pub io_kbps: u32,
     /// Açılabilen üyelerin toplamı; hiçbiri açılamadıysa `None`.
     pub gpu: Option<u32>,
+    /// Uygulamanın (exe adı) son 24 saatte indirdiği, gönderdiği bayt (ADR-0094).
+    pub net: (u64, u64),
 }
 
 /// Süzgeçten geçenleri ada göre gruplar, gruplar ve üyeleri `key` (0 ad, 1 PID, 2 CPU, 3 bellek, 4 G/Ç,
-/// 5 GPU) ile sıralanır.
-pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Group<'a>> {
+/// 5 GPU, 6 ağ) ile sıralanır.
+pub fn group<'a>(
+    rows: &'a [Row],
+    filter: &str,
+    key: i32,
+    desc: bool,
+    net: &Usage,
+) -> Vec<Group<'a>> {
     let mut map: std::collections::HashMap<&str, Group> = std::collections::HashMap::new();
     for r in rows.iter().filter(|r| matches(r, filter)) {
         let g = map.entry(&r.name).or_insert_with(|| Group {
@@ -69,6 +79,7 @@ pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Gro
             ws_mb: 0,
             io_kbps: 0,
             gpu: None,
+            net: net.get(&r.name.to_lowercase()).copied().unwrap_or_default(),
         });
         g.io_kbps = g.io_kbps.saturating_add(r.io_kbps);
         if let Some(v) = r.gpu {
@@ -98,6 +109,7 @@ pub fn group<'a>(rows: &'a [Row], filter: &str, key: i32, desc: bool) -> Vec<Gro
             3 => a.ws_mb.cmp(&b.ws_mb),
             4 => a.io_kbps.cmp(&b.io_kbps),
             5 => a.gpu.cmp(&b.gpu),
+            6 => (a.net.0 + a.net.1).cmp(&(b.net.0 + b.net.1)),
             _ => a.cpu.cmp(&b.cpu),
         })
         .then_with(|| a.name.cmp(b.name))
@@ -224,7 +236,7 @@ mod tests {
             r(11, "chrome.exe", 300, 20),
             r(5, "a.exe", 350, 900),
         ];
-        let g = group(&rows, "", 2, true);
+        let g = group(&rows, "", 2, true, &Usage::new());
         assert_eq!(
             g.iter()
                 .map(|g| (g.name, g.cpu, g.rows.len()))
@@ -232,15 +244,15 @@ mod tests {
             [("chrome.exe", 400, 2), ("a.exe", 350, 1)]
         );
         assert_eq!(g[0].rows[0].pid, 11); // üyeler de CPU'ya göre
-        let g = group(&rows, "", 3, true);
+        let g = group(&rows, "", 3, true, &Usage::new());
         assert_eq!(g[0].name, "a.exe");
-        let g = group(&rows, "", 0, false);
+        let g = group(&rows, "", 0, false, &Usage::new());
         assert_eq!(g[0].name, "a.exe");
-        assert_eq!(group(&rows, "11", 2, true)[0].rows.len(), 1); // PID süzgeci
+        assert_eq!(group(&rows, "11", 2, true, &Usage::new())[0].rows.len(), 1); // PID süzgeci
         // G/Ç ve GPU toplanır; açılamayan süreç GPU'da en sona düşer
-        let g = group(&rows, "", 4, true);
+        let g = group(&rows, "", 4, true, &Usage::new());
         assert_eq!((g[0].name, g[0].io_kbps), ("chrome.exe", 400));
-        let g = group(&rows, "", 5, true);
+        let g = group(&rows, "", 5, true, &Usage::new());
         assert_eq!((g[0].gpu, g[1].gpu), (Some(400), None));
         assert_eq!(fmt_gpu(None, true), "—");
         assert_eq!(fmt_gpu(Some(1234), false), "");

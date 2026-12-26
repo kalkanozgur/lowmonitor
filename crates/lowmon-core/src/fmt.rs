@@ -21,6 +21,13 @@ pub fn rate(bytes_per_s: u64) -> String {
     format!("{v:.prec$} {unit}")
 }
 
+/// "1.24 MB": `rate` ile aynı basamaklar.
+pub fn size(bytes: u64) -> String {
+    let mut s = rate(bytes);
+    s.truncate(s.len() - 2);
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,5 +42,6 @@ mod tests {
         assert_eq!(rate(1_024_000), "0.98 MB/s");
         assert_eq!(rate(1_300_234), "1.24 MB/s");
         assert_eq!(rate(3 * 1024 * 1024 * 1024), "3.00 GB/s");
+        assert_eq!(size(1_300_234), "1.24 MB");
     }
 }

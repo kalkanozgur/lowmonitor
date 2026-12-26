@@ -32,6 +32,7 @@ slint = { workspace = true, features = ["std", "compat-1-2", "backend-winit", "r
 windows = { workspace = true, features = [
     "Wdk_System_SystemInformation",
     "Wdk_System_Threading",  # NtQueryInformationProcess: süreç komut satırı
+    "Networking_Connectivity",  # Süreçler: uygulama başına ağ (ADR-0094)
     "Win32_Foundation",
     "Win32_Graphics_Gdi",  # MonitorFromPoint: kayıtlı konum ekranda mı
     "Win32_Security",

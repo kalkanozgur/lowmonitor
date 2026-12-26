@@ -3,6 +3,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- Süreçler'de uygulama başına son 24 saatin ağ kullanımı (Windows kaydından, yönetici gerekmez) (ADR-0094)
 - Görev çubuğunda disk kullanımı hücresi (`DISK: 12 %`, en meşgul diskin aktif süresi) disk sıcaklığının yerini alır; sıcaklık Ayarlar ▸ Hücre yerleşimi'ndeki yedek yuvadan ızgaraya sürüklenebilir (ADR-0085). Hücre aç / kapa değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
 - AI simgelerinin üstünde oturum sayaçları: süren, soru bekleyen, biten (ADR-0082)
 - Sistem göstergesi hücreleri Ayarlar'da sürükle-bırakla yeniden sıralanır (ADR-0083). Sıra değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
