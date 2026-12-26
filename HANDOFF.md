@@ -25,6 +25,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
+- [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
 - [ ] Gece değişikliklerini elle dene: sağ tık menüsü, sol tık ayarı, simgeler (başlık, görev çubuğu, kısayol), Süreçler sütunları ve toplamları, "Dosya konumunu aç", Geçmiş'te iki GPU
 - [ ] ADR-0077, 0079, 0080, 0081, 0085'in denenmemiş kalan yerlerini dene
 - [ ] `lowmon-net` `one_sample` boru okumasında zaman aşımı yok (`docs/referans/2026-12-22-kod-incelemesi.md` madde C; B, D, E kodda çözülmüş)
