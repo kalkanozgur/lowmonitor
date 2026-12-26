@@ -41,18 +41,9 @@ jobs:
           "TAG=$tag" >> $env:GITHUB_ENV
           "VER=$v" >> $env:GITHUB_ENV
           exit 0
-      - name: Build (toolchain rust-toolchain.toml'dan)
-        run: |
-          cargo build --release --workspace --locked
-          cargo build --profile release-ui -p lowmon-ui --locked
-          Copy-Item target/release-ui/lowmon-ui.exe target/release/ -Force
-      - name: Setup exe (Inno Setup, ADR-0038)
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          & $iscc /Q "/DMyVersion=$env:VER" installer/lowmonitor.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC $LASTEXITCODE" }
+      - uses: ./.github/actions/build-setup
+        with:
+          version: ${{ env.VER }}
       - name: GitHub Release
         shell: pwsh
         env:
@@ -60,7 +51,9 @@ jobs:
         run: |
           $exes = (Get-ChildItem target/release/*.exe, target/setup/*.exe).FullName
           # elle tetikte tag yok: --target ile bu commit'te oluşturulur (GITHUB_TOKEN tag'i başka iş tetiklemez)
-          gh release create $env:TAG $exes --generate-notes --target $env:GITHUB_SHA
+          # notlar son kararlı sürümden başlar; yoksa GitHub "dev" tag'ini önceki sürüm sayabilir
+          $prev = gh release view --json tagName -q .tagName
+          gh release create $env:TAG $exes --generate-notes --notes-start-tag $prev --target $env:GITHUB_SHA
       - name: Release raporu (SHA-256 + boyut farkı, ADR-0063)
         shell: pwsh
         env:

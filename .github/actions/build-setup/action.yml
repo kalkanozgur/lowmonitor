@@ -1,0 +1,25 @@
+name: build-setup
+description: Release exe'leri ve Inno Setup kurulumu (release.yml ve dev.yml ortak)
+inputs:
+  version:
+    description: Kurulum dosyasının sürümü
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Build (toolchain rust-toolchain.toml'dan)
+      shell: pwsh
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        cargo build --release --workspace --locked
+        cargo build --profile release-ui -p lowmon-ui --locked
+        Copy-Item target/release-ui/lowmon-ui.exe target/release/ -Force
+    - name: Setup exe (Inno Setup, ADR-0038)
+      shell: pwsh
+      env:
+        VER: ${{ inputs.version }}
+      run: |
+        $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+        & $iscc /Q "/DMyVersion=$env:VER" installer/lowmonitor.iss
+        if ($LASTEXITCODE -ne 0) { throw "ISCC $LASTEXITCODE" }

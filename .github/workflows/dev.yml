@@ -1,0 +1,76 @@
+name: dev
+# main'e her merge'de "dev" ön sürümünü yeniler. PR'larda aynı derleme yalnız o çalışmanın
+# artifact'ı olur (PR no + geliştirici); fork PR'ları da çalışır (salt okunur token).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: Sürüm adı
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $suffix = if ($env:PR) { "pr$env:PR" } else { 'dev' }
+          "VER=$v-$suffix" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/build-setup
+        with:
+          version: ${{ env.VER }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.pull_request && format('lowmonitor-pr{0}-{1}', github.event.pull_request.number, github.event.pull_request.user.login) || 'lowmonitor-dev' }}
+          path: target/setup/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lowmonitor-dev
+          path: dist
+      - name: dev ön sürümü
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=$(gh release view --json tagName -q .tagName || true) # son kararlı sürüm; dev pre-release sayılmaz
+          {
+            echo "main'in son hali, denenmemiş olabilir. Tray güncellemesi bunu önermez."
+            echo
+            echo "Commit: $GITHUB_SHA"
+            if [ -n "$last" ]; then
+              echo
+              echo "## $last sürümünden beri"
+              gh api "repos/$GH_REPO/compare/$last...$GITHUB_SHA" --jq '.commits | reverse | .[].commit.message | split("\n")[0] | "- " + .'
+            fi
+          } > notes.md
+          # Sürüm yeniden açılır ki tarihi güncel görünsün. Tag silinmez, taşınır: silinip hemen açılan tag taslak sürüm bırakabiliyor.
+          gh release delete dev --yes || true
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true ||
+            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/dev -f sha="$GITHUB_SHA"
+          gh release create dev dist/* --verify-tag --prerelease --title "Dev build · ${GITHUB_SHA::7}" --notes-file notes.md
