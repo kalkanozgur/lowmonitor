@@ -44,7 +44,15 @@ pub enum SortBy {
 
 /// CPU yumuşatma (EMA, α = 0,3 ≈ son 3 örnek): gösterilen değer ve sıralama bununla → liste zıplamaz.
 pub fn ema(prev: Option<u32>, v: u32) -> u32 {
-    prev.map_or(v, |p| (p as i64 + (v as i64 - p as i64) * 3 / 10) as u32)
+    prev.map_or(v, |p| {
+        let d = v as i64 - p as i64;
+        // Tam sayı bölmesi küçük farkı yutar: her örnekte en az 1 ilerle (yoksa "3 KB/s" takılı kalır)
+        let step = match d * 3 / 10 {
+            0 => d.signum(),
+            s => s,
+        };
+        (p as i64 + step) as u32
+    })
 }
 
 /// Önceki örnek: sayaçlar ve yumuşatılmış değerler.
@@ -337,6 +345,10 @@ mod tests {
         assert_eq!(ema(Some(1000), 0), 700);
         assert_eq!(ema(Some(0), 1000), 300);
         assert_eq!(ema(Some(10_000), 10_000), 10_000);
+        assert_eq!(
+            (ema(Some(3), 0), ema(Some(1), 0), ema(Some(0), 2)),
+            (2, 0, 1)
+        );
     }
 
     #[test]

@@ -375,3 +375,18 @@ fn processes_page_with_totals() {
     assert!(g.get_has_detail());
     ui.invoke_tab_changed(0);
 }
+
+/// Tepsiden / `--processes` ile gelen sekme: yalnız `set_tab`, taramayı `changed tab` başlatır.
+#[cfg(windows)]
+#[test]
+fn set_tab_alone_starts_the_scan() {
+    let (h, ui) = Headless::new();
+    procs_init(&ui, 0);
+    h.draw("tab-0");
+    ui.set_tab(2);
+    h.draw("tab-1");
+    assert!(PROCS.with_borrow(|p| p.open && !p.rows.is_empty()));
+    ui.set_tab(0);
+    h.draw("tab-2");
+    assert!(!PROCS.with_borrow(|p| p.open));
+}

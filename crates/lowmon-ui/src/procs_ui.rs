@@ -22,7 +22,7 @@ pub(super) struct ProcUi {
     ending: Option<Ending>,
     /// Yükseltilmiş kopya bekleniyor.
     busy: bool,
-    open: bool,
+    pub(super) open: bool,
     status: String,
     timer: slint::Timer,
     /// Açık gruplar (ad).
@@ -39,7 +39,8 @@ pub(super) struct ProcUi {
 /// Bir GPU örneği: adaptör başına toplam % ve süreç başına 0.01 %.
 struct GpuNow {
     totals: Vec<u32>,
-    procs: std::collections::HashMap<(u32, i64), u16>,
+    /// `None` = süreç açılamadı; listede olmayan = henüz örneklenmedi.
+    procs: std::collections::HashMap<(u32, i64), Option<u16>>,
 }
 
 /// GPU örneklemesi ayrı thread'de: uyuyan ayrık GPU'nun sorgusu 50 ms'yi bulabilir (ADR-0089). Gönderici
@@ -232,6 +233,15 @@ pub(super) fn procs_init(ui: &MainWindow, offset: i64) {
         procs_render(&ui);
     });
     let w = ui.as_weak();
+    g.on_reveal(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let path = ui.global::<Procs>().get_detail().path;
+        #[cfg(windows)]
+        win::reveal(&path);
+        #[cfg(not(windows))]
+        let _ = path;
+    });
+    let w = ui.as_weak();
     g.on_end(move |name, pid| {
         w.upgrade().inspect(|ui| proc_end(ui, &name, pid));
     });
@@ -329,11 +339,24 @@ fn procs_totals(ui: &MainWindow) {
     sync_model(&ui.global::<Procs>().get_totals(), totals);
 }
 
+/// Biten GPU örneği alınır ve güncel liste için yenisi istenir (thread meşgulse atlanır).
+fn gpu_exchange(p: &mut ProcUi) {
+    if let Some(w) = &p.gpu_worker {
+        if let Some(g) = w.rx.try_iter().last() {
+            p.gpu = Some(g);
+        }
+        let _ =
+            w.tx.try_send(p.rows.iter().map(|r| (r.pid, r.ctime)).collect());
+    }
+}
+
 pub(super) fn procs_refresh(ui: &MainWindow) {
-    procs_totals(ui);
     // Fare liste üzerindeyken ya da onay beklerken liste dondurulur: seçilecek satır kaymasın.
     // Tarama da atlanır; sonraki taramada CPU deltası daha uzun aralıktan hesaplanır (doğru).
     if ui.global::<Procs>().get_hover() || PROCS.with(|p| p.borrow().ending.is_some()) {
+        // Üst şerit donmaz
+        PROCS.with_borrow_mut(gpu_exchange);
+        procs_totals(ui);
         return;
     }
     let ncpu = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
@@ -342,18 +365,12 @@ pub(super) fn procs_refresh(ui: &MainWindow) {
         let raw = scan(&mut p.buf);
         let sort = p.sort;
         p.rows = p.tracker.update(now_ms(), ncpu, raw, sort);
-        // GPU: bir önceki isteğin sonucu alınır, güncel liste gönderilir (thread meşgulse atlanır)
         let p = &mut *p;
-        if let Some(w) = &p.gpu_worker {
-            if let Some(g) = w.rx.try_iter().last() {
-                p.gpu = Some(g);
-            }
-            let _ =
-                w.tx.try_send(p.rows.iter().map(|r| (r.pid, r.ctime)).collect());
-        }
+        gpu_exchange(p);
         if let Some(g) = &p.gpu {
             for r in &mut p.rows {
-                r.gpu = g.procs.get(&(r.pid, r.ctime)).copied();
+                // Yeni süreç bir sonraki örneğe kadar boş görünür ("—" yalnız erişilemeyen)
+                r.gpu = g.procs.get(&(r.pid, r.ctime)).copied().unwrap_or(Some(0));
             }
         }
         // Seçili süreç öldüyse seçim düşer; yaşıyorsa CPU geçmişine eklenir
@@ -376,6 +393,7 @@ pub(super) fn procs_refresh(ui: &MainWindow) {
             }
         }
     });
+    procs_totals(ui);
     procs_render(ui);
 }
 

@@ -3,7 +3,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Lang, Keys } from "../lang.slint";
-import { IconButton } from "../components/controls.slint";
+import { IconButton, Chip } from "../components/controls.slint";
 import { Chart } from "../components/chart.slint";
 
 // count: 0 = grup altı satır, 1 = tek süreç, >1 = grup başlığı (ad ×N, toplam)
@@ -51,6 +51,7 @@ export global Procs {
     callback end(string, int); // ad, PID (0 = grubun hepsi); 1. tık onay ister, 2. tık sonlandırır
     callback cancel();
     callback close(); // ayrıntı panelini kapat
+    callback reveal(); // seçili sürecin exe'sini Gezgin'de göster
 }
 
 component Header inherits Rectangle {
@@ -326,6 +327,10 @@ export component ProcessesPage inherits HorizontalLayout {
             Text { text: Lang.t("CPU · son 2 dk", "CPU · last 2 min"); color: Theme.dim; font-size: Theme.font-caption; }
             Field { label: Lang.t("Başlangıç", "Started"); value: Procs.detail.started; }
             Field { label: Lang.t("Yol", "Path"); value: Procs.detail.path; wrap: true; }
+            if Procs.detail.path != "": HorizontalLayout {
+                alignment: start;
+                Chip { label: Lang.t("Dosya konumunu aç", "Open file location"); clicked => { Procs.reveal(); } }
+            }
             Field { label: Lang.t("Komut satırı", "Command line"); value: Procs.detail.cmd; wrap: true; }
             Rectangle { vertical-stretch: 1; }
             if Procs.detail-confirm: Text {

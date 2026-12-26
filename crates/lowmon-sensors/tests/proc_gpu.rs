@@ -18,7 +18,11 @@ fn cost_and_values() {
         let t = std::time::Instant::now();
         let got = gpu.sample(procs.iter().copied());
         println!("tur {round}: adaptörler {:?} %", got.totals);
-        let got = got.procs;
+        let got: std::collections::HashMap<_, _> = got
+            .procs
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v?)))
+            .collect();
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let mut top: Vec<_> = got.iter().filter(|(_, v)| **v > 0).collect();
         top.sort_by(|a, b| b.1.cmp(a.1));

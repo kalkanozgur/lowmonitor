@@ -207,6 +207,34 @@ pub fn proc_details(pid: u32) -> (Option<String>, Option<String>) {
     (path, cmd)
 }
 
+/// Exe'yi Gezgin'de seçili gösterir. Yol `QueryFullProcessImageNameW`'den gelir (Windows yolunda `"` olamaz).
+pub fn reveal(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    // Gezgin tam yoluyla: çalışma klasöründeki sahte bir `explorer.exe` çalışmasın
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let file: Vec<u16> = format!(r"{root}\explorer.exe")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let args: Vec<u16> = format!(r#"/select,"{path}""#)
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: info tam dolduruldu, dizgeler çağrı boyunca yaşar. Başarısızlık sessiz: pencere açılmaz.
+    unsafe {
+        let _ = ShellExecuteExW(&mut info);
+    }
+}
+
 /// Yükseltilmiş kopya: `lowmon-ui.exe --kill <pid> <ctime> …` (tek UAC). Aynı kontroller orada tekrar yapılır.
 /// Bloklar (UAC + çıkış beklenir): çağıran ayrı thread'de çalıştırır.
 pub fn kill_elevated(list: &[(u32, i64)]) -> i32 {
