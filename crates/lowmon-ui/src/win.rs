@@ -220,8 +220,16 @@ pub fn commit() -> Option<(u64, u64)> {
 /// Pil: (yüzde, güç mW; eksi = boşalıyor). Pil yoksa `None`; güç bilinmiyorsa 0.
 pub fn battery() -> Option<(u32, i32)> {
     use windows::Win32::System::Power::{
-        CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState,
+        CallNtPowerInformation, GetSystemPowerStatus, SYSTEM_BATTERY_STATE, SYSTEM_POWER_STATUS,
+        SystemBatteryState,
     };
+    // Yüzde Windows'unkiyle aynı olsun: MaxCapacity bazı pillerde fabrika kapasitesidir
+    let mut p = SYSTEM_POWER_STATUS::default();
+    // SAFETY: API yalnız verilen yapıyı doldurur.
+    unsafe { GetSystemPowerStatus(&mut p) }.ok()?;
+    if p.BatteryLifePercent > 100 {
+        return None; // 255 = bilinmiyor / pil yok
+    }
     let mut s = SYSTEM_BATTERY_STATE::default();
     // SAFETY: çıktı tamponu yapının kendisi, boyutu doğru; girdi yok.
     let st = unsafe {
@@ -233,13 +241,15 @@ pub fn battery() -> Option<(u32, i32)> {
             size_of::<SYSTEM_BATTERY_STATE>() as u32,
         )
     };
-    if st.is_err() || !s.BatteryPresent || s.MaxCapacity == 0 {
+    if st.is_err() || !s.BatteryPresent {
         return None;
     }
-    let pct = (u64::from(s.RemainingCapacity) * 100 / u64::from(s.MaxCapacity)).min(100);
     // 0x80000000 = bilinmiyor
     let mw = s.Rate as i32;
-    Some((pct as u32, if mw == i32::MIN { 0 } else { mw }))
+    Some((
+        u32::from(p.BatteryLifePercent),
+        if mw == i32::MIN { 0 } else { mw },
+    ))
 }
 
 /// Exe'yi Gezgin'de seçili gösterir. Yol `QueryFullProcessImageNameW`'den gelir (Windows yolunda `"` olamaz).

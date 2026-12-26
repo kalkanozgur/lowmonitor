@@ -29,6 +29,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ### Düzeltildi
 - `agy usage` zaman aşımında `agy`'nin başlattığı `language_server` geride kalmıyor
+- `agy` çıktıktan sonra başlattığı süreç çıktıyı açık tutarsa AI kotası okuması takılmıyor
+- Süreç ayrıntısında uzun yol "E:" sonrasında kırılmıyor; panel sığdığı için "Sonlandır" düğmesi kesilmiyor
 - Ayarlar'daki "Alt ajan ayrıntısı" kutusu hiçbir şeyi değiştirmiyordu; ADR-0068 Faz 2'ye kadar gizlendi (`[ai] bubble_agents` korunur)
 - Codex hook'ları PowerShell kabuğunda hiç çalışmıyordu (tırnaklı komut); hook'lar yeniden yazılır, Codex'te yeniden güven onayı gerekir
 - ChatGPT simgesi Codex etkinliğinde beyaz kalıyordu; artık çalışırken sarı yanıp söner, beklerken turuncu, bitince yeşil

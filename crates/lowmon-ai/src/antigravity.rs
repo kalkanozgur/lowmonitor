@@ -492,12 +492,13 @@ fn fetch_rpc(now: i64) -> Result<Vec<QuotaGroup>, String> {
 #[cfg(windows)]
 mod agy {
     use super::{QuotaGroup, parse_agy_usage};
+    use std::io::Read;
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
-    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
@@ -577,7 +578,6 @@ mod agy {
     fn run(command: &mut Command, timeout: Duration) -> Result<String, String> {
         let mut child = command
             .stdin(Stdio::null())
-            // shortcut: stdout süreç bitince okunur; çıktı ~300 B (boru tamponu 4 KB+), büyürse ayrı okuyucu thread
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
@@ -585,9 +585,22 @@ mod agy {
             .map_err(|e| format!("agy: {e}"))?;
         let job = Job::of(&child);
         let start = Instant::now();
-        loop {
+        // stdout ayrı thread'de okunur: agy'nin başlattığı süreç boruyu açık tutarsa okumanın sonu gelmez
+        let mut pipe = child.stdout.take().ok_or("agy: stdout yok")?;
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = mpsc::channel();
+        let sink = Arc::clone(&text);
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 1024];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                let mut all = sink.lock().unwrap_or_else(|e| e.into_inner());
+                all.extend_from_slice(&chunk[..n]);
+            }
+            let _ = done_tx.send(());
+        });
+        let status = loop {
             match child.try_wait() {
-                Ok(Some(_)) => break,
+                Ok(Some(status)) => break status,
                 Ok(None) if start.elapsed() < timeout => {
                     std::thread::sleep(Duration::from_millis(100))
                 }
@@ -600,12 +613,14 @@ mod agy {
                     return Err("agy usage: zaman aşımı".into());
                 }
             }
+        };
+        if !status.success() {
+            return Err(format!("agy usage: {status}"));
         }
-        let out = child.wait_with_output().map_err(|e| format!("agy: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("agy usage: {}", out.status));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        // agy çıktı: kalan çıktı en çok 1 s beklenir
+        let _ = done_rx.recv_timeout(Duration::from_secs(1));
+        let out = std::mem::take(&mut *text.lock().unwrap_or_else(|e| e.into_inner()));
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
     #[cfg(test)]
@@ -640,6 +655,29 @@ mod agy {
             let survived = marker.exists();
             let _ = std::fs::remove_dir_all(&dir);
             assert!(!survived, "torun süreç yaşadı");
+        }
+
+        /// agy çıkar ama başlattığı süreç stdout'u açık tutar: okuma onu beklememeli.
+        #[test]
+        fn open_pipe_of_a_grandchild_does_not_block() {
+            let dir = std::env::temp_dir().join(format!("lowmon-agy-pipe-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("child.cmd"), "@ping -n 10 127.0.0.1 >nul\r\n").unwrap();
+            std::fs::write(
+                dir.join("parent.cmd"),
+                "@echo quota\r\n@start /b cmd /c .\\child.cmd\r\n",
+            )
+            .unwrap();
+            let start = Instant::now();
+            let got = run(
+                Command::new("cmd")
+                    .args(["/c", r".\parent.cmd"])
+                    .current_dir(&dir),
+                Duration::from_secs(5),
+            );
+            let took = start.elapsed();
+            assert!(got.as_ref().is_ok_and(|o| o.contains("quota")), "{got:?}");
+            assert!(took < Duration::from_secs(5), "{took:?}");
         }
     }
 }

@@ -159,7 +159,8 @@ pub mod exit {
 pub fn fmt_battery(pct: u32, mw: i32) -> String {
     let w = mw as f32 / 1000.0;
     match mw {
-        0 => format!("{pct} %"),
+        // 0,05 W altı "0.0 W" görünürdü
+        -49..=49 => format!("{pct} %"),
         m if m < 0 => format!("{pct} % · −{:.1} W", -w),
         _ => format!("{pct} % · +{w:.1} W"),
     }
@@ -174,6 +175,7 @@ mod tests {
         assert_eq!(fmt_battery(80, -14_240), "80 % · −14.2 W");
         assert_eq!(fmt_battery(80, 30_000), "80 % · +30.0 W");
         assert_eq!(fmt_battery(100, 0), "100 %");
+        assert_eq!(fmt_battery(100, -30), "100 %");
     }
 
     #[test]
