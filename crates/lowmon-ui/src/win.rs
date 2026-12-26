@@ -3,7 +3,7 @@
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_APP,
+    FindWindowW, IsIconic, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_APP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -202,7 +202,11 @@ pub fn single_instance(page: Option<i32>) -> bool {
             return true;
         }
         if let Ok(h) = FindWindowW(None, w!("LowMonitor")) {
-            let _ = ShowWindow(h, SW_RESTORE);
+            // Yalnız simge durumundakine: tam ekran pencereyi küçültürdü. SW_SHOW da olmaz, sürecin ilk
+            // ShowWindow'u başlatanın istediği boyutu (tray: SW_SHOWNORMAL) uygular.
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
             let _ = SetForegroundWindow(h);
         }
         if let Some((_, _, name)) = PAGES.iter().find(|p| Some(p.1) == page)

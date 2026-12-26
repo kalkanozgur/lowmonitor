@@ -27,7 +27,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] Elle dene: göstergeye tık → Canlı, simgeye tık → Süreçler, şerit oynamıyor, pil doluyken `CPU … W`; boşta tray CPU'sunu ölç
+- [ ] ADR-0100 kurulu ve ekranda doğrulandı (18:45). Kalan: tam ekran pencerede tık küçültmüyor (paket hazır), boşta tray CPU'su
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
 - [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
