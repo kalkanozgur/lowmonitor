@@ -28,7 +28,7 @@ export struct ProcRow {
 export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, io: string, gpu: string, scale: string }
 
 // Üst şeritteki sistem toplamı
-export struct ProcTotal { label: string, value: string }
+export struct ProcTotal { label: string, value: string, extra: bool }
 
 export global Procs {
     in property <[ProcRow]> rows;
@@ -184,12 +184,17 @@ export component ProcessesPage inherits HorizontalLayout {
             HorizontalLayout {
                 padding: 8px;
                 padding-left: 16px;
-                spacing: 16px;
-                for t in Procs.totals: VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    Text { text: t.label; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
-                    Text { text: t.value; color: Theme.text; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+                spacing: 12px;
+                for t in Procs.totals: cell := HorizontalLayout {
+                    // Dar şeritte ek hücreler (kaydedilen bellek, pil) gizlenir
+                    property <bool> shown: !t.extra || root.list-width >= 800px;
+                    horizontal-stretch: self.shown ? 1 : 0;
+                    min-width: t.label == "CPU" ? 40px : 0px;
+                    if cell.shown: VerticalLayout {
+                        alignment: center;
+                        Text { text: t.label; color: Theme.dim; font-size: Theme.font-caption; overflow: elide; }
+                        Text { text: t.value; color: Theme.text; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+                    }
                 }
             }
         }

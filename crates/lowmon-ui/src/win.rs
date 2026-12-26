@@ -207,6 +207,41 @@ pub fn proc_details(pid: u32) -> (Option<String>, Option<String>) {
     (path, cmd)
 }
 
+/// Kaydedilen (commit) bellek: (kullanılan, sınır) bayt.
+pub fn commit() -> Option<(u64, u64)> {
+    use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
+    let mut i = PERFORMANCE_INFORMATION::default();
+    // SAFETY: yapı boyutuyla verilir, API yalnız onu doldurur.
+    unsafe { GetPerformanceInfo(&mut i, size_of::<PERFORMANCE_INFORMATION>() as u32) }.ok()?;
+    let page = i.PageSize as u64;
+    Some((i.CommitTotal as u64 * page, i.CommitLimit as u64 * page))
+}
+
+/// Pil: (yüzde, güç mW; eksi = boşalıyor). Pil yoksa `None`; güç bilinmiyorsa 0.
+pub fn battery() -> Option<(u32, i32)> {
+    use windows::Win32::System::Power::{
+        CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState,
+    };
+    let mut s = SYSTEM_BATTERY_STATE::default();
+    // SAFETY: çıktı tamponu yapının kendisi, boyutu doğru; girdi yok.
+    let st = unsafe {
+        CallNtPowerInformation(
+            SystemBatteryState,
+            None,
+            0,
+            Some((&raw mut s).cast()),
+            size_of::<SYSTEM_BATTERY_STATE>() as u32,
+        )
+    };
+    if st.is_err() || !s.BatteryPresent || s.MaxCapacity == 0 {
+        return None;
+    }
+    let pct = (u64::from(s.RemainingCapacity) * 100 / u64::from(s.MaxCapacity)).min(100);
+    // 0x80000000 = bilinmiyor
+    let mw = s.Rate as i32;
+    Some((pct as u32, if mw == i32::MIN { 0 } else { mw }))
+}
+
 /// Exe'yi Gezgin'de seçili gösterir. Yol `QueryFullProcessImageNameW`'den gelir (Windows yolunda `"` olamaz).
 pub fn reveal(path: &str) {
     if path.is_empty() {

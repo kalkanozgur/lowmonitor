@@ -297,6 +297,10 @@ fn procs_totals(ui: &MainWindow) {
     });
     let (_, ram_mb) = LAST_M.get();
     let gb = |mb: f32| format!("{:.1}", mb / 1024.0);
+    #[cfg(windows)]
+    let (commit, battery) = (win::commit(), win::battery());
+    #[cfg(not(windows))]
+    let (commit, battery) = (None::<(u64, u64)>, None::<(u32, i32)>);
     let val = |v: Option<String>| v.unwrap_or_else(|| "—".into());
     let mut out = vec![
         (
@@ -308,6 +312,13 @@ fn procs_totals(ui: &MainWindow) {
             val(sample.map(|s| format!("{} / {} GB", gb(s.ram * ram_mb as f32), gb(ram_mb as f32)))),
         ),
         (
+            tr("Kaydedilen", "Committed").to_string(),
+            val(commit.map(|(used, limit)| {
+                let mb = |b: u64| (b >> 20) as f32;
+                format!("{} / {} GB", gb(mb(used)), gb(mb(limit)))
+            })),
+        ),
+        (
             tr("Disk oku · yaz", "Disk read · write").to_string(),
             val(sample.map(|s| format!("{} · {}", rate(s.dr), rate(s.dw)))),
         ),
@@ -316,6 +327,13 @@ fn procs_totals(ui: &MainWindow) {
             val(sample.map(|s| format!("↓ {}  ↑ {}", rate(s.rx), rate(s.tx)))),
         ),
     ];
+    // Pilsiz makinede hücre yok
+    if let Some((pct, mw)) = battery {
+        out.push((
+            tr("Pil", "Battery").to_string(),
+            procs::fmt_battery(pct, mw),
+        ));
+    }
     PROCS.with_borrow(|p| {
         if let Some(g) = &p.gpu {
             let label = match g.totals.len() {
@@ -329,9 +347,11 @@ fn procs_totals(ui: &MainWindow) {
             out.push((label, value.collect::<Vec<_>>().join(" · ")));
         }
     });
+    let extra = [tr("Kaydedilen", "Committed"), tr("Pil", "Battery")];
     let totals: Vec<ProcTotal> = out
         .into_iter()
         .map(|(label, value)| ProcTotal {
+            extra: extra.contains(&label.as_str()),
             label: label.into(),
             value: value.into(),
         })
