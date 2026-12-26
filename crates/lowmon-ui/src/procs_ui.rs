@@ -34,6 +34,9 @@ pub(super) struct ProcUi {
     gpu_worker: Option<GpuWorker>,
     /// Son GPU örneği; `None` = henüz yok (ya da GPU okunamıyor).
     gpu: Option<GpuNow>,
+    /// Ağ kullanımı okuyucusu: yalnız sekme açıkken yaşar (ADR-0094).
+    pub(super) net_worker: Option<netuse::Worker>,
+    pub(super) net: netuse::Usage,
 }
 
 /// Bir GPU örneği: adaptör başına toplam % ve süreç başına 0.01 %.
@@ -111,6 +114,8 @@ impl Default for ProcUi {
             detail: ProcDetail::default(),
             gpu_worker: None,
             gpu: None,
+            net_worker: None,
+            net: Default::default(),
         }
     }
 }
@@ -264,7 +269,10 @@ pub(super) fn procs_sync(ui: &MainWindow) {
     let active = PROCS.with(|p| p.borrow().open) && !MINIMIZED.with(|m| m.get());
     let running = PROCS.with(|p| p.borrow().timer.running());
     if active && !running {
-        PROCS.with_borrow_mut(|p| p.gpu_worker = GpuWorker::start());
+        PROCS.with_borrow_mut(|p| {
+            p.gpu_worker = GpuWorker::start();
+            p.net_worker = netuse::Worker::start();
+        });
         procs_refresh(ui);
         let w = ui.as_weak();
         PROCS.with(|p| {
@@ -285,6 +293,7 @@ pub(super) fn procs_sync(ui: &MainWindow) {
             p.tracker.reset();
             p.gpu_worker = None;
             p.gpu = None;
+            p.net_worker = None;
         });
     }
 }
@@ -396,6 +405,9 @@ pub(super) fn procs_refresh(ui: &MainWindow) {
         p.rows = p.tracker.update(now_ms(), ncpu, raw, sort);
         let p = &mut *p;
         gpu_exchange(p);
+        if let Some(u) = p.net_worker.as_ref().and_then(netuse::Worker::latest) {
+            p.net = u;
+        }
         if let Some(g) = &p.gpu {
             for r in &mut p.rows {
                 // Yeni süreç bir sonraki örneğe kadar boş görünür ("—" yalnız erişilemeyen)
@@ -430,7 +442,18 @@ fn procs_render(ui: &MainWindow) {
     let g = ui.global::<Procs>();
     let (key, desc) = (g.get_sort_key(), g.get_sort_desc());
     PROCS.with_borrow(|p| {
-        let groups = procs::group(&p.rows, &p.filter, key, desc);
+        let groups = procs::group(&p.rows, &p.filter, key, desc, &p.net);
+        let max_net = groups
+            .iter()
+            .map(|g| g.net.0 + g.net.1)
+            .max()
+            .unwrap_or(0)
+            .max(1) as f32;
+        let fmt_net = |(rx, tx): (u64, u64)| match rx + tx {
+            0 => slint::SharedString::default(),
+            n => lowmon_core::fmt::size(n).into(),
+        };
+        let app_net = |name: &str| p.net.get(&name.to_lowercase()).copied().unwrap_or_default();
         // Çubuklar listedeki en büyük grup/sürece göre
         let max_cpu = groups.iter().map(|g| g.cpu).max().unwrap_or(0).max(1) as f32;
         let max_ws = groups.iter().map(|g| g.ws_mb).max().unwrap_or(0).max(1) as f32;
@@ -455,6 +478,18 @@ fn procs_render(ui: &MainWindow) {
             io_frac: r.io_kbps as f32 / max_io,
             gpu: procs::fmt_gpu(r.gpu.map(u32::from), sampled).into(),
             gpu_frac: f32::from(r.gpu.unwrap_or(0)) / max_gpu,
+            // Kayıt uygulama başına: grup altı satırlarda yinelenmez
+            net: if count == 0 {
+                Default::default()
+            } else {
+                fmt_net(app_net(&r.name))
+            },
+            net_frac: if count == 0 {
+                0.0
+            } else {
+                let (rx, tx) = app_net(&r.name);
+                (rx + tx) as f32 / max_net
+            },
             protected: procs::protected(r.pid, &r.name),
             selected: p.selected == Some((r.pid, r.ctime)),
             confirm: p
@@ -483,6 +518,8 @@ fn procs_render(ui: &MainWindow) {
                 io_frac: grp.io_kbps as f32 / max_io,
                 gpu: procs::fmt_gpu(grp.gpu, sampled).into(),
                 gpu_frac: grp.gpu.unwrap_or(0) as f32 / max_gpu,
+                net: fmt_net(grp.net),
+                net_frac: (grp.net.0 + grp.net.1) as f32 / max_net,
                 protected: !procs::group_endable(grp.name)
                     || grp.rows.iter().all(|r| procs::protected(r.pid, &r.name)),
                 confirm: p
@@ -518,6 +555,15 @@ fn procs_render(ui: &MainWindow) {
                 ws: format!("{} MB", r.ws_mb).into(),
                 io: procs::fmt_io(r.io_kbps).into(),
                 gpu: procs::fmt_gpu(r.gpu.map(u32::from), sampled).into(),
+                net: match app_net(&r.name) {
+                    (0, 0) => Default::default(),
+                    (rx, tx) => format!(
+                        "↓ {}  ↑ {}",
+                        lowmon_core::fmt::size(rx),
+                        lowmon_core::fmt::size(tx)
+                    )
+                    .into(),
+                },
                 scale: format!("{:.0} %", scale * 100.0).into(),
                 ..p.detail.clone()
             });

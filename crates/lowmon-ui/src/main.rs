@@ -13,6 +13,7 @@ mod chart;
 mod events;
 mod history;
 mod histview;
+mod netuse;
 mod procs;
 mod settings;
 mod uistate;

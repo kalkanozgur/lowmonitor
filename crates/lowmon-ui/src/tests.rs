@@ -492,6 +492,18 @@ fn processes_page_with_totals() {
     g.set_sort_key(5);
     g.invoke_sort_changed();
     h.draw("procs-1-gpu");
+    // Ağ sütunu (ADR-0094): test süreci en çok kullanan yapılır, ada göre eşlenir, başa gelir
+    let me = std::env::current_exe().unwrap();
+    let me = me.file_name().unwrap().to_string_lossy().to_lowercase();
+    PROCS.with_borrow_mut(|p| {
+        p.net_worker = None; // gerçek kayıt üzerine yazmasın
+        p.net = netuse::Usage::from([(me.clone(), (3_000_000_000, 5_000_000))]);
+    });
+    g.set_sort_key(6);
+    g.invoke_sort_changed();
+    h.draw("procs-1-net");
+    let top = g.get_rows().row_data(0).unwrap();
+    assert_eq!((top.name.to_lowercase(), top.net.as_str()), (me, "2.80 GB"));
     // Ayrıntı açık: sütunlar daralır, G/Ç ve GPU panelde
     let pid = PROCS.with_borrow(|p| p.rows.iter().max_by_key(|r| r.io_kbps).map(|r| r.pid));
     g.invoke_select(pid.unwrap() as i32);

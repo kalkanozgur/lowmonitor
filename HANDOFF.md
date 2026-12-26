@@ -8,6 +8,7 @@
 - 11:00: GPU uykusu (#171), pencere boyutu ve hücre ızgarası (#172) düzeltildi ve birleşti. Çalışan tray `target\ready-gpu` (main ile aynı tray).
 - 24 saatlik soak (`dev-2026-12-25-sayac`) sürüyor; 06:57 kapatmasıyla kesilir, açılışta devam eder. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 - 12:30: AI sekmesi hızlandırıldı, Geçmiş kart sırası, Canlı'da kota kartları (ADR-0093). `target\ready-gpu` arayüzü bu sürüm; ekranda onay bekliyor.
+- 13:00: Süreçler'de "Ağ 24 sa" sütunu (ADR-0094, Windows kaydından). Anlık hız istenirse ETW yalnız sekme açıkken (servis + UAC).
 - LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
 
 ## Açık sorun
@@ -19,13 +20,14 @@
 - Task Scheduler'da eski "LowMonitor soak" görevi kalmış olabilir (yönetici PowerShell ile bakılmalı)
 
 ## Açık sorular
-- Süreç başına ağ kullanımı ETW ister (yönetici): serviste yapılsın mı?
+- Süreç başına anlık ağ hızı (ETW, servis + UAC): toplam sütunu denendikten sonra istenecek mi?
 - Canlı sekmesinde ikinci GPU: telefon protokolü değişir (onay gerekir)
 - "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
 - `lowmon-ui` veriyi doğrudan servisten mi alsın (rafta, kullanıcı 2026-11-17)?
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
+- [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
 - [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
 - [ ] Gece değişikliklerini elle dene: sağ tık menüsü, sol tık ayarı, simgeler (başlık, görev çubuğu, kısayol), Süreçler sütunları ve toplamları, "Dosya konumunu aç", Geçmiş'te iki GPU

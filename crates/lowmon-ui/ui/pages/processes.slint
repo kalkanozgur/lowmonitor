@@ -20,12 +20,14 @@ export struct ProcRow {
     io-frac: float,
     gpu: string,
     gpu-frac: float,
+    net: string, // uygulamanın son 24 saatte indirme + gönderme toplamı (ADR-0094)
+    net-frac: float,
     protected: bool, // sonlandırılamaz
     selected: bool,
     confirm: bool, // ilk tık yapıldı, onay bekliyor
 }
 
-export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, io: string, gpu: string, scale: string }
+export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, io: string, gpu: string, net: string, scale: string }
 
 // Üst şeritteki sistem toplamı
 export struct ProcTotal { label: string, value: string, extra: bool }
@@ -40,7 +42,7 @@ export global Procs {
     in property <bool> confirm; // bir sonlandırma onay bekliyor
     in property <bool> detail-confirm; // ayrıntıdaki süreç için
     in property <bool> busy; // UAC bekleniyor
-    // Sıralama: 0 ad, 1 PID, 2 CPU, 3 bellek, 4 G/Ç, 5 GPU; desc = büyükten küçüğe
+    // Sıralama: 0 ad, 1 PID, 2 CPU, 3 bellek, 4 G/Ç, 5 GPU, 6 ağ; desc = büyükten küçüğe
     in-out property <int> sort-key: 2;
     in-out property <bool> sort-desc: true;
     in-out property <bool> hover; // fare listede → liste sabit
@@ -164,13 +166,14 @@ component RowActions inherits HorizontalLayout {
 
 export component ProcessesPage inherits HorizontalLayout {
     spacing: Theme.gap;
-    // Dar listede sütunlar sırayla gizlenir (PID → GPU → G/Ç); değerler ayrıntı panelinde kalır.
+    // Dar listede sütunlar sırayla gizlenir (PID → GPU → G/Ç → ağ); değerler ayrıntı panelinde kalır.
     // Genişlik pencereden gelir: sayfanın kendi genişliğine bağlamak yerleşim döngüsü olur.
     in property <length> room;
     property <length> list-width: self.room - (Procs.has-detail ? 300px + Theme.gap : 0px);
-    property <bool> show-pid: list-width >= 730px;
-    property <bool> show-gpu: list-width >= 660px;
-    property <bool> show-io: list-width >= 600px;
+    property <bool> show-pid: list-width >= 810px;
+    property <bool> show-gpu: list-width >= 740px;
+    property <bool> show-io: list-width >= 670px;
+    property <bool> show-net: list-width >= 580px;
     VerticalLayout {
         spacing: 8px;
         horizontal-stretch: 1;
@@ -230,6 +233,7 @@ export component ProcessesPage inherits HorizontalLayout {
                     Header { label: Lang.t("Bellek", "Memory"); key: 3; width: 80px; }
                     if root.show-io: Header { label: Lang.t("G/Ç", "I/O"); key: 4; width: 80px; }
                     if root.show-gpu: Header { label: "GPU"; key: 5; width: 56px; }
+                    if root.show-net: Header { label: Lang.t("Ağ 24 sa", "Net 24 h"); key: 6; width: 72px; }
                     Rectangle { width: 148px; }
                 }
                 Rectangle { height: 1px; background: Theme.stroke; }
@@ -289,6 +293,7 @@ export component ProcessesPage inherits HorizontalLayout {
                                     Meter { text: p.ws; frac: p.ws-frac; bar: Theme.series1; width: 80px; }
                                     if root.show-io: Meter { text: p.io; frac: p.io-frac; bar: Theme.p3; width: 80px; }
                                     if root.show-gpu: Meter { text: p.gpu; frac: p.gpu-frac; bar: Theme.p0; width: 56px; }
+                                    if root.show-net: Meter { text: p.net; frac: p.net-frac; bar: Theme.p2; width: 72px; }
                                     RowActions { p: p; shown: row-ta.has-hover; }
                                 }
                             }
@@ -329,6 +334,7 @@ export component ProcessesPage inherits HorizontalLayout {
                 Field { label: Lang.t("Disk G/Ç", "Disk I/O"); value: Procs.detail.io; }
                 Field { label: "GPU"; value: Procs.detail.gpu; }
             }
+            Field { label: Lang.t("Ağ · son 24 sa (uygulama)", "Network · last 24 h (app)"); value: Procs.detail.net; }
             Chart { slot: 10; height: 72px; scale: Procs.detail.scale; }
             Text { text: Lang.t("CPU · son 2 dk", "CPU · last 2 min"); color: Theme.dim; font-size: Theme.font-caption; }
             Field { label: Lang.t("Başlangıç", "Started"); value: Procs.detail.started; }
