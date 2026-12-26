@@ -1,4 +1,4 @@
-//! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun + çekirdek çubukları ve akıllı yuva (ADR-0097, 0098).
+//! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun + çekirdek çubukları (ADR-0097–0099).
 //! CPU %, MEM %, ağ ↑↓ pipe `Sample`'ından (`Live`); GPU % / °C, CPU °C, disk % / °C `lowmon-sensors`'tan.
 //! Sensörler ayrı iş parçacığında, blok açıkken ya da deck sensör abonesi varken, 2 s'de bir okunur (PDH açılışı ~0,3 s,
 //! disk sorgusu 5–35 ms bekletir); sonuç `READING`'e yazılır, çizim UI thread'inde.
@@ -7,7 +7,7 @@ mod smart;
 use crate::{Live, ai};
 use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
-use lowmon_taskbar::{Grid, Line, SYS_SLOTS, SmartSlot, Sys, SysCell};
+use lowmon_taskbar::{Grid, Line, SYS_SLOTS, Sys, SysCell};
 use smart::{GpuPick, Smart, pct_steps, rgb, tone};
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -247,7 +247,7 @@ pub fn render() {
 }
 
 /// Izgara içeriği. `live` yok (servis kapalı) ya da sensör yok → o hücre `—`, gri.
-/// `st`: ton histerezisi ve akıllı yuva; `dgpu`: hibritte GPU hücresi ayrık kartı mı gösteriyor
+/// `st`: ton histerezisi; `dgpu`: hibritte GPU hücresi ayrık kartı mı gösteriyor
 /// (None = hibrit değil).
 pub fn grid(
     live: Option<&Live>,
@@ -266,7 +266,7 @@ pub fn grid(
     let (gpu_label, gpu) = match dgpu {
         None => ("GPU", r.gpu_pct),
         Some(true) => ("dG", r.gpu_pct),
-        Some(false) => ("iG", r.gpu2_pct),
+        Some(false) => ("GPU", r.gpu2_pct),
     };
     let gpu = gpu.map(|v| v as i32);
     let disk = r.disk_pct.map(|v| v as i32);
@@ -312,13 +312,10 @@ pub fn grid(
         SysCell::Gpu => cell(k, gpu_label, gpu, "%", pct_st),
         // Hibritte sıcaklık hep ayrık kartın; kullanımı var ama sıcaklığı yoksa kart uyuyor
         SysCell::GpuC if dgpu.is_some() && r.gpu_c.is_none() && r.gpu_pct == Some(0) => Line {
-            text: format!("dG: {}", crate::tr("uyku", "sleep")),
+            text: format!("GPU: {}", crate::tr("uyku", "sleep")),
             rgb: rgb(0, light),
         },
-        SysCell::GpuC => {
-            let label = if dgpu.is_some() { "dG" } else { "GPU" };
-            cell(k, label, r.gpu_c, "°C", temp_st)
-        }
+        SysCell::GpuC => cell(k, "GPU", r.gpu_c, "°C", temp_st),
         SysCell::Mem => cell(k, "MEM", mem, "%", mem_st),
         SysCell::Disk => cell(k, "DISK", disk, "%", pct_st),
         SysCell::DiskC => cell(k, "HDD", r.disk_c, "°C", disk_st),
@@ -345,16 +342,11 @@ pub fn grid(
             (level, rgb(tone(i32::from(v / 2), pct_st), light))
         })
         .collect();
-    let slot = (shown && c.smart != SmartSlot::Off)
-        .then(|| st.slot(live.map(|l| l.seq), [cpu, gpu, mem, disk], c, light))
-        .flatten()
-        .or_else(|| (shown && c.smart == SmartSlot::Fixed).then(|| [blank(), blank()]));
     Grid {
         rows,
         right: false,
         icon: None,
         bars,
-        slot,
     }
 }
 
@@ -497,13 +489,13 @@ mod tests {
             gpu2_pct: Some(12),
             ..r
         };
-        assert_eq!(gpu(false, &asleep)[0], "iG: 12 %");
+        assert_eq!(gpu(false, &asleep)[0], "GPU: 12 %");
         assert!(
-            gpu(false, &asleep)[1].starts_with("dG: ") && !gpu(false, &asleep)[1].contains('°')
+            gpu(false, &asleep)[1].starts_with("GPU: ") && !gpu(false, &asleep)[1].contains('°')
         );
         assert_eq!(
             gpu(true, &r),
-            ["dG: 0 %".to_owned(), "dG: 92 °C".to_owned()]
+            ["dG: 0 %".to_owned(), "GPU: 92 °C".to_owned()]
         );
     }
 }

@@ -325,6 +325,31 @@ struct Seen {
     last: Vec<(usize, u32, i64)>,
 }
 
+/// Yalnız ikinci adaptör (hibritte tümleşik), Canlı grafiği için; ana adaptör açılmaz, uyandırılmaz.
+pub struct SecondGpu(Gpu);
+
+impl SecondGpu {
+    pub fn open() -> Option<Self> {
+        let all = adapters();
+        let types: Vec<u32> = all.iter().map(|&(_, t)| t).collect();
+        let second = pick_adapter(&types).and_then(|f| second_adapter(&types, f));
+        let mut out = None;
+        for (i, (a, kind)) in all.into_iter().enumerate() {
+            if Some(i) == second {
+                out = Some(Self(Gpu::new(a, kind)));
+            } else {
+                close(a);
+            }
+        }
+        out
+    }
+
+    /// Son okumadan bu yana kullanım %; ilk okuma 0.
+    pub fn read(&mut self) -> Option<u32> {
+        self.0.busy()
+    }
+}
+
 /// Bir örnek: kullanım süreçte 0,01 % biriminde, toplamda %.
 pub struct GpuSample {
     /// Adaptör başına en yoğun motor; sıra `Reading::gpu_pct`, `gpu2_pct` ile aynı.

@@ -82,14 +82,39 @@ pub(super) fn live_filled() {
             let t = |a: lowmon_sensors::log::Agg| a.avg.map(|v| v.round() as i16);
             (s.cpu_c, s.gpu_c, s.disk_c) = (t(r.cpu), t(r.gpu_c), t(r.disk));
             s.gpu_pct = r.gpu_pct.avg.map(|v| v.round() as u8);
+            s.gpu2_pct = r.gpu2_pct.avg.map(|v| v.round() as u8);
         }
     }
     HIST.with(|h| h.borrow_mut().0.merge(v));
 }
 
+/// İkinci adaptörün kullanımı; tray gibi ≈ 4 s'de bir sorgulanır (~2 ms), arada son değer kalır.
+#[cfg(windows)]
+fn second_gpu(now_s: u64) -> Option<u8> {
+    use lowmon_sensors::SecondGpu;
+    const EVERY_S: u64 = 4;
+    thread_local! {
+        static GPU2: std::cell::RefCell<Option<SecondGpu>> = std::cell::RefCell::new(SecondGpu::open());
+        static LAST: std::cell::Cell<(u64, Option<u8>)> = const { std::cell::Cell::new((0, None)) };
+    }
+    let (at, last) = LAST.get();
+    if now_s.abs_diff(at) < EVERY_S {
+        return last;
+    }
+    let v = GPU2.with_borrow_mut(|g| g.as_mut()?.read().map(|v| v.min(100) as u8));
+    LAST.set((now_s, v));
+    v
+}
+
+#[cfg(not(windows))]
+fn second_gpu(_: u64) -> Option<u8> {
+    None
+}
+
 /// Örneği geçmişe ekler, Canlı görünürse 5 grafiği günceller (Metrics başına bir kez, ≈ 1 Hz).
 pub(super) fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
     let sens = LAST_SENS.get().unwrap_or_default();
+    let gpu2_pct = second_gpu(now_s);
     HIST.with_borrow_mut(|(h, _)| {
         h.push(Sample {
             ts_s: now_s,
@@ -102,6 +127,7 @@ pub(super) fn graphs(ui: &MainWindow, m: &Metrics, now_s: u64) {
             cpu_c: sens.cpu_c,
             gpu_pct: sens.gpu_pct,
             gpu_c: sens.gpu_c,
+            gpu2_pct,
             disk_c: sens.disk_c,
         })
     });
@@ -118,10 +144,17 @@ pub(super) fn live_lines(now_s: u64) {
         let (disk, net) = live_scales(h);
         type F = fn(&Sample, f32) -> Option<f32>;
         // (yuva, seri rengi, dolgu, değer); `f32` = yuvanın ölçeği. Renk 2 = sıcaklık, ekseni 0..100 °C
-        let lines: [(usize, usize, bool, F, f32); 10] = [
+        let lines: [(usize, usize, bool, F, f32); 11] = [
             (0, 0, true, |s, _| Some(s.cpu as f32 / 10_000.0), 1.0),
             (0, 2, false, |s, _| s.cpu_c.map(|t| t as f32 / 100.0), 1.0),
             (1, 0, true, |s, _| s.gpu_pct.map(|p| p as f32 / 100.0), 1.0),
+            (
+                1,
+                1,
+                false,
+                |s, _| s.gpu2_pct.map(|p| p as f32 / 100.0),
+                1.0,
+            ),
             (1, 2, false, |s, _| s.gpu_c.map(|t| t as f32 / 100.0), 1.0),
             (2, 0, true, |s, _| Some(s.ram), 1.0),
             (3, 0, true, |s, k| Some(s.dr as f32 / k), disk),
@@ -171,6 +204,12 @@ pub(super) fn live_cards(ui: &MainWindow, offset: i64) {
     let pct = |v: f32| format!("{:.0} %", v * 100.0);
     let c = |t: Option<i16>| t.map(|t| format!("{t} °C")).unwrap_or_default();
     let gb = |mb: f32| format!("{:.1}", mb / 1024.0);
+    // İkinci kart yoksa alt satır da yok: aynı değer iki kez yazılmaz
+    let two = s.is_some_and(|s| s.gpu2_pct.is_some());
+    let gpu_line = |name: &str, p: Option<u8>| match p.filter(|_| two) {
+        Some(p) => format!("{name} {p} %"),
+        None => String::new(),
+    };
     let card = |label: &str, value: String| MetricData {
         label: label.into(),
         value: value.into(),
@@ -191,9 +230,15 @@ pub(super) fn live_cards(ui: &MainWindow, offset: i64) {
             },
             MetricData {
                 temp: c(s.gpu_c).into(),
+                l0: gpu_line(gpu_names().0, s.gpu_pct).into(),
+                l1: gpu_line(gpu_names().1, s.gpu2_pct).into(),
+                // İki kartta çalışan olan; `Option` sırasında None en küçük
                 ..card(
                     "GPU",
-                    s.gpu_pct.map(|p| format!("{p} %")).unwrap_or_default(),
+                    s.gpu_pct
+                        .max(s.gpu2_pct)
+                        .map(|p| format!("{p} %"))
+                        .unwrap_or_default(),
                 )
             },
             MetricData {

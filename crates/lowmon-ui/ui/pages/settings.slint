@@ -24,7 +24,7 @@ export struct SettingsForm {
     monitor: int, font-pt: string,
     ai-on: bool, ai-mon: int, bubble: bool, bubble-verbose: bool, bubble-agents: int, bubble-transparency: string,
     ag-gemini: bool, ag-claude-gpt: bool, rotate-sec: string,
-    sys-on: bool, sys-mon: int, cpu-temp: bool, sys-cores: bool, sys-smart: int,
+    sys-on: bool, sys-mon: int, cpu-temp: bool, sys-cores: bool,
     warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
     bind: string, port: string,
 }
@@ -347,11 +347,6 @@ export component SettingsPage inherits Rectangle {
                             title: Lang.t("Çekirdek çubukları", "Core bars");
                             sub: Lang.t("Göstergenin en solunda her çekirdeğin yükü (en yoğundan)", "Load of each core at the far left of the meter (busiest first)");
                             Toggle { checked: root.st.sys-cores; toggled => { root.st.sys-cores = !root.st.sys-cores; } }
-                        }
-                        Row {
-                            title: Lang.t("Akıllı yuva", "Smart slot");
-                            sub: Lang.t("Izgaranın solunda o an yükselen göstergeyi yazar", "Names what is rising, left of the grid");
-                            ComboBox { width: 160px; model: [Lang.t("sabit genişlik", "fixed width"), Lang.t("boşta daralır", "shrinks when idle"), Lang.t("kapalı", "off")]; current-index <=> root.st.sys-smart; }
                         }
                         Row {
                             title: Lang.t("Hücre yerleşimi", "Cell layout");

@@ -209,7 +209,7 @@ fn ai_skeleton_and_live_limits() {
 const HIST_TITLE: (f32, f32) = (250.0, 200.0);
 
 const TASKBAR_CAT: i32 = 1;
-const GRID: (f32, f32) = (480.0, 1066.0);
+const GRID: (f32, f32) = (480.0, 1002.0);
 
 /// Bir grafikte gezerken tüm kartların kutucuğunda o anın değeri, sıcaklıklı kartta sıcaklık da yazar.
 #[cfg(windows)]
@@ -236,6 +236,7 @@ fn shared_cursor_tips() {
             cpu_c: Some(wave(i, 60.0, 8.0) as i16),
             gpu_pct: Some(20),
             gpu_c: Some(48),
+            gpu2_pct: Some(wave(i, 35.0, 10.0) as u8),
             disk_c: Some(41),
         }))
     });
@@ -253,6 +254,10 @@ fn shared_cursor_tips() {
         }
     };
     check(ui.global::<Live>().get_cards());
+    // İki GPU: ikisi de kutucukta, büyük değer çalışan kartın
+    let gpu = ui.global::<Live>().get_cards().row_data(1).unwrap();
+    assert!(gpu.l0.ends_with(" 20 %") && !gpu.l1.is_empty(), "{gpu:?}");
+    assert!(gpu.l1.ends_with(gpu.value.as_str()), "{gpu:?}");
 
     let v = histview::View {
         from_ms: now - 500 * 60_000,

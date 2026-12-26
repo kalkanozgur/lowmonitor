@@ -3,7 +3,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
-- Taskbar göstergesinin en solunda çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı gösterir (`iG` / `dG`, ayrık uyuyorsa `uyku`); isteğe bağlı akıllı yuva yükselen göstergeyi yazar (varsayılan kapalı) (Ayarlar ▸ Taskbar göstergeleri, ADR-0097, 0098). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
+- Taskbar göstergesinin en solunda çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı gösterir (tümleşik `GPU`, ayrık `dG`; sıcaklık ayrığın, uyuyorsa `uyku`) (Ayarlar ▸ Taskbar göstergeleri, ADR-0097–0099). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
 - Süreçler'de süreç başına anlık ağ hızı (servis gerekir, yalnız sekme açıkken dinler) ve başlangıçtan beri yazılan / okunan toplam G/Ç (ADR-0095)
 - Süreçler'de uygulama başına son 24 saatin ağ kullanımı (Windows kaydından, yönetici gerekmez) (ADR-0094)
 - Görev çubuğunda disk kullanımı hücresi (`DISK: 12 %`, en meşgul diskin aktif süresi) disk sıcaklığının yerini alır; sıcaklık Ayarlar ▸ Hücre yerleşimi'ndeki yedek yuvadan ızgaraya sürüklenebilir (ADR-0085). Hücre aç / kapa değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
@@ -17,7 +17,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Süreç ayrıntısında "Dosya konumunu aç"
 - Süreçler üst şeridinde kaydedilen (commit) bellek ve dizüstünde pil yüzdesi + güç (W)
 - Süreçler'de süreç başına G/Ç ve GPU sütunları, üstte CPU / bellek / disk / ağ / GPU toplamları (ADR-0089)
-- Geçmiş'te hibrit sistemlerin ayrık ve tümleşik GPU kullanımı ayrı çizgiler (ADR-0089)
+- Geçmiş'te ve Canlı'da hibrit sistemlerin ayrık ve tümleşik GPU kullanımı ayrı çizgiler (ADR-0089, 0099)
 - Geçmiş kartları başlığından sürüklenerek sıralanır (ADR-0093)
 - Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 

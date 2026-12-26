@@ -112,10 +112,6 @@ fn main() {
                 right: false,
                 icon: None,
                 bars: (0..16u8).rev().map(|v| (v * 2 / 3, 0xFFFFFF)).collect(),
-                slot: Some(["DISK ↑ 64 %", "rustc 41 %"].map(|t| Line {
-                    text: t.to_string(),
-                    rgb: 0xFFE14D,
-                })),
             },
         );
         bar.show(1, Grid::lines(lines(0)));

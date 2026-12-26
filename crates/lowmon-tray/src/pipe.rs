@@ -17,8 +17,6 @@ pub(super) struct Live {
     /// Çekirdek yükleri büyükten küçüğe, 0.5 % birimi; yalnız ilk `core_n` dolu
     pub(super) cores: [u8; CORES],
     pub(super) core_n: u8,
-    /// Örnek sayacı: akıllı yuva yalnız yeni örnekte ilerler
-    pub(super) seq: u32,
 }
 
 /// Olayı aktif listeye uygular; balon gösterilecekse metnini döner (sessizlik çağıranda).
@@ -127,7 +125,6 @@ pub(super) fn session(f: &mut File) -> io::Result<()> {
     )?;
     let mut cpu = Vec::with_capacity(3);
     let mut cores = Vec::with_capacity(3);
-    let mut seq = 0u32;
     loop {
         match proto::read::<ServerMsg>(f)? {
             ServerMsg::Sample(s) => {
@@ -135,8 +132,6 @@ pub(super) fn session(f: &mut File) -> io::Result<()> {
                 live.cpu = smooth_cpu(&mut cpu, live.cpu);
                 let (sorted, n) = sorted_cores(&s.cpu_core);
                 (live.cores, live.core_n) = (smooth_cores(&mut cores, sorted), n);
-                seq = seq.wrapping_add(1);
-                live.seq = seq;
                 post(Some(live));
             }
             ServerMsg::Alarms(a) => {

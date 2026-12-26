@@ -391,10 +391,7 @@ impl Bar {
                         None => {
                             // Metin ya da yükseklik değişti: eski resimler (ve eski `cols`) geçersiz
                             b.cache.retain(|(g, i)| {
-                                g.rows == grid.rows
-                                    && g.bars == grid.bars
-                                    && g.slot == grid.slot
-                                    && i.h == dock.ch
+                                g.rows == grid.rows && g.bars == grid.bars && i.h == dock.ch
                             });
                             if b.cache.len() >= CACHE_MAX {
                                 b.cache.remove(0);
