@@ -5,7 +5,7 @@
 ## Durum
 - `main`'de v1.7.0'dan sonraki her şey `CHANGELOG.md` > Unreleased'de; sürüm çıkarılmadı (tag kullanıcıda).
 - 2026-12-26 gece: sade tray menüsü, sol tık ayarı, yeni simgeler, Süreçler'de G/Ç + GPU + toplamlar, Geçmiş'te iki GPU, performans ve bellek iyileştirmeleri (#160–#169). Elle denenmedi.
-- Denemeye hazır release derlemesi: `target\ready-1226\release` (05:10, `main` e2847da).
+- 11:00: GPU uykusu (#171), pencere boyutu ve hücre ızgarası (#172, otomatik merge) düzeltildi. Güncel release derlemesi **yok**: evde `main`'den derlenecek. Çalışan tray `target\ready-gpu` (yalnız #171).
 - 24 saatlik soak (`dev-2026-12-25-sayac`) sürüyor; 06:57 kapatmasıyla kesilir, açılışta devam eder. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 - LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
 
@@ -38,7 +38,7 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
 
 ## Sıradaki 3 adım
-1. Gece değişikliklerini elle dene; sorun varsa düzelt
+1. Evde: #172 birleşti mi bak, `main`'den release derle, tray'i yeniden başlat; ızgara, pencere boyutu ve gece değişikliklerini elle dene
 2. Onayla v1.8.0 (CHANGELOG başlığı + Run workflow), kur
 3. Kurulumdan sonra ilk iş: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür)
 
