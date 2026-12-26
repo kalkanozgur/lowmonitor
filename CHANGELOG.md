@@ -40,6 +40,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- Tepsi simgesine ya da göstergeye tık, tam ekran açık arayüz penceresini küçültmüyor
 - Tray, uyuyan ayrık GPU'yu 2 saniyede bir uyandırmıyor; uyurken kullanım %0, sıcaklık boş (ADR-0091)
 - Arayüz penceresi (başlık çubuğu, görev çubuğu, Alt+Tab) genel exe simgesi yerine LowMonitor simgesini gösteriyor
 - `agy usage` zaman aşımında `agy`'nin başlattığı `language_server` geride kalmıyor

@@ -7,6 +7,6 @@ Bu repoda çalışmaya başlamadan önce sırayla oku:
 
 Kurallar:
 - Eksik bilgi varsa varsayma, sor.
-- Oturum sonunda (veya bağlam dolmadan) `HANDOFF.md`'yi güncelle ve `docs/devlog/YYYY-MM.md`'ye ekle.
+- Oturum sonunda (veya bağlam dolmadan) `HANDOFF.md`'yi güncelle ve `docs/devlog/YYYY-MM-DD.md`'ye ekle.
 - "Dokunma" listesindeki dosyaları değiştirme.
 - main'e doğrudan push yok: dal → PR → squash merge (ADR-0021).
