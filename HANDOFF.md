@@ -11,7 +11,7 @@
 
 ## Açık sorun
 - Servis belleği hedefin üstünde (soak 8,9 sa: private ort. 3,8 / en çok 5,0 MB, hedef <3 MB); #169 ~0,66 MB düşürmeli, gerçek serviste ölçülmedi
-- Ayrık GPU: tray uyandırıyordu (kapalı %0, açık %38). Düzeltme `fix/dgpu-sleep` dalında (ADR-0091); etkisi ölçülmedi, PR açılmadı.
+- Ayrık GPU: tray uyandırıyordu (kapalı %0, açık %38). Düzeltildi (ADR-0091): %0,7. GPU yük altında gösterilen değer elle denenmedi.
 - ADR-0068 Faz 2 yok; "Alt ajan ayrıntısı" ayarı gizli (`[ai] bubble_agents` korunur)
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
 - CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`)
