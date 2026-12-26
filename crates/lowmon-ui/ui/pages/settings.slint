@@ -86,16 +86,18 @@ component Group inherits Text {
     font-weight: 600;
 }
 
-// Sistem ızgarası önizlemesi (ADR-0083): sürükle-bırak ya da tıkla-tıkla iki hücrenin yerini değiştirir.
-// Yuva = sütun*2 + satır; `order[yuva]` = hücre (SYS_CELLS sırası). 8. yuva yedek: görev çubuğunda görünmez.
+// Sistem ızgarası (ADR-0083): hücreye tıkla = aç / kapat, sürükle = yer değiştir (ızgaraya sürüklenen kapalı
+// hücre açılır). Yuva = sütun*2 + satır; `order[yuva]` = hücre (SYS_CELLS sırası). 8. yuva yedek: çubukta yok.
 component CellGrid inherits Rectangle {
     in property <[int]> order;
     in property <[string]> names;
     in property <[bool]> shown;
+    in property <bool> live; // tray çalışıyor ve gösterge açık: aç / kapat komutu gider
     callback swap(int, int);
-    property <int> picked: -1;
+    callback toggle(int);
     property <int> from: -1;
     property <int> over: -1;
+    property <int> enable: -1; // sürükleme sonrası açılacak hücre
     property <length> tw: 112px;
     property <length> th: 40px;
     property <length> sp: 8px;
@@ -110,28 +112,39 @@ component CellGrid inherits Rectangle {
         y: root.th + root.sp;
         width: root.tw;
         height: root.th;
-        text: Lang.t("↑ yedek (gizli)", "↑ spare (hidden)");
+        text: Lang.t("↑ yedek: sürükle", "↑ spare: drag it");
         color: Theme.disabled;
         font-size: Theme.font-caption;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    for cell[slot] in root.order: Rectangle {
+    for cell[slot] in root.order: tile := Rectangle {
+        property <bool> on: slot < 8 && !(root.shown.length > cell && !root.shown[cell]);
         x: floor(slot / 2) * (root.tw + root.sp);
         y: mod(slot, 2) * (root.th + root.sp);
         width: root.tw;
         height: root.th;
         border-radius: Theme.radius-small;
-        background: ta.has-hover ? Theme.surface-hover : Theme.surface;
-        border-width: root.picked == slot || root.from == slot || root.over == slot ? 2px : 1px;
-        border-color: root.picked == slot || root.from == slot || root.over == slot ? Theme.accent : Theme.stroke;
-        Text {
-            text: root.names[cell];
-            color: root.shown.length > cell && !root.shown[cell] ? Theme.disabled : Theme.text;
-            font-size: Theme.font-caption;
+        background: ta.has-hover ? Theme.surface-hover : self.on ? Theme.surface : transparent;
+        border-width: root.from == slot || root.over == slot ? 2px : 1px;
+        border-color: root.from == slot || root.over == slot || self.on ? Theme.accent : Theme.stroke;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.names[cell];
+                color: tile.on ? Theme.text : Theme.disabled;
+                font-size: Theme.font-caption;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: tile.on ? Lang.t("● açık", "● on") : slot == 8 ? Lang.t("yedek", "spare") : Lang.t("○ kapalı", "○ off");
+                color: tile.on ? Theme.accent : Theme.disabled;
+                font-size: Theme.font-caption;
+                horizontal-alignment: center;
+            }
         }
         ta := TouchArea {
-            mouse-cursor: grab;
+            mouse-cursor: pointer;
             moved => {
                 root.from = slot;
                 root.over = root.slot-at(parent.x + self.mouse-x, parent.y + self.mouse-y);
@@ -142,15 +155,14 @@ component CellGrid inherits Rectangle {
                 root.over = -1;
                 let to = root.slot-at(parent.x + self.mouse-x, parent.y + self.mouse-y);
                 if (to < 0) { return; }
-                if (to != slot) {
-                    root.picked = -1;
-                    root.swap(slot, to);
-                } else if (root.picked < 0) {
-                    root.picked = slot;
-                } else {
-                    if (root.picked != slot) { root.swap(root.picked, slot); }
-                    root.picked = -1;
+                if (to == slot) {
+                    if (slot < 8 && root.live) { root.toggle(cell); }
+                    return;
                 }
+                root.enable = to < 8 && root.live && root.shown.length > cell && !root.shown[cell] ? cell : -1;
+                // önce sıra yazılır (eşzamanlı), sonra komut: ikisi aynı dosyayı değiştirir
+                root.swap(slot, to);
+                if (root.enable >= 0) { root.toggle(root.enable); }
             }
         }
     }
@@ -333,7 +345,7 @@ export component SettingsPage inherits Rectangle {
                         }
                         Row {
                             title: Lang.t("Hücre yerleşimi", "Cell layout");
-                            sub: Lang.t("Sürükleyip bırakın ya da iki hücreye tıklayın; hemen uygulanır", "Drag and drop, or click two cells; applied at once");
+                            sub: Lang.t("Tıkla: aç / kapat · sürükle: yerini değiştir; hemen uygulanır", "Click: on / off · drag: move; applied at once");
                             Button { text: Lang.t("Varsayılan", "Default"); clicked => { root.sys-reset(); } }
                         }
                         HorizontalLayout {
@@ -343,7 +355,9 @@ export component SettingsPage inherits Rectangle {
                                 order: root.sys-order;
                                 names: ["CPU %", "CPU °C", "GPU %", "GPU °C", "MEM %", "DISK %", "↑", "↓", "HDD °C"];
                                 shown: root.tray.cells;
+                                live: root.on && root.st.sys-on;
                                 swap(a, b) => { root.sys-swap(a, b); }
+                                toggle(c) => { root.cmd(60 + c); }
                             }
                         }
                         // SYS_CELLS sırası; tray yazar ve göstergeyi yeniden kurar (cmd 60 + i)

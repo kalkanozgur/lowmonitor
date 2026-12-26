@@ -40,6 +40,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex hook'ları PowerShell kabuğunda hiç çalışmıyordu (tırnaklı komut); hook'lar yeniden yazılır, Codex'te yeniden güven onayı gerekir
 - ChatGPT simgesi Codex etkinliğinde beyaz kalıyordu; artık çalışırken sarı yanıp söner, beklerken turuncu, bitince yeşil
 - Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
+- Büyük monitörde açık kalan arayüz penceresi küçük ekranda ekrandan büyük açılmıyor; sığmıyorsa varsayılan boyutta ortalanır
+- Hücre yerleşimi: hücreye tıklamak açar / kapatır, ızgaraya sürüklenen kapalı hücre açılır (kapalı hücreler gri kalıyordu; ADR-0092)
 ### Değişti
 - Taskbar AI satırları kısaldı: `S %8 · 4s16dk` yerine `%8 · 4s` (ADR-0079)
 - Claude Code'un alt ajan / konsey olarak çalıştırdığı `agy` bitince yeşil "Bitti" balonu kalmaz; hata balonu kalır (ADR-0078)

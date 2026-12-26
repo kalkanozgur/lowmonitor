@@ -39,18 +39,21 @@ impl Headless {
     }
 
     fn draw(&self, name: &str) {
-        let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(Self::W, Self::H);
+        use slint::platform::WindowAdapter;
+        let size = self.0.size();
+        let (w, h) = (size.width, size.height);
+        let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
         // Yerleşim → grafik boyutu → yeniden çizim: birkaç tur
         for _ in 0..4 {
             std::thread::sleep(std::time::Duration::from_millis(60));
             slint::platform::update_timers_and_animations();
             self.0.request_redraw();
             self.0.draw_if_needed(|r| {
-                r.render(buf.make_mut_slice(), Self::W as usize);
+                r.render(buf.make_mut_slice(), w as usize);
             });
         }
         if let Some(d) = std::env::var_os("LOWMON_SHOTS") {
-            let mut f = format!("P6 {} {} 255\n", Self::W, Self::H).into_bytes();
+            let mut f = format!("P6 {w} {h} 255\n").into_bytes();
             f.extend(buf.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
             std::fs::write(std::path::Path::new(&d).join(format!("{name}.ppm")), f).unwrap();
         }
@@ -75,6 +78,69 @@ impl Headless {
             .dispatch_event(E::PointerReleased { position, button });
     }
 }
+
+/// Izgarada tık hücreyi açıp kapatır; yedekten sürüklenen kapalı hücre hem taşınır hem açılır.
+#[cfg(windows)]
+#[test]
+fn grid_click_toggles_and_drag_enables() {
+    use slint::platform::{PointerEventButton::Left as button, WindowEvent as E};
+    let _lang = with_lang(lowmon_ai::text::Lang::Tr);
+    let (h, ui) = Headless::new();
+    h.0.set_size(slint::PhysicalSize::new(Headless::W, 1300));
+    let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = log.clone();
+    ui.on_tray_cmd(move |id| l.borrow_mut().push(format!("cmd {id}")));
+    let l = log.clone();
+    ui.on_sys_swap(move |a, b| l.borrow_mut().push(format!("swap {a} {b}")));
+    let mut st = tray_state(Some(&Default::default()));
+    st.running = true;
+    // CPU % (hücre 0) kapalı ve yedek yuvada
+    st.cells = ModelRc::new(VecModel::from(vec![
+        false, true, true, true, true, true, true, true, true,
+    ]));
+    let mut form = ui.get_st();
+    form.sys_on = true;
+    ui.set_st(form);
+    ui.set_tray(st);
+    ui.set_sys_order(ModelRc::new(VecModel::from(vec![
+        1, 2, 3, 4, 5, 6, 7, 8, 0,
+    ])));
+    ui.set_settings_cat(TASKBAR_CAT);
+    ui.set_tab(4);
+    h.draw("grid");
+    // yuva → hücre merkezi
+    let at = |slot: i32| {
+        (
+            GRID.0 + 120.0 * (slot / 2) as f32,
+            GRID.1 + 48.0 * (slot % 2) as f32,
+        )
+    };
+    let (x, y) = at(1);
+    h.click(x, y);
+    assert_eq!(log.take(), ["cmd 62"]); // hücre 2 (GPU %)
+    // yedek (yuva 8) tıklanınca hiçbir şey olmaz
+    let (sx, sy) = at(8);
+    h.click(sx, sy);
+    assert_eq!(log.take(), Vec::<String>::new());
+    // yedekten yuva 0'a sürükle: önce sıra, sonra açma komutu
+    let (tx, ty) = at(0);
+    h.mv(sx, sy);
+    h.0.dispatch_event(E::PointerPressed {
+        position: slint::LogicalPosition::new(sx, sy),
+        button,
+    });
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    slint::platform::update_timers_and_animations();
+    h.mv(tx, ty);
+    h.0.dispatch_event(E::PointerReleased {
+        position: slint::LogicalPosition::new(tx, ty),
+        button,
+    });
+    assert_eq!(log.take(), ["swap 8 0", "cmd 60"]);
+}
+
+const TASKBAR_CAT: i32 = 1;
+const GRID: (f32, f32) = (480.0, 938.0);
 
 /// Bir grafikte gezerken tüm kartların kutucuğunda o anın değeri, sıcaklıklı kartta sıcaklık da yazar.
 #[cfg(windows)]
