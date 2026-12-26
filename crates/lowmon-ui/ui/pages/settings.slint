@@ -316,16 +316,6 @@ export component SettingsPage inherits Rectangle {
                             sub: Lang.t("0–90; çalışırken üzerine gelince daha da saydamlaşır", "0–90; hovering while working makes it even clearer");
                             Small { text <=> root.st.bubble-transparency; }
                         }
-                        Row {
-                            title: Lang.t("Alt ajan ayrıntısı", "Subagent detail");
-                            sub: Lang.t("Oturum panelinde alt ajan görünümü", "Subagent view in the session panel");
-                            ComboBox {
-                                width: 160px;
-                                enabled: root.st.bubble && !root.tray.no-ai;
-                                model: [Lang.t("liste + süre", "list + duration"), Lang.t("adımlar", "steps"), Lang.t("sayı", "count")];
-                                current-index <=> root.st.bubble-agents;
-                            }
-                        }
                         Group { text: Lang.t("Sistem göstergesi", "System meter"); }
                         Row {
                             title: Lang.t("Sistem göstergesi", "System meter");

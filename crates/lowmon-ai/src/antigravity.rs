@@ -492,12 +492,17 @@ fn fetch_rpc(now: i64) -> Result<Vec<QuotaGroup>, String> {
 #[cfg(windows)]
 mod agy {
     use super::{QuotaGroup, parse_agy_usage};
+    use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+    };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const TIMEOUT: Duration = Duration::from_secs(20);
@@ -529,14 +534,48 @@ mod agy {
         }
         if due {
             super::TURN_ENDED.store(false, Ordering::Relaxed);
-            *last = (now, run(&exe).map(|out| parse_agy_usage(&out, now)));
+            let usage = run(Command::new(&exe).arg("usage"), TIMEOUT);
+            *last = (now, usage.map(|out| parse_agy_usage(&out, now)));
         }
         Some(last.1.clone())
     }
 
-    fn run(exe: &Path) -> Result<String, String> {
-        let mut child = Command::new(exe)
-            .arg("usage")
+    /// Sürecin ağacı: zaman aşımında agy'nin başlattığı `language_server` da kapanır. Kapatmak
+    /// (başarılı çalışma) süreçlere dokunmaz.
+    struct Job(HANDLE);
+
+    impl Job {
+        fn of(child: &Child) -> Option<Job> {
+            // SAFETY: isimsiz iş nesnesi; child tutamacı çağrı boyunca açık, iş tutamacını Drop kapatır.
+            unsafe {
+                let job = Job(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
+                let ok = !job.0.is_null()
+                    && AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) != 0;
+                ok.then_some(job)
+            }
+        }
+
+        fn kill(&self) {
+            // SAFETY: self.0 açık iş tutamacı.
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: CreateJobObjectW'den gelen tutamaç bir kez kapatılır.
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn run(command: &mut Command, timeout: Duration) -> Result<String, String> {
+        let mut child = command
             .stdin(Stdio::null())
             // shortcut: stdout süreç bitince okunur; çıktı ~300 B (boru tamponu 4 KB+), büyürse ayrı okuyucu thread
             .stdout(Stdio::piped())
@@ -544,14 +583,18 @@ mod agy {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("agy: {e}"))?;
+        let job = Job::of(&child);
         let start = Instant::now();
         loop {
             match child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) if start.elapsed() < TIMEOUT => {
+                Ok(None) if start.elapsed() < timeout => {
                     std::thread::sleep(Duration::from_millis(100))
                 }
                 _ => {
+                    if let Some(job) = &job {
+                        job.kill();
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("agy usage: zaman aşımı".into());
@@ -563,6 +606,41 @@ mod agy {
             return Err(format!("agy usage: {}", out.status));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Zaman aşımı torunu da kapatır: torun 3 s sonra işaret dosyası yazardı.
+        #[test]
+        fn timeout_kills_the_whole_tree() {
+            let dir = std::env::temp_dir().join(format!("lowmon-agy-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let marker = dir.join("marker.txt");
+            let _ = std::fs::remove_file(&marker);
+            std::fs::write(
+                dir.join("child.cmd"),
+                "@ping -n 4 127.0.0.1 >nul\r\n@echo x > marker.txt\r\n",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("parent.cmd"),
+                "@start /b cmd /c .\\child.cmd >nul\r\n@ping -n 20 127.0.0.1 >nul\r\n",
+            )
+            .unwrap();
+            let got = run(
+                Command::new("cmd")
+                    .args(["/c", r".\parent.cmd"])
+                    .current_dir(&dir),
+                Duration::from_secs(1),
+            );
+            assert_eq!(got, Err("agy usage: zaman aşımı".into()));
+            std::thread::sleep(Duration::from_secs(5));
+            let survived = marker.exists();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(!survived, "torun süreç yaşadı");
+        }
     }
 }
 
