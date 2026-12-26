@@ -68,6 +68,16 @@ fn summarize(s: &Sample) -> Live {
     }
 }
 
+/// Taskbar ve simge CPU'su: tray'e gelen son 3 örneğin (≈ 5 sn) ortalaması. Tek saniyelik ölçüm ekranda
+/// sık sık "%100" yazdırıp zıplıyordu (ADR-0096); süren yük yine %100 görünür.
+pub(super) fn smooth_cpu(last: &mut Vec<u16>, cpu: u16) -> u16 {
+    if last.len() == 3 {
+        last.remove(0);
+    }
+    last.push(cpu);
+    (last.iter().map(|&v| u32::from(v)).sum::<u32>() / last.len() as u32) as u16
+}
+
 pub(super) fn session(f: &mut File) -> io::Result<()> {
     proto::write(
         f,
@@ -83,9 +93,14 @@ pub(super) fn session(f: &mut File) -> io::Result<()> {
             rate_ms: RATE_MS,
         },
     )?;
+    let mut cpu = Vec::with_capacity(3);
     loop {
         match proto::read::<ServerMsg>(f)? {
-            ServerMsg::Sample(s) => post(Some(summarize(&s))),
+            ServerMsg::Sample(s) => {
+                let mut live = summarize(&s);
+                live.cpu = smooth_cpu(&mut cpu, live.cpu);
+                post(Some(live));
+            }
             ServerMsg::Alarms(a) => {
                 // Bağlanmadan önce Raise olmuş alarmlar (tray geç açıldı / servis yeniden başladı)
                 if let Some(text) = snapshot_text(&a).filter(|_| balloons_on()) {

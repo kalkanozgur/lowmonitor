@@ -21,6 +21,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 
 ### Değişti
+- Taskbar ve simgedeki CPU % artık son ~5 sn'nin ortalaması: tek saniyelik sıçramalar "%100" yazdırmıyor (ADR-0096)
 - AI sekmesi hızlı açılır: token satırları diskte önbelleklenir (okuma ~3,5–7 sn → ~0,15 sn), kotalar raporu beklemez, yüklenirken iskelet görünür (ADR-0093)
 - Süreç listesi tamponu gereken boyuta göre ayrılır (sabit 512 KB ilk blok yok): servis, arayüz ve tray'de ~0,66 MB daha az bellek (mikro ölçüm)
 - Tümleşik (ikinci) GPU 2 s yerine 10 s'de bir örneklenir (geçmişte 10 s ortalaması): sensör okuması CPU'su ~6,1 → ~3,5 ms (mikro ölçüm)
