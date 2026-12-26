@@ -28,6 +28,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- `agy usage` zaman aşımında `agy`'nin başlattığı `language_server` geride kalmıyor
+- Ayarlar'daki "Alt ajan ayrıntısı" kutusu hiçbir şeyi değiştirmiyordu; ADR-0068 Faz 2'ye kadar gizlendi (`[ai] bubble_agents` korunur)
 - Codex hook'ları PowerShell kabuğunda hiç çalışmıyordu (tırnaklı komut); hook'lar yeniden yazılır, Codex'te yeniden güven onayı gerekir
 - ChatGPT simgesi Codex etkinliğinde beyaz kalıyordu; artık çalışırken sarı yanıp söner, beklerken turuncu, bitince yeşil
 - Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
