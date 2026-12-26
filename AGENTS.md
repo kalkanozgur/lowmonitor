@@ -4,6 +4,7 @@ Bu repoda çalışmaya başlamadan önce sırayla oku:
 1. `CLAUDE.md` — proje kuralları ve mimari (tek kaynak, burada tekrar etme)
 2. `HANDOFF.md` — son durum, açık sorun, sıradaki adımlar, "Dokunma" listesi
 3. `docs/spesifikasyon.md` — teknik tek doğruluk kaynağı
+4. `docs/referans/repo-haritasi.md` — kodda ne nerede, bir değişiklik hangi dosyalara dokunur
 
 Kurallar:
 - Eksik bilgi varsa varsayma, sor.

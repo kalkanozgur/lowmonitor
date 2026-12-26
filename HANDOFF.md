@@ -4,15 +4,12 @@
 
 ## Durum
 - `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0100); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
-- Kurulu: lokal `1.7.0-local` (ADR-0100, `d140442`), ekranda doğrulandı. #183 (tık tam ekran pencereyi küçültmüyor) kurulmadı; paket `target\setup\`.
+- Kurulu: lokal `1.7.0-local` (ADR-0100, `d140442`), ekranda doğrulandı. #183 (tık tam ekran pencereyi küçültmüyor) `main`'de, kurulmadı; paket `target\setup\`.
 - 24 saatlik soak `dev-2026-12-25-sayac`: 21 / 24 saat (18:51); bitince rapor commit edilir. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 
-## Repo haritası için (sıradaki iş: kullanıcı, ChatGPT ile)
-- Okuma sırası: `AGENTS.md` → bu dosya → spek §2 (bileşenler), §3 (repo yapısı), §6 (IPC), §14 (ADR özeti). Spek ile kod çelişirse not et, düzeltme.
-- Akış: `lowmon-svc` (servis; ölçüm + `.lwm` kaydı) → pipe → `lowmon-tray` (içinde `lowmon-deck`) → loopback → `lowmon-ui` (Slint). `lowmon-hook` (AI araçlarının olayları) → tray. `lowmon-net`: pipe → LAN, isteğe bağlı.
-- Kitaplıklar: `core` (biçim, kayıt, süreç, tray komutları), `proto` (pipe tipleri), `sensors` (GPU, disk, sıcaklık, işlemci gücü), `ai` (kota, token, hook durumu), `taskbar` (göstergeyi çizer).
-- En büyükler (test dahil satır): `ui` 9,9 bin, `ai` 8,1 bin, `tray` 6,7 bin, `svc` 5,8 bin, `deck` 4,4 bin. Dış repolar: `lowdeck` (proto, client; telefon tarafı kullanılmıyor), `lowvolume`. Gemini CLI yerine `agy`.
-- Atla: `target/`, `graphify-out/` (yerel, güncelliği bilinmiyor), `lowmonitor_full.txt`, `docs/olcumler/`. Harita önerisi: `docs/referans/`, dal → PR.
+## Repo haritası
+- `docs/referans/repo-haritasi.md`: süreçler, kanallar, dosyalar, crate başına modüller, "şunu değiştirmek istiyorum" tablosu. Önce onu oku; crate ya da kanal değişince güncelle.
+- Atla: `target/`, `graphify-out/` (yerel, güncelliği bilinmiyor), `lowmonitor_full.txt`.
 
 ## Açık sorun
 - Servis belleği hedefin üstünde (soak 8,9 sa: private ort. 3,8 / en çok 5,0 MB, hedef <3 MB); #169 ~0,66 MB düşürmeli, gerçek serviste ölçülmedi
@@ -21,6 +18,7 @@
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
 - CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`)
 - Task Scheduler'da eski "LowMonitor soak" görevi kalmış olabilir (yönetici PowerShell ile bakılmalı)
+- Spek kodun gerisinde (8 madde, davranış hatası değil): liste haritanın §7'sinde
 
 ## Açık sorular
 - "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
@@ -44,7 +42,7 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
 
 ## Sıradaki 3 adım
-1. Repo haritası (yukarıdaki bölüm); çıkan tutarsızlıklar "Açık sorun"a
+1. Speki kodla eşitle (haritanın §7'si; yalnız anlatım, karar değişmez)
 2. Kalan elle denemeler, sonra onayla v1.8.0 (CHANGELOG başlığı + Run workflow), kur
 3. Kurulumdan sonra ilk iş: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür)
 

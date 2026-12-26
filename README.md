@@ -1,12 +1,12 @@
 # LowMonitor
-Very low-overhead resource monitoring, logging and intervention tool for Windows (Rust, `x86_64-pc-windows-msvc`), with a desktop UI, taskbar meters, Claude usage tracking and a phone companion ([LowDeck](https://github.com/kalkanozgur/lowdeck)).
-Spec: [docs/spesifikasyon.md](docs/spesifikasyon.md) (Turkish, single source of truth)
+Very low-overhead resource monitoring, logging and intervention tool for Windows (Rust, `x86_64-pc-windows-msvc`), with a desktop UI, taskbar meters, AI usage tracking (Claude, Codex, Antigravity, OpenCode) and a phone companion ([LowDeck](https://github.com/kalkanozgur/lowdeck)).
+Spec: [docs/spesifikasyon.md](docs/spesifikasyon.md) (Turkish, single source of truth) · Code map: [docs/referans/repo-haritasi.md](docs/referans/repo-haritasi.md) (Turkish)
 
 Türkçe: [README.tr.md](README.tr.md)
 
 | Field | Value |
 |---|---|
-| Status | Released: **v1.7.0** (2026-12-23), in daily use |
+| Status | Released: **v1.7.0** (2026-12-23), in daily use. This page describes `main`; what is not in a release yet is under Unreleased in the [CHANGELOG](CHANGELOG.md) and in the dev build |
 | Modules | software (Rust workspace) + Inno Setup installer |
 | Started | 2026-11-14 |
 | Budget | CPU < 0.05 % total, Private WS / Bytes < 3 MB (24 h) |
@@ -14,7 +14,7 @@ Türkçe: [README.tr.md](README.tr.md)
 ## Install
 1. Download `LowMonitor-Setup-<version>.exe` from [GitHub Releases](https://github.com/kalkanozgur/lowmonitor/releases/latest).
 2. Pick a profile (Basic, Claude user, With phone, Full) and answer a few plain questions; the component list is under Advanced. Parts you leave out are greyed out in the app.
-3. Later updates come from the tray: Update ▸ Update from GitHub (SHA-256 verified, starts setup after you confirm).
+3. Later updates: Settings ▸ Update & diagnostics ▸ "Update from GitHub…", or the tray menu when a new version was found (SHA-256 verified, starts setup after you confirm).
 
 Dev builds: the [`dev` pre-release](https://github.com/kalkanozgur/lowmonitor/releases/tag/dev) is rebuilt from `main` after every merge; the tray never offers it as an update. Each pull request gets its own setup, `lowmonitor-pr<number>-<author>`, under Artifacts on its `dev` run.
 
@@ -23,30 +23,29 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 ## Features
 ### Desktop UI
 - Windows 11 style (system theme and accent colour); tabs: Live, History, Processes, AI, Settings; events behind the bell at the top right. The AI tab is one dashboard for Claude, Codex, Antigravity and OpenCode: quota cards, spend over time, projects, models, a day × hour heatmap and the costliest sessions; click a chart column, project or model to filter, click a session for its details, and see on each quota bar whether you are ahead of the window (read from local files only)
-- Processes: per-process I/O and GPU next to CPU and memory, plus each process's live network speed, total bytes written and each app's network use over the last 24 hours, with system totals on top (including memory moved to disk, battery and CPU power); Live and History chart the discrete and integrated GPU separately
+- Processes: grouped table with a details panel and a two-step kill; per-process I/O and GPU next to CPU and memory, plus each process's live network speed, total bytes written and each app's network use over the last 24 hours, with system totals on top (including memory moved to disk, battery and CPU power); Live and History chart the discrete and integrated GPU separately
 - A left click on the tray icon opens Processes (or the window, the AI dashboard, the menu, or nothing: Settings > General); a click on the taskbar system meter opens Live
 - The tray icon is shown next to the clock on first run (unless you hid it) and its context menu follows the dark / light theme (undocumented Windows behaviour)
 - Tray icon: four cells each for CPU (left) and RAM (right, split down the middle); white, yellow from 60%, orange from 75%, one solid red block from 90%; violet centre line while an AI agent works; hollow frames with a red cross when the service is unreachable
-- `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size and last tab are remembered
+- `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size, last tab and the order of the History cards (drag a card by its title) are remembered
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures); click a Live card to open it large in History
-- Processes: grouped table, details, two-step kill
 - The right-click menu is short and flat: open window, Processes, AI dashboard, the two taskbar meters, mute / dismiss alarms, update when there is one, Settings, exit. Every other setting is on the Settings page
 
 ### Taskbar
-- System grid (CPU / GPU / MEM / ↑, °C / disk busy % / ↓; disk temperature can be dragged back in); cells and size are customisable (tray ▸ Indicators, `taskbar.toml` `[sys]`)
+- System grid (CPU / GPU / MEM / ↑, °C / disk busy % / ↓; disk temperature can be dragged back in); cells and size are customisable (Settings ▸ Taskbar meters, `taskbar.toml` `[sys]`)
 - Five-tone meter with per-core load bars; on hybrid laptops the GPU column follows the busy GPU
 - AI usage meter (two short lines per provider; optional Claude Code, Antigravity and Codex activity hooks, set up automatically for the shown providers; a temporary icon while OpenCode works): Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (and once after an Antigravity `Stop` hook); when both are closed the last value stays, dimmed as it ages (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
 - Mouse wheel over the taskbar changes the system volume ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; can be turned off)
 
-### Claude
-- Usage: 5 h session and weekly limit, colour by pace (orange warning, red critical, grey stale)
+### AI usage and activity
+- Claude usage: 5 h session and weekly limit, colour by pace (orange warning, red critical, grey stale)
 - **Several accounts:** the meter follows the account of the session you last typed in. Sign in a second account once with `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
 - **All accounts at once** (optional, Settings ▸ AI usage ▸ "Show all Claude accounts"): one taskbar block per account with a letter badge; the bubble and the working colour show on the block of the account that is working, and the bubble carries the same letter in its corner
-- **Claude tab:** token spend today / this week / rate, chart per model, projects and sessions; an account picker at the top filters by account, and the pencil button renames an account (`ai.toml` `[account_names]`; the badge follows the new name)
-- **Live tab:** token rate (tokens/min), today's total and estimated time until the session / weekly limit is reached
-- Activity bubble above the meter (Claude Code & Antigravity hooks installed from Settings, for extra Claude sign-ins too): project, safe summary (Bash/`run_command` summary, file name), a `Claude.Input` alarm when Claude waits for you
-- State colours on the logo: Claude working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done/error bubbles stay until clicked
+- **AI dashboard:** filter by provider and range (24 h / 7 d / 30 d); with Claude selected you can filter by account, and the pencil button renames an account (`ai.toml` `[account_names]`; the badge follows the new name)
+- **Live tab:** token rate (tokens/min), today's total and estimated time until the session / weekly limit is reached, plus every provider's quota cards
+- Activity bubble above the meter (needs the activity hooks: installed automatically for the providers you show, extra Claude sign-ins included, or by hand in Settings ▸ AI usage; Codex asks you to trust its hook once): project, safe summary (Bash/`run_command` summary, file name), a `Claude.Input` alarm when Claude waits for you
+- State colours on the logo: Claude and Codex working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done/error bubbles stay until clicked
 - Session counters above each AI icon: working (yellow), waiting for you (orange), finished and not yet clicked (green)
 - System meter layout: drag and drop (or click two) cells in Settings ▸ Taskbar meters
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); sessions still working have their own bubble, which lets clicks through
@@ -62,10 +61,10 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 
 ### Phone (LowDeck)
 - Discovery, auto-reconnect when the PC IP changes (DHCP), screen blackout that wakes on alarms
-- Audio, media, lock; sleep / shut down / restart the PC (10 s cancellable countdown, no UAC; `deck.toml` `power = false` turns it off)
+- Audio, media, keyboard / mouse lock (sends the shortcut of the separate cat-lock app, which must be running); sleep, or shut down / restart the PC (these two with a 10 s cancellable countdown; no UAC; `deck.toml` `power = false` turns it off)
 
 ### Updates and privacy
-- The tray checks GitHub at startup and every 24 h; only new MAJOR.MINOR releases are announced, patch releases appear via "Check for updates"; can be turned off
+- The tray checks GitHub at startup and every 24 h; only new MAJOR.MINOR releases are announced, patch releases appear when you press "Update from GitHub…"; can be turned off
 - Privacy / network switches on the Settings page (alarm balloons, phone server on the LAN, update check); notifications and update check are off by default
 - Diagnostics report: opens in Notepad and goes to the developer only if you confirm; no GitHub account needed, reports are not public; token lines are removed, user name, IP addresses and Claude account id masked (ADR-0076)
 - English / Turkish UI (`ai.toml` `language`)
@@ -74,15 +73,15 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 | Process / crate | Role |
 |---|---|
 | `lowmon-svc` | Windows service (LocalService): CPU / RAM / disk / network / Top-N collector, encrypted + hash-chained log, retention, alarms, named pipe `\\.\pipe\LowMonitor` |
-| `lowmon-tray` | User session: tray icon, taskbar meters, Claude usage, phone server (`lowmon-deck`), sensor thread |
-| `lowmon-ui` | Desktop UI (Slint, charts drawn with tiny-skia); data from the tray over loopback |
+| `lowmon-tray` | User session: tray icon, taskbar meters, AI usage, volume wheel, phone server (`lowmon-deck`), sensor thread |
+| `lowmon-ui` | Desktop UI (Slint, charts drawn with tiny-skia); data from the tray over loopback, per-process network speed straight from the service |
 | `lowmon-net` | Optional LAN HTTP / WebSocket API (`/v1/info`, live JSON), token auth |
 | `lowmon-deck` | Phone / UI server inside the tray: TCP 47810 + UDP 47811 discovery, audio / media / lock / power, processes, history, AI report |
 | `lowmon-taskbar` | Meter blocks embedded in the taskbar (system grid + one block per AI provider / account), per monitor |
-| `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, Antigravity quota, CSV history, token report, Claude Code & Antigravity activity |
-| `lowmon-sensors` | GPU % / °C (D3DKMT), disk °C, CPU °C (ACPI thermal zone; when the board has none, AMD Tctl read by the service via the optional PawnIO driver, then HWiNFO shared memory). Tctl reads higher than the real die temperature on some Ryzens: +20 °C on Zen 1 X models (e.g. 1700X, 1800X), +10 °C on the 2700X |
+| `lowmon-ai` | Claude usage (OAuth / sessionKey, several accounts), Codex usage, Antigravity quota, CSV history, token ledger of all four providers, activity and hook setup for Claude Code, Codex, Antigravity and OpenCode |
+| `lowmon-sensors` | GPU % / °C (D3DKMT), disk % / °C, CPU power (W), CPU °C (ACPI thermal zone; when the board has none, AMD Tctl read by the service via the optional PawnIO driver, then HWiNFO shared memory). Tctl reads higher than the real die temperature on some Ryzens: +20 °C on Zen 1 X models (e.g. 1700X, 1800X), +10 °C on the 2700X |
 | `lowmon-core`, `lowmon-proto` | Record format, crypto, config; pipe protocol and metric types |
-| `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; Claude Code & Antigravity hook command |
+| `tools/lwm-dump`, `tools/lowmon-hook` | Log export / inspection; hook command for Claude Code, Codex, Antigravity and OpenCode |
 | `tools/lowmon-launch` | `LowMonitor.exe` Start menu launcher: opens the tray if it is not running (or replaces a hung one), otherwise the UI |
 
 ## Folder structure
@@ -94,18 +93,18 @@ lowmonitor/
 ├─ installer/              # Inno Setup script (lowmonitor.iss)
 ├─ infra/diag-worker/      # receives diagnostics reports (Cloudflare Worker)
 ├─ assets/                 # app icon
-├─ scripts/                # install.ps1 (developer install), soak.ps1, make-icon.ps1
+├─ scripts/                # install.ps1 (developer install), soak.ps1, make-icon.ps1, widget-sync
 ├─ .githooks/pre-push      # local quality gate
-├─ .github/workflows/      # ci (every PR), audit (weekly), release
+├─ .github/workflows/      # ci and dev (every PR), release, audit (weekly)
 └─ docs/
    ├─ spesifikasyon.md     # single source of truth
    ├─ gereksinimler.md
-   ├─ devlog/YYYY-MM.md
+   ├─ devlog/YYYY-MM-DD.md
    ├─ kararlar/ADR-*.md    # decisions (summary: spec §14)
    ├─ olcumler/            # performance measurements
    ├─ rules/               # module rules (Rust, PowerShell, research)
    ├─ destek/              # read-only diagnostics script for a remote PC
-   └─ referans/
+   └─ referans/            # code map (repo-haritasi.md), research and review notes
 ```
 
 ## Build from source
@@ -125,6 +124,7 @@ pwsh -File scripts\install.ps1 -Src target\release -UiSrc target\release-ui
 | Before push | Local hook | `fmt --check` + `clippy -D warnings` + `test` |
 | Change | GitHub | branch → PR → squash merge (ADR-0021); no direct push to main |
 | PR check | GitHub Actions | `fmt`, `clippy`, `test`, `cargo-deny` (ADR-0063); must pass before merge |
+| Dev build | GitHub Actions | setup for every PR (artifact); after each merge the `dev` pre-release is rebuilt |
 | Release | GitHub Actions | "Run workflow" on main with the version, or push a `vX.Y.Z` tag (ADR-0062) → release build, setup and exes attached to the GitHub Release with SHA-256 |
 
 Enable the hook once after cloning:
@@ -133,7 +133,7 @@ git config core.hooksPath .githooks
 ```
 
 ## AI agent handoff
-Start with `AGENTS.md`: it lists what to read (`CLAUDE.md` for the rules, `HANDOFF.md` for current state and next steps).
+Start with `AGENTS.md`: it lists what to read (`CLAUDE.md` for the rules, `HANDOFF.md` for current state and next steps, `docs/referans/repo-haritasi.md` for where things are in the code).
 
 ## License
 MIT or Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
