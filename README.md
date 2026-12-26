@@ -16,6 +16,8 @@ Türkçe: [README.tr.md](README.tr.md)
 2. Pick a profile (Basic, Claude user, With phone, Full) and answer a few plain questions; the component list is under Advanced. Parts you leave out are greyed out in the app.
 3. Later updates come from the tray: Update ▸ Update from GitHub (SHA-256 verified, starts setup after you confirm).
 
+Dev builds: the [`dev` pre-release](https://github.com/kalkanozgur/lowmonitor/releases/tag/dev) is rebuilt from `main` after every merge; the tray never offers it as an update. Each pull request gets its own setup, `lowmonitor-pr<number>-<author>`, under Artifacts on its `dev` run.
+
 User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, `deck.toml`, `lowvolume.toml`, `net.toml`); service settings: `%ProgramData%\LowMonitor\config.toml`. Most of them are also on the app's Settings page.
 
 ## Features

@@ -16,6 +16,8 @@ English: [README.md](README.md)
 2. Profil seç (Temel, Claude kullanıcısı, Telefonlu, Tam) ve birkaç sade soruyu yanıtla; bileşen listesi Gelişmiş altında. Seçilmeyen bölümler uygulamada gri görünür.
 3. Sonraki güncellemeler tray'den: Güncelleme ▸ GitHub'dan güncelle (SHA-256 doğrulanır, onayınla kurulum başlar).
 
+Dev build: [`dev` ön sürümü](https://github.com/kalkanozgur/lowmonitor/releases/tag/dev) her merge'den sonra `main`den yeniden derlenir; tray onu güncelleme olarak önermez. Her PR'ın kendi kurulum dosyası vardır: `dev` çalışmasının Artifacts bölümünde `lowmonitor-pr<no>-<geliştirici>`.
+
 Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai.toml`, `net.toml`); servis ayarları: `%ProgramData%\LowMonitor\config.toml`. Çoğu uygulamanın Ayarlar sayfasında da var.
 
 ## Özellikler

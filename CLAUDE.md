@@ -17,7 +17,7 @@ Modül kuralları: @docs/rules/research.md @docs/rules/rust.md @docs/rules/power
 
 ## Build / test / CI
 - Build ve testler **lokalde**: `cargo test --workspace`.
-- GitHub Actions: `release` (`v*` tag push'u ya da main'de elle "Run workflow", ADR-0062; notlara SHA-256 + boyut farkı), `ci` (her PR: fmt, clippy, test, cargo-deny), `audit` (haftalık cargo-deny, bulguda issue) (ADR-0063). Lokal pre-push hook kalır.
+- GitHub Actions: `release` (`v*` tag push'u ya da main'de elle "Run workflow", ADR-0062; notlara SHA-256 + boyut farkı), `ci` (her PR: fmt, clippy, test, cargo-deny), `audit` (haftalık cargo-deny, bulguda issue) (ADR-0063), `dev` (main'e her merge'de tek `dev` ön sürümü yenilenir; PR'da `lowmonitor-pr<no>-<geliştirici>` artifact'ı). Lokal pre-push hook kalır.
 - Değişiklik akışı (ADR-0021): dal → push → PR → **squash merge**. main'e doğrudan push yok (pre-push hook reddeder).
   - PR başlığı Conventional Commits formatında; squash commit'in başlığı olur.
   - PR açıklaması: ne değişti, lokal test sonucu (`cargo test --workspace` özeti), açık kalanlar.
