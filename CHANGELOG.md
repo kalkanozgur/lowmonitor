@@ -17,6 +17,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Geçmiş'te hibrit sistemlerin ayrık ve tümleşik GPU kullanımı ayrı çizgiler (ADR-0089)
 
 ### Değişti
+- Süreç listesi tamponu gereken boyuta göre ayrılır (sabit 512 KB ilk blok yok): servis, arayüz ve tray'de ~0,66 MB daha az bellek (mikro ölçüm)
 - Süreçler sekmesi ayrık GPU'ya ikinci kez sormuyor (toplam tray'den): GPU örneği CPU'su ~7 → ~5 ms, süresi 70 → 5 ms (ayrı ölçüm; uygulama CPU'sunda fark gürültü içinde)
 - Sağ tık menüsü sadeleşti, alt menüler kalktı; ayarlar Ayarlar sayfasında (ADR-0088)
 - AI sekmesi tek pano oldu: Claude, Codex, Antigravity ve OpenCode token harcaması, proje / model sıralaması, ısı haritası, kota kartları (ADR-0084)
