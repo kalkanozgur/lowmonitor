@@ -4,7 +4,7 @@
 
 ## Durum
 - `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0100); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
-- Kurulu: lokal `1.7.0-local` (ADR-0100, `d140442`), ekranda doğrulandı. #183 (tık tam ekran pencereyi küçültmüyor) `main`'de, kurulmadı; paket `target\setup\`.
+- Kurulu: lokal `1.7.0-local`, #183 dahil (`c6a42bf` ile aynı kod; exe özeti paketle aynı, 19:54). ADR-0100 ekranda doğrulandı; #183 kurulu sürümde elle denenmedi.
 - 24 saatlik soak `dev-2026-12-25-sayac`: 21 / 24 saat (18:51); bitince rapor commit edilir. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 
 ## Repo haritası
@@ -18,7 +18,6 @@
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
 - CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`)
 - Task Scheduler'da eski "LowMonitor soak" görevi kalmış olabilir (yönetici PowerShell ile bakılmalı)
-- Spek kodun gerisinde (8 madde, davranış hatası değil): liste haritanın §7'sinde
 
 ## Açık sorular
 - "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
@@ -26,7 +25,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] #183 paketini kur, tam ekran pencerede göstergeye tıkla; boşta tray CPU'sunu ölç
+- [ ] Tam ekran pencerede göstergeye tıkla (#183: küçülmemeli); boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
 - [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
@@ -42,7 +41,7 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
 
 ## Sıradaki 3 adım
-1. Speki kodla eşitle (haritanın §7'si; yalnız anlatım, karar değişmez)
+1. Soak bitince raporu commit et; boşta tray CPU ölçümü
 2. Kalan elle denemeler, sonra onayla v1.8.0 (CHANGELOG başlığı + Run workflow), kur
 3. Kurulumdan sonra ilk iş: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür)
 
