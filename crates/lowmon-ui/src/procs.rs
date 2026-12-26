@@ -191,9 +191,31 @@ pub fn fmt_battery(pct: u32, mw: i32) -> String {
     }
 }
 
+/// Pil hücresi (etiket, değer). Dolu pilde akım yoktur, pilin gücü hep 0 W olurdu: işlemcininki yazılır.
+pub fn battery_cell(pct: u32, mw: i32, cpu_w: Option<f32>) -> (String, String) {
+    let label = lowmon_ai::text::tr("Pil", "Battery");
+    match cpu_w {
+        Some(w) if pct >= 100 && mw.abs() < 50 => {
+            (format!("{label} {pct} %"), format!("CPU {w:.0} W"))
+        }
+        _ => (label.into(), fmt_battery(pct, mw)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_battery_shows_cpu_power() {
+        let (label, value) = battery_cell(100, 0, Some(18.4));
+        assert!(label.ends_with(" 100 %"), "{label}");
+        assert_eq!(value, "CPU 18 W");
+        // Sayaç yok, dolu değil ya da prizden yeni çekildi: pilin kendi değeri
+        assert_eq!(battery_cell(100, 0, None).1, "100 %");
+        assert_eq!(battery_cell(80, 0, Some(18.4)).1, "80 %");
+        assert_eq!(battery_cell(100, -14_240, Some(18.4)).1, "100 % · −14.2 W");
+    }
 
     #[test]
     fn battery_text() {

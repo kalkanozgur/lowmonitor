@@ -11,8 +11,9 @@ use std::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LeftClick {
-    #[default]
     Open,
+    /// Varsayılan (ADR-0100)
+    #[default]
     Processes,
     Ai,
     Menu,
@@ -48,7 +49,7 @@ impl Default for Prefs {
         Self {
             balloons: true,
             update_check: true,
-            left_click: LeftClick::Open,
+            left_click: LeftClick::default(),
         }
     }
 }

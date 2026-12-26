@@ -392,7 +392,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         ai::WM_BAR => match ai::on_bar(wp, lp as usize) {
             ai::Click::Menu => menu(hwnd),
             ai::Click::Report => open_ui(hwnd, "--ai"),
-            ai::Click::Live => open_ui(hwnd, ""),
+            ai::Click::Live => open_ui(hwnd, "--live"),
             ai::Click::None => {}
         },
         // Taskbar açık/koyu tema değişti → metin rengi (gönderilmiş mesaj: kuyruktan)

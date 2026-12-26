@@ -10,7 +10,7 @@
 - 12:30: AI sekmesi hızlandırıldı, Geçmiş kart sırası, Canlı'da kota kartları (ADR-0093). `target\ready-gpu` arayüzü bu sürüm; ekranda onay bekliyor.
 - 13:00: Süreçler'de "Ağ 24 sa" sütunu (ADR-0094, Windows kaydından). Anlık hız istenirse ETW yalnız sekme açıkken (servis + UAC).
 - 14:23: Süreçler'de toplam yazılan G/Ç ve anlık ağ hızı (ADR-0095). Kurulu olan artık lokal `1.7.0-local` paketi (main 27768f7); hız ve UAC algılaması kurulu serviste doğrulandı.
-- 15:00: taskbar CPU ortalaması (ADR-0096) ve akıllı sistem göstergesi (ADR-0097: beş ton, çekirdek çubukları, akıllı yuva). Denendi → ADR-0098 (grafik en solda, çalışan GPU) → ADR-0099 (yuva kalktı, `GPU` adları, Canlı'da iki GPU).
+- 15:00: taskbar CPU ortalaması (ADR-0096) ve akıllı sistem göstergesi (ADR-0097: beş ton, çekirdek çubukları, akıllı yuva). Denendi → ADR-0098 (grafik en solda, çalışan GPU) → ADR-0099 (yuva kalktı, `GPU` adları, Canlı'da iki GPU; 18:00'de kuruldu, beğenildi) → ADR-0100 (tık hedefleri, Süreçler şeridi).
 - LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
 
 ## Açık sorun
@@ -27,7 +27,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] Elle dene: GPU sütunu (`GPU` / `dG` / `uyku`), grafik solda, Canlı ▸ GPU'da iki çizgi; boşta tray CPU'sunu ölç
+- [ ] Elle dene: göstergeye tık → Canlı, simgeye tık → Süreçler, şerit oynamıyor, pil doluyken `CPU … W`; boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
 - [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu

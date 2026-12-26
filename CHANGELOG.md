@@ -12,16 +12,17 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Tepsi simgesi ilk açılışta saatin yanında görünür; sağ tık menüsü sistem temasını izler (ADR-0090)
 - Yeni tepsi simgesi: CPU ve ortadan yarık RAM için dört bölme, sarı / turuncu / kırmızı yük kademeleri, AI çalışırken mor çizgi; ekran ölçeğine göre gerçek boyutunda çizilir (ADR-0086)
 - Uygulama, kısayol ve exe simgeleri tepsi simgesinin yeni temasında; servis, net ve hook exe'lerinde de simge var
-- Tepsi simgesine sol tık ayarlanabilir: arayüz (varsayılan), Süreçler, AI panosu, menü, hiçbiri (ADR-0087)
+- Tepsi simgesine sol tık ayarlanabilir: arayüz, Süreçler (varsayılan), AI panosu, menü, hiçbiri (ADR-0087, ADR-0100)
 - Ayarlar'da Codex ve OpenCode etkinlik hook'ları (kur / kaldır)
 - Süreç ayrıntısında "Dosya konumunu aç"
-- Süreçler üst şeridinde kaydedilen (commit) bellek ve dizüstünde pil yüzdesi + güç (W)
+- Süreçler üst şeridinde diske taşan bellek ve dizüstünde pil yüzdesi + güç; pil doluyken işlemcinin gücü (W) (ADR-0100)
 - Süreçler'de süreç başına G/Ç ve GPU sütunları, üstte CPU / bellek / disk / ağ / GPU toplamları (ADR-0089)
 - Geçmiş'te ve Canlı'da hibrit sistemlerin ayrık ve tümleşik GPU kullanımı ayrı çizgiler (ADR-0089, 0099)
 - Geçmiş kartları başlığından sürüklenerek sıralanır (ADR-0093)
 - Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 
 ### Değişti
+- Taskbar'daki sistem göstergesine tık her zaman Canlı sekmesini açar (ADR-0100)
 - Taskbar göstergesi beş tonlu: boşta gri, sonra beyaz, sarı, turuncu, kırmızı (ADR-0097)
 - Taskbar ve simgedeki CPU % artık son ~5 sn'nin ortalaması: tek saniyelik sıçramalar "%100" yazdırmıyor (ADR-0096)
 - AI sekmesi hızlı açılır: token satırları diskte önbelleklenir (okuma ~3,5–7 sn → ~0,15 sn), kotalar raporu beklemez, yüklenirken iskelet görünür (ADR-0093)

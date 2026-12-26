@@ -38,6 +38,9 @@ pub(super) struct ProcUi {
     pub(super) day_worker: Option<netuse::Worker<netuse::Usage>>,
     pub(super) rate_worker: Option<netuse::Worker<netuse::Rates>>,
     pub(super) net: netuse::Data,
+    /// İşlemci gücü (pil doluyken gösterilir): yalnız sekme açıkken.
+    #[cfg(windows)]
+    cpu_power: Option<lowmon_sensors::CpuPower>,
 }
 
 /// Bir GPU örneği: adaptör başına toplam % ve süreç başına 0.01 %.
@@ -118,6 +121,8 @@ impl Default for ProcUi {
             day_worker: None,
             rate_worker: None,
             net: Default::default(),
+            #[cfg(windows)]
+            cpu_power: None,
         }
     }
 }
@@ -275,6 +280,10 @@ pub(super) fn procs_sync(ui: &MainWindow) {
             p.gpu_worker = GpuWorker::start();
             p.day_worker = netuse::day_worker();
             p.rate_worker = netuse::rate_worker();
+            #[cfg(windows)]
+            {
+                p.cpu_power = lowmon_sensors::CpuPower::open();
+            }
         });
         procs_refresh(ui);
         let w = ui.as_weak();
@@ -299,6 +308,10 @@ pub(super) fn procs_sync(ui: &MainWindow) {
             p.day_worker = None;
             p.rate_worker = None;
             p.net.rates.clear(); // eski hız gösterilmesin
+            #[cfg(windows)]
+            {
+                p.cpu_power = None;
+            }
         });
     }
 }
@@ -319,66 +332,70 @@ fn procs_totals(ui: &MainWindow) {
     let sample = live_sample();
     let (_, ram_mb) = LAST_M.get();
     let gb = |mb: f32| format!("{:.1}", mb / 1024.0);
-    #[cfg(windows)]
-    let (commit, battery) = (win::commit(), win::battery());
-    #[cfg(not(windows))]
-    let (commit, battery) = (None::<(u64, u64)>, None::<(u32, i32)>);
     let val = |v: Option<String>| v.unwrap_or_else(|| "—".into());
+    // Sabit pay ve sabit hücre sayısı: metin uzayıp kısalınca hücreler kaymaz (ADR-0100)
+    let cell = |label: &str, value: String, share: f32, room: f32| ProcTotal {
+        label: label.into(),
+        value: value.into(),
+        share,
+        room,
+    };
+    let (gpu_label, gpu) = PROCS.with_borrow(|p| {
+        let t = p.gpu.as_ref().map_or(&[][..], |g| &g.totals);
+        let label = match t.len() {
+            2 => {
+                let (a, b) = gpu_names();
+                format!("GPU {a} · {b}")
+            }
+            _ => "GPU".into(),
+        };
+        let v: Vec<_> = t.iter().map(|t| format!("{t} %")).collect();
+        (label, (!v.is_empty()).then(|| v.join(" · ")))
+    });
     let mut out = vec![
-        (
-            "CPU".to_string(),
+        cell(
+            "CPU",
             val(sample.map(|s| format!("{:.0} %", f32::from(s.cpu) / 100.0))),
+            1.0,
+            0.0,
         ),
-        (
-            tr("Bellek", "Memory").to_string(),
+        cell(&gpu_label, val(gpu), 2.6, 0.0),
+        cell(
+            tr("Bellek", "Memory"),
             val(sample.map(|s| format!("{} / {} GB", gb(s.ram * ram_mb as f32), gb(ram_mb as f32)))),
-        ),
-        (
-            tr("Kaydedilen", "Committed").to_string(),
-            val(commit.map(|(used, limit)| {
-                let mb = |b: u64| (b >> 20) as f32;
-                format!("{} / {} GB", gb(mb(used)), gb(mb(limit)))
-            })),
-        ),
-        (
-            tr("Disk oku · yaz", "Disk read · write").to_string(),
-            val(sample.map(|s| format!("{} · {}", rate(s.dr), rate(s.dw)))),
-        ),
-        (
-            tr("Ağ", "Network").to_string(),
-            val(sample.map(|s| format!("↓ {}  ↑ {}", rate(s.rx), rate(s.tx)))),
+            2.1,
+            0.0,
         ),
     ];
-    // Pilsiz makinede hücre yok
-    if let Some((pct, mw)) = battery {
-        out.push((
-            tr("Pil", "Battery").to_string(),
-            procs::fmt_battery(pct, mw),
-        ));
+    #[cfg(windows)]
+    out.push(cell(
+        tr("Diske taşan bellek", "RAM moved to disk"),
+        val(win::page_file().map(|b| format!("{} GB", gb((b >> 20) as f32)))),
+        2.4,
+        900.0,
+    ));
+    out.extend([
+        cell(
+            tr("Disk oku · yaz", "Disk read · write"),
+            val(sample.map(|s| format!("{} · {}", rate(s.dr), rate(s.dw)))),
+            3.1,
+            0.0,
+        ),
+        cell(
+            tr("Ağ", "Network"),
+            val(sample.map(|s| format!("↓ {}  ↑ {}", rate(s.rx), rate(s.tx)))),
+            3.3,
+            0.0,
+        ),
+    ]);
+    // En sağda; pilsiz makinede hücre yok
+    #[cfg(windows)]
+    if let Some((pct, mw)) = win::battery() {
+        let watts = PROCS.with_borrow_mut(|p| p.cpu_power.as_mut().and_then(|c| c.read()));
+        let (label, value) = procs::battery_cell(pct, mw, watts);
+        out.push(cell(&label, value, 2.1, 740.0));
     }
-    PROCS.with_borrow(|p| {
-        if let Some(g) = &p.gpu {
-            let label = match g.totals.len() {
-                2 => {
-                    let (a, b) = gpu_names();
-                    format!("GPU {a} · {b}")
-                }
-                _ => "GPU".into(),
-            };
-            let value = g.totals.iter().map(|t| format!("{t} %"));
-            out.push((label, value.collect::<Vec<_>>().join(" · ")));
-        }
-    });
-    let extra = [tr("Kaydedilen", "Committed"), tr("Pil", "Battery")];
-    let totals: Vec<ProcTotal> = out
-        .into_iter()
-        .map(|(label, value)| ProcTotal {
-            extra: extra.contains(&label.as_str()),
-            label: label.into(),
-            value: value.into(),
-        })
-        .collect();
-    sync_model(&ui.global::<Procs>().get_totals(), totals);
+    sync_model(&ui.global::<Procs>().get_totals(), out);
 }
 
 /// Biten GPU örneği alınır ve güncel liste için yenisi istenir (thread meşgulse atlanır).

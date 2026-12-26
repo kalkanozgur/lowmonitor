@@ -38,7 +38,7 @@ impl Headless {
         (Self(win), ui)
     }
 
-    fn draw(&self, name: &str) {
+    fn draw(&self, name: &str) -> slint::SharedPixelBuffer<slint::Rgb8Pixel> {
         use slint::platform::WindowAdapter;
         let size = self.0.size();
         let (w, h) = (size.width, size.height);
@@ -57,6 +57,7 @@ impl Headless {
             f.extend(buf.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
             std::fs::write(std::path::Path::new(&d).join(format!("{name}.ppm")), f).unwrap();
         }
+        buf
     }
 
     fn mv(&self, x: f32, y: f32) {
@@ -485,13 +486,10 @@ fn processes_page_with_totals() {
     let totals: Vec<ProcTotal> = g.get_totals().iter().collect();
     assert!(totals.len() >= 4, "{totals:?}");
     assert_eq!(totals[0].value, "12 %");
-    assert_eq!(totals[1].value, "16.0 / 32.0 GB");
-    // Kaydedilen bellek gerçek makineden: "kullanılan / sınır GB"
-    assert!(totals[2].value.ends_with(" GB"), "{totals:?}");
-    // Ana adaptörün toplamı tray'in örneğinden (GPU'suz makinede hücre yok)
-    if let Some(t) = totals.iter().find(|t| t.label.starts_with("GPU")) {
-        assert!(t.value.starts_with("20 %"), "{totals:?}");
-    }
+    // Ana adaptörün toplamı tray'in örneğinden (GPU'suz makinede "—")
+    assert!(totals[1].label.starts_with("GPU"), "{totals:?}");
+    assert!(["20 %", "—"].iter().any(|v| totals[1].value.starts_with(v)));
+    assert_eq!(totals[2].value, "16.0 / 32.0 GB");
     assert!(g.get_rows().row_count() > 5);
     // GPU'ya göre sıralama başlıktan
     g.set_sort_key(5);
@@ -524,6 +522,54 @@ fn processes_page_with_totals() {
     h.draw("procs-2-detail");
     assert!(g.get_has_detail());
     ui.invoke_tab_changed(0);
+}
+
+/// Üst şeritte değerler uzayıp kısalınca hücreler yerinde kalır (ADR-0100): etiket satırı aynı pikseller.
+#[cfg(windows)]
+#[test]
+fn totals_strip_does_not_move() {
+    let (h, ui) = Headless::new();
+    procs_init(&ui, 0);
+    ui.set_tab(2);
+    h.draw("strip-0");
+    ui.invoke_tab_changed(0); // tarama durur, sayfa açık kalır
+    let g = ui.global::<Procs>();
+    let labels = |values: [&str; 7], name: &str| {
+        let cells = [
+            ("CPU", 1.0),
+            ("GPU Discrete · Integrated", 2.6),
+            ("Memory", 2.1),
+            ("RAM moved to disk", 2.4),
+            ("Disk read · write", 3.1),
+            ("Network", 3.3),
+            ("Battery 100 %", 2.1),
+        ];
+        let rows = cells.iter().zip(values).map(|((l, share), v)| ProcTotal {
+            label: (*l).into(),
+            value: v.into(),
+            share: *share,
+            room: 0.0,
+        });
+        g.set_totals(ModelRc::new(VecModel::from_iter(rows)));
+        let buf = h.draw(name);
+        let w = Headless::W as usize;
+        buf.as_slice()[98 * w..116 * w].to_vec()
+    };
+    let short = labels(["1 %", "—", "—", "—", "—", "—", "—"], "strip-1");
+    let long = labels(
+        [
+            "100 %",
+            "100 % · 100 %",
+            "127.9 / 128.0 GB",
+            "12.4 GB",
+            "888.88 MB/s · 888.88 MB/s",
+            "↓ 888.88 MB/s  ↑ 888.88 MB/s",
+            "CPU 45 W",
+        ],
+        "strip-2",
+    );
+    assert!(short.iter().any(|p| *p != short[0]), "etiket satırı boş");
+    assert!(short == long, "hücreler kaydı");
 }
 
 /// Tepsiden / `--processes` ile gelen sekme: yalnız `set_tab`, taramayı `changed tab` başlatır.
