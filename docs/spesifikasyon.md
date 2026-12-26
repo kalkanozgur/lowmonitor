@@ -100,7 +100,7 @@ LowMonitor/
 ├─ infra/diag-worker/        # tanılama raporunu alan Cloudflare Worker (ADR-0076)
 ├─ docs/
 │  ├─ kararlar/              # mimari karar kayıtları (özet: §14)
-│  ├─ devlog/                # aylık gelişim günlükleri (YYYY-MM.md)
+│  ├─ devlog/                # günlük gelişim kaydı (YYYY-MM-DD.md; eskiler aylık)
 │  ├─ olcumler/              # performans/soak ölçümleri
 │  ├─ referans/              # araştırma ve inceleme notları
 │  ├─ destek/                # uzak PC için salt okunur tanılama betiği
