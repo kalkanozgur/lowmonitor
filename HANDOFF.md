@@ -1,47 +1,44 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-23 · **Güncelleyen:** Claude Code (claude-opus-5-6) · **Kaynak:** `main`, v1.7.0
-> En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da (son taşıma: 2026-12-23 "HANDOFF ayrıntıları").
+**Güncelleme:** 2026-12-26 · **Güncelleyen:** Claude Code (claude-sonnet-5-6) · **Kaynak:** `main`, son sürüm v1.7.0 (kurulu)
+> En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da.
 
 ## Durum
-- v1.7.0 yayında ve kullanıcının PC'sinde kurulu (2026-12-23 10:31); dosyalar yayındaki SHA-256 ile aynı.
-- Claude hook'ları üç girişte de `C:\Program Files\LowMonitor`'a bakıyor.
-- Tray yükü: tek oturumda ~3 ms/s, iki hesap aynı anda çalışırken ~7 ms/s; ~12 MB.
-- Tanılama raporu gizli `lowmonitor-reports` deposuna düşer; sunucu ve anahtar bakımı `infra/diag-worker/README.md`.
-- LowDeck (telefon) ve Gemini CLI kullanılmıyor; Antigravity CLI (`agy`) kullanılıyor.
+- `main`'de v1.7.0'dan sonraki her şey `CHANGELOG.md` > Unreleased'de; sürüm çıkarılmadı (tag kullanıcıda).
+- 2026-12-26 gece: sade tray menüsü, sol tık ayarı, yeni simgeler, Süreçler'de G/Ç + GPU + toplamlar, Geçmiş'te iki GPU, performans ve bellek iyileştirmeleri (#160–#169). Elle denenmedi.
+- Denemeye hazır release derlemesi: `target\ready-1226\release` (05:10, `main` e2847da).
+- 24 saatlik soak (`dev-2026-12-25-sayac`) sürüyor; 06:57 kapatmasıyla kesilir, açılışta devam eder. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
+- LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
 
 ## Açık sorun
-- Ayarlar ▸ "Alt ajan ayrıntısı" (`[ai] bubble_agents`) hiçbir şeyi değiştirmiyor: ADR-0068 Faz 2 yok
-- v1.7.0 için 24 saatlik yük ve bellek ölçümü yok; servis private belleği (#92 sonrası) da ölçülmedi, bütçe 3 MB
+- Servis belleği hedefin üstünde (soak 8,9 sa: private ort. 3,8 / en çok 5,0 MB, hedef <3 MB); #169 ~0,66 MB düşürmeli, gerçek serviste ölçülmedi
+- ADR-0068 Faz 2 yok; "Alt ajan ayrıntısı" ayarı gizli (`[ai] bubble_agents` korunur)
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
-- `agy usage` zaman aşımında yetim `language_server` kalabilir; Antigravity kapanınca Gemini havuzu yer tutucuya dönüyor
 - CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`)
 - Task Scheduler'da eski "LowMonitor soak" görevi kalmış olabilir (yönetici PowerShell ile bakılmalı)
 
 ## Açık sorular
+- Süreç başına ağ kullanımı ETW ister (yönetici): serviste yapılsın mı?
+- Canlı sekmesinde ikinci GPU: telefon protokolü değişir (onay gerekir)
+- "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
 - `lowmon-ui` veriyi doğrudan servisten mi alsın (rafta, kullanıcı 2026-11-17)?
-- Home Assistant olay bildirimi: ETW yetkisi ve özellik anahtarı nasıl olacak? (plan devlog'da)
-- MQTT köprüsü, `wss://`, 64'ten çok çekirdek, kod imzalama: spek §15
+- Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] ADR-0085'i ekranda dene: `DISK %` hücresi, Ayarlar'da yedek yuvadan HDD °C sürükleme; sonra bölüm doluluğu / az yer uyarısı
-- [ ] ADR-0079'u dene: Codex hook'larını kur, Codex'te güven ver, balon + simge nabzı + kısa satırlar
-- [ ] ADR-0080'i dene: ilk açılışta hook'lar, menü kutuları, Kısa / Uzun
-- [ ] ADR-0081'i dene: OpenCode çağrısında simge belirip kalkıyor mu, kırpışma rahatsız ediyor mu
-- [ ] ADR-0077'yi ekranda dene: Antigravity ve `agy` kapalıyken soluk son değer; `agy -p` bitince yenilenme
-- [ ] OpenCode token / model verisi AI sekmesine (`opencode db --format json`)
-- [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği (ikinci monitör, gizlenen taskbar), arayüzden port değiştirme, kurulumu iptal, USB "Güvenle kaldır", Esc, açık tema, GitHub'dan güncelleme
-- [ ] `TaskCreate` / `TaskUpdate` plan araçlarını oku (şimdi yalnız `update_plan`, `TodoWrite`)
-- [ ] `docs/referans/2026-12-22-kod-incelemesi.md` "Ayrı oturuma kalanlar" B–E
-- [ ] Servis: gece 03:00 bakımının sonucu, dakikalık özet boyutu, `run` modunda Ctrl+C, ölçüm sonrası EcoQoS ve `opt-level` karşılaştırması
+- [ ] Gece değişikliklerini elle dene: sağ tık menüsü, sol tık ayarı, simgeler (başlık, görev çubuğu, kısayol), Süreçler sütunları ve toplamları, "Dosya konumunu aç", Geçmiş'te iki GPU
+- [ ] ADR-0077, 0079, 0080, 0081, 0085'in denenmemiş kalan yerlerini dene
+- [ ] `lowmon-net` `one_sample` boru okumasında zaman aşımı yok (`docs/referans/2026-12-22-kod-incelemesi.md` madde C; B, D, E kodda çözülmüş)
+- [ ] Servis: gece 03:00 bakımının sonucu, dakikalık özet boyutu, `run` modunda Ctrl+C, EcoQoS ve `opt-level` karşılaştırması
 - [ ] Süreçler: UAC ile sonlandırmayı SYSTEM sürecinde dene
 - [ ] Sıcaklık alarmları servis geçmişine yazılmıyor (yeni ADR gerekir)
 - [ ] `lowmon-net` otomatik başlatma; LowDeck Claude etkinlik listesi (rafta)
+- [ ] `TaskCreate` / `TaskUpdate` plan araçlarını oku
 - [ ] widget-sync: telefonda widget, `lowmonitor-msix-fix` klasörü atlansın mı, exe'ye geçiş
+- [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
 
 ## Sıradaki 3 adım
-1. ADR-0068 Faz 2 → 3 (oturum paneli, dönen nokta) ya da o zamana dek ayarı gizle
-2. v1.7.0'ı 24 saat ölç (`scripts/soak.ps1`; CPU için `QueryProcessCycleTime`)
-3. Elle deneme listesi
+1. Gece değişikliklerini elle dene; sorun varsa düzelt
+2. Onayla v1.8.0 (CHANGELOG başlığı + Run workflow), kur
+3. Kurulumdan sonra ilk iş: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür)
 
 ## Dokunma
 - `docs/spesifikasyon.md` tek doğruluk kaynağı: sapma önce ADR. Kabul edilmiş ADR'nin karar metni değişmez
