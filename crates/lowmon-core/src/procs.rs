@@ -25,6 +25,8 @@ pub struct Proc<'a> {
     pub ws_bytes: u64,
     /// Başlangıçtan beri okunan + yazılan bayt (dosya ve aygıt; önbellekten okunan dahil).
     pub io_bytes: u64,
+    /// `io_bytes`'ın yazılan kısmı.
+    pub write_bytes: u64,
     /// UTF-16 görüntü adı; System gibi adsız süreçlerde boş.
     pub name: &'a [u16],
 }
@@ -84,6 +86,7 @@ pub fn each<'a>(buf: &'a [u64], mut f: impl FnMut(Proc<'a>)) {
                 ws_bytes: field(r, OFF_PRIVATE_WS),
                 // Reserved7 = IO_COUNTERS: [3] ReadTransferCount, [4] WriteTransferCount
                 io_bytes: (p.Reserved7[3] as u64).saturating_add(p.Reserved7[4] as u64),
+                write_bytes: p.Reserved7[4] as u64,
                 name,
             });
         }

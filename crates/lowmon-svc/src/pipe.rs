@@ -2,6 +2,7 @@
 //! Abone yoksa `publish` kilidi alıp hemen döner; mesaj serileştirilmez.
 use crate::{
     export::export,
+    netmon,
     query::{query, query_events},
     security::wide,
 };
@@ -536,8 +537,21 @@ fn client(pipe: Arc<Handle>, srv: &Server, id: u64) {
         }
     };
     reply(&ServerMsg::Ack);
+    // Ağ dinlemesi bağlantı açık kaldıkça sürer (ADR-0095)
+    let mut net = None;
     while let Ok(msg) = proto::read::<ClientMsg>(&mut rd) {
         match msg {
+            ClientMsg::QueryNet => {
+                if net.is_none() {
+                    net = netmon::watch().ok();
+                }
+                reply(&match &net {
+                    Some(w) => ServerMsg::Net(w.read()),
+                    None => ServerMsg::Error {
+                        code: ErrorCode::Unsupported,
+                    },
+                });
+            }
             ClientMsg::Subscribe { channels, rate_ms } => {
                 publ.subscribe(id, channels, rate_ms, tx.clone());
                 reply(&ServerMsg::Ack);

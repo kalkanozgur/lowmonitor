@@ -19,6 +19,8 @@ pub struct RawProc {
     pub ws_bytes: u64,
     /// Okunan + yazılan toplam bayt.
     pub io_bytes: u64,
+    /// `io_bytes`'ın yazılan kısmı.
+    pub write_bytes: u64,
     pub name: String,
 }
 
@@ -32,6 +34,9 @@ pub struct Row {
     pub ws_mb: u32,
     /// Disk ve aygıt G/Ç'si, KB/s (yumuşatılmış).
     pub io_kbps: u32,
+    /// Başlangıçtan beri okunan + yazılan ve yalnız yazılan bayt.
+    pub io_total: u64,
+    pub written: u64,
     /// GPU, 0.01 % biriminde; `None` = süreç açılamadı. Yalnız arayüz doldurur (ADR-0089).
     pub gpu: Option<u16>,
 }
@@ -117,6 +122,8 @@ impl Tracker {
                     cpu: cpu as u16,
                     ws_mb: (p.ws_bytes >> 20) as u32,
                     io_kbps,
+                    io_total: p.io_bytes,
+                    written: p.write_bytes,
                     gpu: None,
                 }
             })
@@ -203,6 +210,7 @@ mod sys {
                     cpu_100ns: p.cpu_100ns,
                     ws_bytes: p.ws_bytes,
                     io_bytes: p.io_bytes,
+                    write_bytes: p.write_bytes,
                     name: String::from_utf16_lossy(p.name),
                 })
             });
@@ -298,6 +306,7 @@ mod tests {
             ws_bytes: ws_mb << 20,
             // CPU sayacıyla aynı hızda büyüsün: testte G/Ç hızı elle hesaplanır
             io_bytes: cpu_100ns,
+            write_bytes: 0,
             name: format!("p{pid}.exe"),
         }
     }
