@@ -33,6 +33,19 @@ pub fn on_show_page(f: impl Fn(i32) + Send + Clone + 'static) {
     }
 }
 
+/// Başlık çubuğu, görev çubuğu ve Alt+Tab simgesi: exe'ye gömülü olan (`assets/embed-icon.rs`, kimlik 1).
+pub fn set_window_icon(w: &slint::winit_030::winit::window::Window) {
+    use slint::winit_030::winit::dpi::PhysicalSize;
+    use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowExtWindows};
+    use slint::winit_030::winit::window::Icon;
+    let load = |logical: f64| {
+        let px = (logical * w.scale_factor()).round() as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(px, px))).ok()
+    };
+    w.set_window_icon(load(16.0));
+    w.set_taskbar_icon(load(32.0));
+}
+
 /// İkinci kopya mevcut pencereyi öne getirip çıkar (tray "Arayüzü aç" tekrar tıklanınca).
 /// Ayarlar kaydedildi → tray yeniden yükler (`lowmon-tray` `WM_RELOAD`). bit 0 = ai + taskbar, bit 1 = deck.
 /// Tray kapalıysa `false` (ayar sonraki açılışta okunur).
