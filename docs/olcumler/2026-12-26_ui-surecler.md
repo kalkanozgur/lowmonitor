@@ -35,3 +35,15 @@
 - Karar: ana (ayrık) adaptörün toplamı tray'in canlı örneğinden (≤ 5 s); yoksa arayüz sorgular.
 - Uygulama içi (Süreçler, 90 s, iş parçacığı CPU'su): `gpu` 328 ms (önce, 1 koşu) → 344 / 203 / 266 ms; toplam tek çekirdek %0,78 → 0,71 – 0,92. Fark ölçüm gürültüsü içinde.
 
+## Tray sensör okuması: ikinci GPU aralığı
+
+`Sensors::read` (yalnız GPU'lar), `--release`, 120 okuma, 500 ms arayla (geçici test, depoda değil):
+
+| Durum | CPU ms / okuma | Süre ms / okuma |
+|---|---|---|
+| İkinci GPU her okumada | 6,12 | 32,2 |
+| İkinci GPU 5 okumada bir | 3,52 | 26,5 |
+
+- Karar: ikinci GPU 10 s'de bir (tray okuma aralığı 2 s). `RunningTime` birikimli olduğundan ortalama korunur; dakika içi tepe 10 s ortalamasıdır.
+- Uygulama içinde (tray süreci) ayrıca ölçülmedi.
+
