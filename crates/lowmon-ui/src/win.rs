@@ -418,7 +418,15 @@ fn runas(args: &str, show: SHOW_WINDOW_CMD, wait: bool) -> i32 {
 /// Servise `Control::ReloadConfig` (yalnız yükseltilmiş kopyada geçer: Admin token, spek §6.1).
 /// Yanıt toplayıcı döngüsünün bir tick'i kadar sürebilir: çağıran ayrı thread'de çalıştırır.
 pub fn reload_service() -> Result<(), String> {
-    use lowmon_core::proto::{self, ClientMsg, Control, PIPE_NAME, PROTO, Role};
+    use lowmon_core::proto::{self, ClientMsg, Control};
+    let mut f = open_service()?;
+    proto::write(&mut f, &ClientMsg::Control(Control::ReloadConfig)).map_err(|e| e.to_string())?;
+    ack(&mut f)
+}
+
+/// Servis pipe'ına bağlanır ve `Hello` gönderir.
+pub fn open_service() -> Result<std::fs::File, String> {
+    use lowmon_core::proto::{self, ClientMsg, PIPE_NAME, PROTO, Role};
     use std::os::windows::fs::OpenOptionsExt;
     // GENERIC_READ | FILE_WRITE_DATA: GENERIC_WRITE pipe DACL'ında yok (ADR-0018, tray ile aynı)
     let mut f = std::fs::OpenOptions::new()
@@ -430,10 +438,9 @@ pub fn reload_service() -> Result<(), String> {
         role: Role::Viewer,
     };
     proto::write(&mut f, &hello).map_err(|e| e.to_string())?;
-    // Servis Hello'yu da Ack'ler (`lowmon-svc` `pipe.rs`): önce o, sonra Control'ün sonucu
+    // Servis Hello'yu da Ack'ler (`lowmon-svc` `pipe.rs`)
     ack(&mut f)?;
-    proto::write(&mut f, &ClientMsg::Control(Control::ReloadConfig)).map_err(|e| e.to_string())?;
-    ack(&mut f)
+    Ok(f)
 }
 
 fn ack(r: &mut impl std::io::Read) -> Result<(), String> {

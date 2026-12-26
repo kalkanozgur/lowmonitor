@@ -2,9 +2,11 @@
 mod alarm;
 mod collect;
 mod cputemp;
+mod etw;
 mod export;
 mod firewall;
 mod keystore;
+mod netmon;
 mod pipe;
 mod query;
 mod retention;

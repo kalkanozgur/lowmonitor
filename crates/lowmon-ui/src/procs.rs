@@ -2,7 +2,7 @@
 
 pub use lowmon_deck::procs::*;
 
-use crate::netuse::Usage;
+use crate::netuse::Data;
 
 /// "12.3%"; < %0,05 → boş (liste sakin okunur; EMA kuyruğu "0.0%" göstermesin).
 pub fn fmt_cpu(cpu: u16) -> String {
@@ -59,17 +59,22 @@ pub struct Group<'a> {
     pub gpu: Option<u32>,
     /// Uygulamanın (exe adı) son 24 saatte indirdiği, gönderdiği bayt (ADR-0094).
     pub net: (u64, u64),
+    /// Üyelerin saniyede alıp gönderdiği bayt (ADR-0095).
+    pub rate: u64,
+    /// Üyelerin başlangıçlarından beri yazdığı bayt.
+    pub written: u64,
 }
 
 /// Süzgeçten geçenleri ada göre gruplar, gruplar ve üyeleri `key` (0 ad, 1 PID, 2 CPU, 3 bellek, 4 G/Ç,
-/// 5 GPU, 6 ağ) ile sıralanır.
+/// 5 GPU, 6 ağ 24 sa, 7 ağ hızı, 8 yazılan) ile sıralanır.
 pub fn group<'a>(
     rows: &'a [Row],
     filter: &str,
     key: i32,
     desc: bool,
-    net: &Usage,
+    net: &Data,
 ) -> Vec<Group<'a>> {
+    let rate = |pid: u32| net.rates.get(&pid).map_or(0, |r| r.0 + r.1);
     let mut map: std::collections::HashMap<&str, Group> = std::collections::HashMap::new();
     for r in rows.iter().filter(|r| matches(r, filter)) {
         let g = map.entry(&r.name).or_insert_with(|| Group {
@@ -79,8 +84,12 @@ pub fn group<'a>(
             ws_mb: 0,
             io_kbps: 0,
             gpu: None,
-            net: net.get(&r.name.to_lowercase()).copied().unwrap_or_default(),
+            net: net.day_of(&r.name),
+            rate: 0,
+            written: 0,
         });
+        g.rate += rate(r.pid);
+        g.written = g.written.saturating_add(r.written);
         g.io_kbps = g.io_kbps.saturating_add(r.io_kbps);
         if let Some(v) = r.gpu {
             g.gpu = Some(g.gpu.unwrap_or(0) + u32::from(v));
@@ -98,6 +107,8 @@ pub fn group<'a>(
                 3 => a.ws_mb.cmp(&b.ws_mb),
                 4 => a.io_kbps.cmp(&b.io_kbps),
                 5 => a.gpu.cmp(&b.gpu),
+                7 => rate(a.pid).cmp(&rate(b.pid)),
+                8 => a.written.cmp(&b.written),
                 _ => a.cpu.cmp(&b.cpu),
             })
         });
@@ -110,6 +121,8 @@ pub fn group<'a>(
             4 => a.io_kbps.cmp(&b.io_kbps),
             5 => a.gpu.cmp(&b.gpu),
             6 => (a.net.0 + a.net.1).cmp(&(b.net.0 + b.net.1)),
+            7 => a.rate.cmp(&b.rate),
+            8 => a.written.cmp(&b.written),
             _ => a.cpu.cmp(&b.cpu),
         })
         .then_with(|| a.name.cmp(b.name))
@@ -229,6 +242,8 @@ mod tests {
             cpu,
             ws_mb,
             io_kbps: cpu as u32,
+            io_total: 0,
+            written: 0,
             gpu: (pid != 5).then_some(cpu),
         };
         let rows = [
@@ -236,7 +251,7 @@ mod tests {
             r(11, "chrome.exe", 300, 20),
             r(5, "a.exe", 350, 900),
         ];
-        let g = group(&rows, "", 2, true, &Usage::new());
+        let g = group(&rows, "", 2, true, &Data::default());
         assert_eq!(
             g.iter()
                 .map(|g| (g.name, g.cpu, g.rows.len()))
@@ -244,15 +259,18 @@ mod tests {
             [("chrome.exe", 400, 2), ("a.exe", 350, 1)]
         );
         assert_eq!(g[0].rows[0].pid, 11); // üyeler de CPU'ya göre
-        let g = group(&rows, "", 3, true, &Usage::new());
+        let g = group(&rows, "", 3, true, &Data::default());
         assert_eq!(g[0].name, "a.exe");
-        let g = group(&rows, "", 0, false, &Usage::new());
+        let g = group(&rows, "", 0, false, &Data::default());
         assert_eq!(g[0].name, "a.exe");
-        assert_eq!(group(&rows, "11", 2, true, &Usage::new())[0].rows.len(), 1); // PID süzgeci
+        assert_eq!(
+            group(&rows, "11", 2, true, &Data::default())[0].rows.len(),
+            1
+        ); // PID süzgeci
         // G/Ç ve GPU toplanır; açılamayan süreç GPU'da en sona düşer
-        let g = group(&rows, "", 4, true, &Usage::new());
+        let g = group(&rows, "", 4, true, &Data::default());
         assert_eq!((g[0].name, g[0].io_kbps), ("chrome.exe", 400));
-        let g = group(&rows, "", 5, true, &Usage::new());
+        let g = group(&rows, "", 5, true, &Data::default());
         assert_eq!((g[0].gpu, g[1].gpu), (Some(400), None));
         assert_eq!(fmt_gpu(None, true), "—");
         assert_eq!(fmt_gpu(Some(1234), false), "");

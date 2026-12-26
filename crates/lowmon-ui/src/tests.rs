@@ -496,14 +496,23 @@ fn processes_page_with_totals() {
     let me = std::env::current_exe().unwrap();
     let me = me.file_name().unwrap().to_string_lossy().to_lowercase();
     PROCS.with_borrow_mut(|p| {
-        p.net_worker = None; // gerçek kayıt üzerine yazmasın
-        p.net = netuse::Usage::from([(me.clone(), (3_000_000_000, 5_000_000))]);
+        (p.day_worker, p.rate_worker) = (None, None); // gerçek veri üzerine yazmasın
+        p.net.day = netuse::Usage::from([(me.clone(), (3_000_000_000, 5_000_000))]);
+        p.net.rates = netuse::Rates::from([(std::process::id(), (2_500_000, 40_000))]);
     });
     g.set_sort_key(6);
     g.invoke_sort_changed();
     h.draw("procs-1-net");
     let top = g.get_rows().row_data(0).unwrap();
     assert_eq!((top.name.to_lowercase(), top.net.as_str()), (me, "2.80 GB"));
+    assert_eq!(top.net_rate.as_str(), "2.42 MB/s");
+    // Kendi sürecimizin ayrıntısı: toplam G/Ç ve anlık hız
+    g.invoke_select(std::process::id() as i32);
+    h.draw("procs-1-mine");
+    let d = g.get_detail();
+    assert!(d.net_rate.starts_with("↓ 2.38 MB/s"), "{}", d.net_rate);
+    assert!(!d.read.is_empty(), "test süreci dosya okudu");
+    g.invoke_close();
     // Ayrıntı açık: sütunlar daralır, G/Ç ve GPU panelde
     let pid = PROCS.with_borrow(|p| p.rows.iter().max_by_key(|r| r.io_kbps).map(|r| r.pid));
     g.invoke_select(pid.unwrap() as i32);

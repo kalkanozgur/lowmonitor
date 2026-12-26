@@ -34,9 +34,10 @@ pub(super) struct ProcUi {
     gpu_worker: Option<GpuWorker>,
     /// Son GPU örneği; `None` = henüz yok (ya da GPU okunamıyor).
     gpu: Option<GpuNow>,
-    /// Ağ kullanımı okuyucusu: yalnız sekme açıkken yaşar (ADR-0094).
-    pub(super) net_worker: Option<netuse::Worker>,
-    pub(super) net: netuse::Usage,
+    /// Ağ okuyucuları: yalnız sekme açıkken yaşarlar (ADR-0094, ADR-0095).
+    pub(super) day_worker: Option<netuse::Worker<netuse::Usage>>,
+    pub(super) rate_worker: Option<netuse::Worker<netuse::Rates>>,
+    pub(super) net: netuse::Data,
 }
 
 /// Bir GPU örneği: adaptör başına toplam % ve süreç başına 0.01 %.
@@ -114,7 +115,8 @@ impl Default for ProcUi {
             detail: ProcDetail::default(),
             gpu_worker: None,
             gpu: None,
-            net_worker: None,
+            day_worker: None,
+            rate_worker: None,
             net: Default::default(),
         }
     }
@@ -271,7 +273,8 @@ pub(super) fn procs_sync(ui: &MainWindow) {
     if active && !running {
         PROCS.with_borrow_mut(|p| {
             p.gpu_worker = GpuWorker::start();
-            p.net_worker = netuse::Worker::start();
+            p.day_worker = netuse::day_worker();
+            p.rate_worker = netuse::rate_worker();
         });
         procs_refresh(ui);
         let w = ui.as_weak();
@@ -293,7 +296,9 @@ pub(super) fn procs_sync(ui: &MainWindow) {
             p.tracker.reset();
             p.gpu_worker = None;
             p.gpu = None;
-            p.net_worker = None;
+            p.day_worker = None;
+            p.rate_worker = None;
+            p.net.rates.clear(); // eski hız gösterilmesin
         });
     }
 }
@@ -405,8 +410,11 @@ pub(super) fn procs_refresh(ui: &MainWindow) {
         p.rows = p.tracker.update(now_ms(), ncpu, raw, sort);
         let p = &mut *p;
         gpu_exchange(p);
-        if let Some(u) = p.net_worker.as_ref().and_then(netuse::Worker::latest) {
-            p.net = u;
+        if let Some(u) = p.day_worker.as_ref().and_then(netuse::Worker::latest) {
+            p.net.day = u;
+        }
+        if let Some(r) = p.rate_worker.as_ref().and_then(netuse::Worker::latest) {
+            p.net.rates = r;
         }
         if let Some(g) = &p.gpu {
             for r in &mut p.rows {
@@ -449,11 +457,20 @@ fn procs_render(ui: &MainWindow) {
             .max()
             .unwrap_or(0)
             .max(1) as f32;
-        let fmt_net = |(rx, tx): (u64, u64)| match rx + tx {
-            0 => slint::SharedString::default(),
+        let fmt_size = |n: u64| match n {
+            0..1024 => slint::SharedString::default(),
             n => lowmon_core::fmt::size(n).into(),
         };
-        let app_net = |name: &str| p.net.get(&name.to_lowercase()).copied().unwrap_or_default();
+        // 1 KB/s altı boş (G/Ç sütunu gibi)
+        let fmt_rate = |n: u64| match n {
+            0..1024 => slint::SharedString::default(),
+            n => lowmon_core::fmt::rate(n).into(),
+        };
+        let both = |(rx, tx): (u64, u64), unit: fn(u64) -> String| match (rx, tx) {
+            (0, 0) => slint::SharedString::default(),
+            _ => format!("↓ {}  ↑ {}", unit(rx), unit(tx)).into(),
+        };
+        let pid_rate = |pid: u32| p.net.rates.get(&pid).copied().unwrap_or_default();
         // Çubuklar listedeki en büyük grup/sürece göre
         let max_cpu = groups.iter().map(|g| g.cpu).max().unwrap_or(0).max(1) as f32;
         let max_ws = groups.iter().map(|g| g.ws_mb).max().unwrap_or(0).max(1) as f32;
@@ -478,16 +495,22 @@ fn procs_render(ui: &MainWindow) {
             io_frac: r.io_kbps as f32 / max_io,
             gpu: procs::fmt_gpu(r.gpu.map(u32::from), sampled).into(),
             gpu_frac: f32::from(r.gpu.unwrap_or(0)) / max_gpu,
-            // Kayıt uygulama başına: grup altı satırlarda yinelenmez
+            written: fmt_size(r.written),
+            net_rate: {
+                let (rx, tx) = pid_rate(r.pid);
+                fmt_rate(rx + tx)
+            },
+            // 24 saatlik kayıt uygulama başına: grup altı satırlarda yinelenmez
             net: if count == 0 {
                 Default::default()
             } else {
-                fmt_net(app_net(&r.name))
+                let (rx, tx) = p.net.day_of(&r.name);
+                fmt_size(rx + tx)
             },
             net_frac: if count == 0 {
                 0.0
             } else {
-                let (rx, tx) = app_net(&r.name);
+                let (rx, tx) = p.net.day_of(&r.name);
                 (rx + tx) as f32 / max_net
             },
             protected: procs::protected(r.pid, &r.name),
@@ -518,7 +541,9 @@ fn procs_render(ui: &MainWindow) {
                 io_frac: grp.io_kbps as f32 / max_io,
                 gpu: procs::fmt_gpu(grp.gpu, sampled).into(),
                 gpu_frac: grp.gpu.unwrap_or(0) as f32 / max_gpu,
-                net: fmt_net(grp.net),
+                written: fmt_size(grp.written),
+                net_rate: fmt_rate(grp.rate),
+                net: fmt_size(grp.net.0 + grp.net.1),
                 net_frac: (grp.net.0 + grp.net.1) as f32 / max_net,
                 protected: !procs::group_endable(grp.name)
                     || grp.rows.iter().all(|r| procs::protected(r.pid, &r.name)),
@@ -555,15 +580,10 @@ fn procs_render(ui: &MainWindow) {
                 ws: format!("{} MB", r.ws_mb).into(),
                 io: procs::fmt_io(r.io_kbps).into(),
                 gpu: procs::fmt_gpu(r.gpu.map(u32::from), sampled).into(),
-                net: match app_net(&r.name) {
-                    (0, 0) => Default::default(),
-                    (rx, tx) => format!(
-                        "↓ {}  ↑ {}",
-                        lowmon_core::fmt::size(rx),
-                        lowmon_core::fmt::size(tx)
-                    )
-                    .into(),
-                },
+                read: fmt_size(r.io_total.saturating_sub(r.written)),
+                written: fmt_size(r.written),
+                net: both(p.net.day_of(&r.name), lowmon_core::fmt::size),
+                net_rate: both(pid_rate(r.pid), lowmon_core::fmt::rate),
                 scale: format!("{:.0} %", scale * 100.0).into(),
                 ..p.detail.clone()
             });
@@ -777,6 +797,7 @@ pub(super) fn scan(_: &mut Vec<u64>) -> Vec<procs::RawProc> {
         cpu_100ns: t / 100 * w,
         ws_bytes: ((i as u64 + 1) * 90) << 20,
         io_bytes: t / 100 * w,
+        write_bytes: t / 200 * w,
         name: name.into(),
     })
     .collect()

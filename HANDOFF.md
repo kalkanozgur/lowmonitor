@@ -9,6 +9,7 @@
 - 24 saatlik soak (`dev-2026-12-25-sayac`) sürüyor; 06:57 kapatmasıyla kesilir, açılışta devam eder. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 - 12:30: AI sekmesi hızlandırıldı, Geçmiş kart sırası, Canlı'da kota kartları (ADR-0093). `target\ready-gpu` arayüzü bu sürüm; ekranda onay bekliyor.
 - 13:00: Süreçler'de "Ağ 24 sa" sütunu (ADR-0094, Windows kaydından). Anlık hız istenirse ETW yalnız sekme açıkken (servis + UAC).
+- 14:00: Süreçler'de toplam yazılan G/Ç ve anlık ağ hızı (ADR-0095). Hız için yeni servis gerekir; gerçek ETW denenmedi.
 - LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
 
 ## Açık sorun
@@ -20,7 +21,7 @@
 - Task Scheduler'da eski "LowMonitor soak" görevi kalmış olabilir (yönetici PowerShell ile bakılmalı)
 
 ## Açık sorular
-- Süreç başına anlık ağ hızı (ETW, servis + UAC): toplam sütunu denendikten sonra istenecek mi?
+- ADR-0095: LocalService ETW Kernel-Network açabiliyor mu (kurulu serviste denenecek)
 - Canlı sekmesinde ikinci GPU: telefon protokolü değişir (onay gerekir)
 - "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
 - `lowmon-ui` veriyi doğrudan servisten mi alsın (rafta, kullanıcı 2026-11-17)?

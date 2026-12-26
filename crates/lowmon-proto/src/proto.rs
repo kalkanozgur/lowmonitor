@@ -51,6 +51,9 @@ pub enum ClientMsg {
         from_ms: u64,
         to_ms: u64,
     },
+    /// Herkes. Süreç başına ağ baytı; ilk istek dinlemeyi açar, bağlantı kapanınca durur (ADR-0095).
+    /// Yanıt `Net`.
+    QueryNet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +130,8 @@ pub enum ServerMsg {
     },
     /// `CH_EVENT` aboneliğinde ilk çerçeve (`Ack`'tan önce): şu an Raised olan kural id'leri.
     Alarms(Vec<String>),
+    /// `QueryNet` yanıtı: (PID, alınan, gönderilen) bayt, dinleme başından beri.
+    Net(Vec<(u32, u64, u64)>),
 }
 
 fn invalid(e: impl ToString) -> io::Error {
