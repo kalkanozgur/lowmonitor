@@ -1,13 +1,15 @@
-//! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun.
+//! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun + çekirdek çubukları ve akıllı yuva (ADR-0097).
 //! CPU %, MEM %, ağ ↑↓ pipe `Sample`'ından (`Live`); GPU % / °C, CPU °C, disk % / °C `lowmon-sensors`'tan.
 //! Sensörler ayrı iş parçacığında, blok açıkken ya da deck sensör abonesi varken, 2 s'de bir okunur (PDH açılışı ~0,3 s,
 //! disk sorgusu 5–35 ms bekletir); sonuç `READING`'e yazılır, çizim UI thread'inde.
+mod smart;
+
 use crate::{Live, ai};
-use lowmon_ai::usage::Level;
 use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
-use lowmon_taskbar::{Grid, Line, SYS_SLOTS, Sys, SysCell};
-use std::cell::Cell;
+use lowmon_taskbar::{Bars, Grid, Line, SYS_SLOTS, SmartSlot, Sys, SysCell};
+use smart::{Smart, pct_steps, rgb, tone};
+use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::Duration;
@@ -42,7 +44,10 @@ const TEMP_NAMES: [&str; 3] = ["Temp.CPU", "Temp.GPU", "Temp.Disk"];
 
 thread_local! {
     static CFG: Cell<Option<Sys>> = const { Cell::new(None) };
+    static SMART: RefCell<Smart> = RefCell::default();
 }
+/// Süreç adı bundan eskiyse gösterilmez (servis varsayılanı 5 s'de bir yollar).
+const TOP_TTL: Duration = Duration::from_secs(15);
 
 /// Izgara ayarını uygular ve sensör iş parçacığını yeniden kurar (`[sys] enabled = false` → ızgara yok;
 /// iş parçacığı yalnız deck sensör abonesi varsa sürer, ADR-0033 / LowDeck `TOPIC_SENSORS`).
@@ -203,6 +208,7 @@ pub fn stop() {
     RUNNING.store(false, Ordering::Release);
     GRID.store(false, Ordering::Relaxed);
     CFG.set(None);
+    SMART.take();
     *READING.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -214,13 +220,23 @@ pub fn render() {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .unwrap_or_default();
-    let g = grid(
-        live.as_ref(),
-        &reading,
-        crate::TOTAL_KB.get(),
-        &cfg,
-        lowmon_taskbar::light_theme(),
-    );
+    let top = crate::TOP
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|t| t.0.elapsed() < TOP_TTL)
+        .map(|t| (t.1.clone(), (f64::from(t.2) / 100.0).round() as i32));
+    let g = SMART.with_borrow_mut(|st| {
+        grid(
+            live.as_ref(),
+            &reading,
+            crate::TOTAL_KB.get(),
+            &cfg,
+            lowmon_taskbar::light_theme(),
+            st,
+            top.as_ref().map(|(n, p)| (n.as_str(), *p)),
+        )
+    });
     ai::BAR.with_borrow_mut(|b| match b {
         Some(b) if g.rows[0].is_empty() => b.hide(BLOCK), // tüm hücreler kapalı
         Some(b) => b.show(BLOCK, g),
@@ -228,75 +244,115 @@ pub fn render() {
     });
 }
 
-fn level(v: i32, warn: i32, crit: i32) -> Level {
-    if v >= crit {
-        Level::Critical
-    } else if v >= warn {
-        Level::Warn
-    } else {
-        Level::Normal
-    }
-}
-
 /// Izgara içeriği. `live` yok (servis kapalı) ya da sensör yok → o hücre `—`, gri.
-pub fn grid(live: Option<&Live>, r: &Reading, mem_total_kb: u64, c: &Sys, light: bool) -> Grid {
-    let cell = |label: &str, v: Option<i32>, unit: &str, warn: i32, crit: i32| match v {
-        Some(v) => Line {
-            text: format!("{label}: {v} {unit}"),
-            rgb: ai::color(level(v, warn, crit), light),
-        },
-        None => Line {
-            text: format!("{label}: —"),
-            rgb: ai::color(Level::Dim, light),
-        },
-    };
-    let pct = |label, v| cell(label, v, "%", c.warn_pct, c.crit_pct);
-    let net = |label: &str, v: Option<u64>| Line {
-        text: format!("{label}: {}", v.map_or("—".into(), rate)),
-        rgb: ai::color(
-            if v.is_some() {
-                Level::Normal
-            } else {
-                Level::Dim
-            },
-            light,
-        ),
-    };
+/// `st`: ton histerezisi ve akıllı yuva; `top`: en çok CPU kullanan süreç (ad, %).
+pub fn grid(
+    live: Option<&Live>,
+    r: &Reading,
+    mem_total_kb: u64,
+    c: &Sys,
+    light: bool,
+    st: &mut Smart,
+    top: Option<(&str, i32)>,
+) -> Grid {
     let cpu = live.map(|l| (l.cpu as f64 / 100.0).round() as i32);
     let mem = live
         .filter(|_| mem_total_kb > 0)
         .map(|l| (100.0 * l.ram_kb as f64 / mem_total_kb as f64).round() as i32);
-    let line = |k: SysCell| match k {
-        SysCell::Cpu => pct("CPU", cpu),
-        SysCell::CpuC => cell("CPU", r.cpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
-        SysCell::Gpu => pct("GPU", r.gpu_pct.map(|v| v as i32)),
-        SysCell::GpuC => cell("GPU", r.gpu_c, "°C", c.temp_warn_c, c.temp_crit_c),
-        SysCell::Mem => pct("MEM", mem),
-        SysCell::Disk => pct("DISK", r.disk_pct.map(|v| v as i32)),
-        SysCell::DiskC => cell("HDD", r.disk_c, "°C", c.disk_warn_c, c.disk_crit_c),
+    let gpu = r.gpu_pct.map(|v| v as i32);
+    let disk = r.disk_pct.map(|v| v as i32);
+    let pct_st = pct_steps(c);
+    let mem_st = [60, 70, c.warn_pct, c.crit_pct];
+    let temp_st = [
+        c.temp_warn_c - 20,
+        c.temp_warn_c - 10,
+        c.temp_warn_c,
+        c.temp_crit_c,
+    ];
+    let disk_st = [
+        c.disk_warn_c - 10,
+        c.disk_warn_c - 5,
+        c.disk_warn_c,
+        c.disk_crit_c,
+    ];
+    let mut cell = |k: SysCell, label: &str, v: Option<i32>, unit: &str, steps: [i32; 4]| {
+        let t = st.tone(k, v, steps);
+        Line {
+            text: match v {
+                Some(v) => format!("{label}: {v} {unit}"),
+                None => format!("{label}: —"),
+            },
+            rgb: rgb(t, light),
+        }
+    };
+    // Ağ hattının kapasitesi bilinmiyor: en çok sarı
+    let net = |label: &str, v: Option<u64>| Line {
+        text: format!("{label}: {}", v.map_or("—".into(), rate)),
+        rgb: rgb(
+            match v {
+                Some(v) if v >= 10_000_000 => 2,
+                Some(v) if v >= 100_000 => 1,
+                _ => 0,
+            },
+            light,
+        ),
+    };
+    let mut line = |k: SysCell| match k {
+        SysCell::Cpu => cell(k, "CPU", cpu, "%", pct_st),
+        SysCell::CpuC => cell(k, "CPU", r.cpu_c, "°C", temp_st),
+        SysCell::Gpu => cell(k, "GPU", gpu, "%", pct_st),
+        SysCell::GpuC => cell(k, "GPU", r.gpu_c, "°C", temp_st),
+        SysCell::Mem => cell(k, "MEM", mem, "%", mem_st),
+        SysCell::Disk => cell(k, "DISK", disk, "%", pct_st),
+        SysCell::DiskC => cell(k, "HDD", r.disk_c, "°C", disk_st),
         SysCell::Up => net("↑", live.map(|l| l.tx_bps)),
         SysCell::Down => net("↓", live.map(|l| l.rx_bps)),
     };
     // Sütun = çift (üst, alt): ikisi de kapalıysa sütun çıkar, biri kapalıysa yeri boş kalır (satır kaymaz)
     let mut rows = [Vec::new(), Vec::new()];
+    let mut cpu_col = None;
     for pair in c.order[..SYS_SLOTS].chunks(2) {
         if pair.iter().any(|&k| c.shows(k)) {
+            if pair.contains(&SysCell::Cpu) && c.show_cpu {
+                cpu_col = Some(rows[0].len());
+            }
             for (row, &k) in rows.iter_mut().zip(pair) {
-                row.push(if c.shows(k) {
-                    line(k)
-                } else {
-                    Line {
-                        text: String::new(),
-                        rgb: 0,
-                    }
-                });
+                row.push(if c.shows(k) { line(k) } else { blank() });
             }
         }
     }
+    let shown = !rows[0].is_empty();
+    let bars = live
+        .filter(|l| c.cores && l.core_n > 0)
+        .zip(cpu_col)
+        .map(|(l, col)| Bars {
+            col,
+            bars: l.cores[..usize::from(l.core_n)]
+                .iter()
+                .map(|&v| {
+                    // 0.5 % birimi (200 = %100) → 0..10 yükseklik; renk CPU hücresiyle aynı eşikler
+                    let level = ((u16::from(v) + 10) / 20).min(10) as u8;
+                    (level, rgb(tone(i32::from(v / 2), pct_st), light))
+                })
+                .collect(),
+        });
+    let slot = (shown && c.smart != SmartSlot::Off)
+        .then(|| st.slot(live.map(|l| l.seq), [cpu, gpu, mem, disk], c, top, light))
+        .flatten()
+        .or_else(|| (shown && c.smart == SmartSlot::Fixed).then(|| [blank(), blank()]));
     Grid {
         rows,
         right: false,
         icon: None,
+        bars,
+        slot,
+    }
+}
+
+fn blank() -> Line {
+    Line {
+        text: String::new(),
+        rgb: 0,
     }
 }
 
@@ -330,6 +386,7 @@ mod tests {
             ram_kb: 14_000_000,
             rx_bps: 23_142,
             tx_bps: 686,
+            ..Live::default()
         };
         let r = Reading {
             gpu_pct: Some(0),
@@ -340,7 +397,10 @@ mod tests {
             gpu2_pct: None,
         };
         let c = Sys::default();
-        let g = grid(Some(&live), &r, 16_000_000, &c, false);
+        let draw = |live: Option<&Live>, c: &Sys, light| {
+            grid(live, &r, 16_000_000, c, light, &mut Smart::default(), None)
+        };
+        let g = draw(Some(&live), &c, false);
         let text =
             |row: usize| -> Vec<&str> { g.rows[row].iter().map(|l| l.text.as_str()).collect() };
         assert_eq!(
@@ -354,15 +414,13 @@ mod tests {
         assert!(!g.right);
         let rgb = |row: usize, col: usize| g.rows[row][col].rgb;
         assert_eq!(rgb(0, 0), 0xFFFFFF);
-        assert_eq!(rgb(0, 2), 0xF0A030); // MEM 88 ≥ 75
-        assert_eq!(rgb(1, 0), 0xF0A030); // CPU 81 °C ≥ 80
-        assert_eq!(rgb(1, 1), 0xE5484D); // GPU 92 °C ≥ 90
-        assert_eq!(rgb(1, 2), 0xFFFFFF);
+        assert_eq!(rgb(0, 2), 0xFF8A1F); // MEM 88 ≥ 75
+        assert_eq!(rgb(1, 0), 0xFF8A1F); // CPU 81 °C ≥ 80
+        assert_eq!(rgb(1, 1), 0xFF3B4E); // GPU 92 °C ≥ 90
+        assert_eq!(rgb(1, 2), 0x9A9A9A); // DISK 12 %: boşta
         // yedekteki disk sıcaklığı yuvaya alınınca görünür; sensör yoksa gri
-        let swapped = grid(
+        let swapped = draw(
             Some(&live),
-            &r,
-            16_000_000,
             &Sys {
                 order: lowmon_taskbar::parse_order("cpu,cpu_c,gpu,gpu_c,mem,disk_c,up,down,disk"),
                 ..c
@@ -372,14 +430,14 @@ mod tests {
         assert_eq!(swapped.rows[1][2].text, "HDD: —");
         assert_eq!(swapped.rows[1][2].rgb, 0x9A9A9A);
         // servis kapalı: CPU %, MEM, ağ boş; sensörler kalır
-        let g = grid(None, &r, 16_000_000, &c, true);
+        let g = draw(None, &c, true);
         assert_eq!(g.rows[0][0].text, "CPU: —");
         assert_eq!(g.rows[0][3].text, "↑: —");
         assert_eq!(g.rows[1][1].text, "GPU: 92 °C");
         assert_eq!(g.rows[0][0].rgb, 0x707070);
         // hücre seçimi (ADR-0053): çift kapalı → sütun çıkar; tek kapalı → yeri boş, satırlar kaymaz
         let rows = |c: Sys| -> [Vec<String>; 2] {
-            grid(Some(&live), &r, 16_000_000, &c, false)
+            draw(Some(&live), &c, false)
                 .rows
                 .map(|row| row.into_iter().map(|l| l.text).collect())
         };

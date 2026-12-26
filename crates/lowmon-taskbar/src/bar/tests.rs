@@ -229,3 +229,54 @@ fn counts_are_drawn_above_the_icon() {
     }
     assert!(some && !none, "{some} {none}");
 }
+
+#[test]
+fn smart_slot_keeps_width_and_bars_are_drawn() {
+    use windows_sys::Win32::Graphics::Gdi::GetPixel;
+    let cfg = Config::default();
+    let mut token = 0;
+    let input = GdiplusStartupInput {
+        GdiplusVersion: 1,
+        ..Default::default()
+    };
+    // SAFETY: girdi geçerli; jeton aşağıda kapatılır.
+    unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
+    let line = |s: &str| crate::Line {
+        text: s.into(),
+        rgb: 0x00FF00,
+    };
+    let fam = draw::font_family(&cfg.font);
+    let draw = |slot: Option<[crate::Line; 2]>, bars: Option<crate::Bars>| {
+        let grid = Grid {
+            rows: [vec![line("CPU: 5 %")], vec![line("CPU: 48 °C")]],
+            right: false,
+            icon: None,
+            bars,
+            slot,
+        };
+        draw::draw(&grid, 48, 96, &cfg, fam, &mut Vec::new()).unwrap()
+    };
+    let none = draw(None, None).w;
+    let empty = draw(Some([line(""), line("")]), None).w;
+    let long = draw(Some([line("DISK ↑ 100 %"), line("WWWWWWWWW… 100 %")]), None).w;
+    // kırmızı tam çubuk (COLORREF alt baytı)
+    let img = draw(
+        None,
+        Some(crate::Bars {
+            col: 0,
+            bars: vec![(10, 0xFF0000), (0, 0xFF0000)],
+        }),
+    );
+    // SAFETY: DC görüntüyle birlikte yaşar.
+    let red = |x, y| unsafe { GetPixel(img.dc, x, y) } & 0xFF > 0x80;
+    let (full, idle_low, idle_high) = (red(3, 24), red(6, 24), img.w - none);
+    // SAFETY: yukarıda alınanlar, bir kez.
+    unsafe {
+        GdipDeleteFontFamily(fam);
+        GdiplusShutdown(token);
+    }
+    assert_eq!(empty, long, "yuva genişliği içerikten bağımsız");
+    assert!(empty > none + 60, "{empty} {none}");
+    assert!(full && !idle_low, "{full} {idle_low}");
+    assert_eq!(idle_high, 2 * 2 + 1 + 4, "iki çubuk + boşluk");
+}

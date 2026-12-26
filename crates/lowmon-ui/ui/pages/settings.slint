@@ -24,7 +24,7 @@ export struct SettingsForm {
     monitor: int, font-pt: string,
     ai-on: bool, ai-mon: int, bubble: bool, bubble-verbose: bool, bubble-agents: int, bubble-transparency: string,
     ag-gemini: bool, ag-claude-gpt: bool, rotate-sec: string,
-    sys-on: bool, sys-mon: int, cpu-temp: bool,
+    sys-on: bool, sys-mon: int, cpu-temp: bool, sys-cores: bool, sys-smart: int,
     warn: string, crit: string, twarn: string, tcrit: string, dwarn: string, dcrit: string,
     bind: string, port: string,
 }
@@ -342,6 +342,16 @@ export component SettingsPage inherits Rectangle {
                             title: Lang.t("CPU sıcaklığı", "CPU temperature");
                             sub: Lang.t("Sensör okuma ~4 MiB ek bellek", "Sensor reading uses ~4 MiB more memory");
                             Toggle { checked: root.st.cpu-temp; toggled => { root.st.cpu-temp = !root.st.cpu-temp; } }
+                        }
+                        Row {
+                            title: Lang.t("Çekirdek çubukları", "Core bars");
+                            sub: Lang.t("CPU hücresinin solunda her çekirdeğin yükü (en yoğundan)", "Load of each core left of the CPU cell (busiest first)");
+                            Toggle { checked: root.st.sys-cores; toggled => { root.st.sys-cores = !root.st.sys-cores; } }
+                        }
+                        Row {
+                            title: Lang.t("Akıllı yuva", "Smart slot");
+                            sub: Lang.t("Yükselen göstergeyi ve en yoğun süreci gösterir", "Shows what is rising and the busiest process");
+                            ComboBox { width: 160px; model: [Lang.t("sabit genişlik", "fixed width"), Lang.t("boşta daralır", "shrinks when idle"), Lang.t("kapalı", "off")]; current-index <=> root.st.sys-smart; }
                         }
                         Row {
                             title: Lang.t("Hücre yerleşimi", "Cell layout");
