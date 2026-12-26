@@ -10,7 +10,7 @@ import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
 import { HistoryPage, Hist } from "pages/history.slint";
 import { ProcessesPage, Procs, ProcRow, ProcDetail, ProcTotal } from "pages/processes.slint";
-import { AiPage, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight } from "pages/ai.slint";
+import { AiPage, Quotas, Ai, AiStat, QuotaCard, AcctChip, RankRow, LegendItem, GroupRow, SessRow, Insight } from "pages/ai.slint";
 import { SettingsPage, SettingsForm, SvcForm, TrayState } from "pages/settings.slint";
 import { EventsPage, Events, EventRow, ActiveAlarm } from "pages/events.slint";
 
@@ -36,10 +36,6 @@ export component MainWindow inherits Window {
     property <int> alarm-count: Events.active.length;
     // AI (Claude) kullanımı (ADR-0032): tray'deki deck değişince push eder
     in property <int> ai-state: 0; // 0 = bekleniyor, 1 = veri var, 2 = tray'de veri yok
-    in property <string> ai-session;
-    in property <string> ai-week;
-    in property <int> ai-session-level; // 0 normal, 1 uyarı, 2 kritik, 3 eski
-    in property <int> ai-week-level;
     in property <string> ai-note;
     in property <string> ai-rate; // token tüketimi (rapor varsa)
     in-out property <int> tab: 0; // 0 = Canlı, 1 = Geçmiş, 2 = Süreçler, 3 = AI, 4 = Ayarlar, 5 = Olaylar (menüde yok: sağ üstteki zil)
@@ -212,29 +208,12 @@ export component MainWindow inherits Window {
         // --- Canlı ---
         if root.tab == 0: VerticalLayout {
             spacing: 12px;
-            // AI bandı: yalnız veri varken; renkler taskbar ile aynı (uyarı turuncu, kritik kırmızı, eski gri)
-            if root.connected && root.ai-state == 1: Rectangle {
-                background: Theme.surface;
-                border-radius: 6px;
-                height: 32px;
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 24px;
-                    Text { text: "Claude"; color: Theme.dim; font-size: 13px; vertical-alignment: center; }
-                    for row in [
-                        { text: root.ai-session, level: root.ai-session-level },
-                        { text: root.ai-week, level: root.ai-week-level },
-                        { text: root.ai-rate, level: 0 },
-                    ]: Text {
-                        text: row.text;
-                        color: row.level == 3 ? Theme.dim : row.level == 2 ? Theme.critical : row.level == 1 ? Theme.caution : Theme.text;
-                        font-size: 14px;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    Text { text: root.ai-note; color: Theme.dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                }
+            // AI limitleri (ADR-0093): AI sekmesindeki kota kartları; altında tüketim hızı ve okuma notu
+            if !root.tray.no-ai && Ai.quotas.length > 0: Quotas { clicked => { root.tab = 3; } }
+            if !root.tray.no-ai && root.connected && root.ai-state == 1 && (root.ai-rate != "" || root.ai-note != ""): HorizontalLayout {
+                spacing: 12px;
+                Text { text: root.ai-rate; color: Theme.dim; font-size: Theme.font-caption; }
+                Text { text: root.ai-note; color: Theme.dim; font-size: Theme.font-caption; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
             }
             LivePage { live: root.live; vertical-stretch: 1; open(i) => { Hist.focus = i; root.tab = 1; } }
         }

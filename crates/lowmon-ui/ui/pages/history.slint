@@ -1,4 +1,4 @@
-// Geçmiş sekmesi (ADR-0054): aralık çipleri + ‹ › kaydırma, tekerlekle yakınlaştırma, 3 + 2 kart (yuva 5–9),
+// Geçmiş sekmesi (ADR-0054): aralık çipleri + ‹ › kaydırma, tekerlekle yakınlaştırma, 3 + 2 kart (yuva 5–9, sırası sürüklenerek değişir),
 // ortak imleç (tüm kartlarda aynı an), alarm aralıkları grafikte bant. Sorgu yalnız kullanıcı eylemiyle (timer yok).
 import { Theme } from "../theme.slint";
 import { Lang } from "../lang.slint";
@@ -21,6 +21,8 @@ export global Hist {
     callback choose(int); // hazır aralık
     callback pan(int); // -1 geri, +1 ileri (bir aralık genişliği)
     callback now(); // bitişi şimdiye çek, genişlik aynı
+    in property <[int]> pos; // kart i'nin konumu (ADR-0093); boş = varsayılan
+    callback move(int, int); // kart, hedef konum (-1 = dışarı): oradaki kartla yer değiştirir
 }
 
 export component HistoryPage inherits VerticalLayout {
@@ -48,7 +50,7 @@ export component HistoryPage inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         Text {
-            text: Lang.t("Tekerlek: yakınlaştır · Tık: büyüt", "Wheel: zoom · Click: enlarge");
+            text: Lang.t("Tekerlek: yakınlaştır · Tık: büyüt · Başlıktan sürükle: sırala", "Wheel: zoom · Click: enlarge · Drag title: reorder");
             color: Theme.dim;
             font-size: Theme.font-caption;
             vertical-alignment: center;
@@ -67,17 +69,40 @@ export component HistoryPage inherits VerticalLayout {
         vertical-stretch: 1;
         clicked => { Hist.focus = -1; }
     }
-    if Hist.focus < 0: GridLayout {
-        spacing: Theme.gap;
+    // Kartlar sabit (kart i = yuva 5 + i); yalnız yerleri değişir: konum 0..2 üst sıra, 3..4 alt sıra
+    if Hist.focus < 0: area := Rectangle {
+        property <int> over: -1; // sürüklenen kartın altındaki konum
+        property <length> rh: (self.height - Theme.gap) / 2;
+        property <length> w3: (self.width - 2 * Theme.gap) / 3;
+        property <length> w2: (self.width - Theme.gap) / 2;
         vertical-stretch: 1;
-        Row {
-            MetricCard { colspan: 2; c: Hist.cards[0]; slot: 5; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 0; } }
-            MetricCard { colspan: 2; c: Hist.cards[1]; slot: 6; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 1; } }
-            MetricCard { colspan: 2; c: Hist.cards[2]; slot: 7; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 2; } }
+        min-height: 300px + Theme.gap;
+        pure function pos-at(x: length, y: length) -> int {
+            if (x < 0px || y < 0px || x >= self.width || y >= self.height) { return -1; }
+            if (y < self.rh + Theme.gap / 2) { return min(2, floor(x / (self.w3 + Theme.gap))); }
+            return 3 + min(1, floor(x / (self.w2 + Theme.gap)));
         }
-        Row {
-            MetricCard { colspan: 3; c: Hist.cards[3]; slot: 8; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 3; } }
-            MetricCard { colspan: 3; c: Hist.cards[4]; slot: 9; track: true; cursor: Hist.cursor; axis-from: Hist.axis-from; axis-span: Hist.axis-span; axis-to: Hist.axis-to; clicked => { Hist.focus = 4; } }
+        for i in 5: MetricCard {
+            property <int> pos: Hist.pos.length > i ? Hist.pos[i] : i;
+            x: self.pos < 3 ? self.pos * (area.w3 + Theme.gap) : (self.pos - 3) * (area.w2 + Theme.gap);
+            y: self.pos < 3 ? 0px : area.rh + Theme.gap;
+            width: self.pos < 3 ? area.w3 : area.w2;
+            height: area.rh;
+            c: Hist.cards[i];
+            slot: 5 + i;
+            track: true;
+            cursor: Hist.cursor;
+            axis-from: Hist.axis-from;
+            axis-span: Hist.axis-span;
+            axis-to: Hist.axis-to;
+            draggable: true;
+            highlight: area.over == self.pos;
+            clicked => { Hist.focus = i; }
+            dragged(mx, my) => { area.over = area.pos-at(self.x + mx, self.y + my); }
+            dropped(mx, my) => {
+                area.over = -1;
+                Hist.move(i, area.pos-at(self.x + mx, self.y + my));
+            }
         }
     }
 }

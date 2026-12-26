@@ -15,8 +15,11 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Süreçler üst şeridinde kaydedilen (commit) bellek ve dizüstünde pil yüzdesi + güç (W)
 - Süreçler'de süreç başına G/Ç ve GPU sütunları, üstte CPU / bellek / disk / ağ / GPU toplamları (ADR-0089)
 - Geçmiş'te hibrit sistemlerin ayrık ve tümleşik GPU kullanımı ayrı çizgiler (ADR-0089)
+- Geçmiş kartları başlığından sürüklenerek sıralanır (ADR-0093)
+- Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 
 ### Değişti
+- AI sekmesi hızlı açılır: token satırları diskte önbelleklenir (okuma ~3,5–7 sn → ~0,15 sn), kotalar raporu beklemez, yüklenirken iskelet görünür (ADR-0093)
 - Süreç listesi tamponu gereken boyuta göre ayrılır (sabit 512 KB ilk blok yok): servis, arayüz ve tray'de ~0,66 MB daha az bellek (mikro ölçüm)
 - Tümleşik (ikinci) GPU 2 s yerine 10 s'de bir örneklenir (geçmişte 10 s ortalaması): sensör okuması CPU'su ~6,1 → ~3,5 ms (mikro ölçüm)
 - Süreçler sekmesi ayrık GPU'ya ikinci kez sormuyor (toplam tray'den): GPU örneği CPU'su ~7 → ~5 ms, süresi 70 → 5 ms (ayrı ölçüm; uygulama CPU'sunda fark gürültü içinde)

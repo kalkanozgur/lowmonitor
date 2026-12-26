@@ -29,11 +29,15 @@ export component MetricCard inherits Rectangle {
     in property <string> axis-from; // grafiğin altında: sol uç, genişlik, sağ uç
     in property <string> axis-span;
     in property <string> axis-to;
+    in property <bool> draggable; // başlığından sürüklenir (Geçmiş sıralaması)
+    in property <bool> highlight; // bırakılacak yer
     callback clicked();
+    callback dragged(length, length); // imleç, karta göre
+    callback dropped(length, length);
     background: Theme.surface;
     border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: Theme.stroke;
+    border-width: root.highlight ? 2px : 1px;
+    border-color: root.highlight ? Theme.accent : Theme.stroke;
     // Eşit genişlik: metin uzunluğu kartı büyütmesin
     preferred-width: 0px;
     min-width: 0px;
@@ -45,7 +49,7 @@ export component MetricCard inherits Rectangle {
         padding: 16px;
         padding-bottom: 12px;
         spacing: 4px;
-        Text { text: root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
+        Text { text: (root.draggable ? "⠿  " : "") + root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
         HorizontalLayout {
             spacing: 10px;
             Text {
@@ -88,6 +92,23 @@ export component MetricCard inherits Rectangle {
             Text { text: root.axis-from; color: Theme.dim; font-size: 11px; width: 33%; overflow: elide; }
             Text { text: root.axis-span; color: Theme.dim; font-size: 11px; horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
             Text { text: root.axis-to; color: Theme.dim; font-size: 11px; width: 33%; horizontal-alignment: right; overflow: elide; }
+        }
+    }
+    // Başlık tutamacı: az kıpırdarsa tık, uzağa bırakılırsa taşıma
+    if root.draggable: TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 40px;
+        mouse-cursor: self.pressed ? grabbing : grab;
+        moved => { root.dragged(self.mouse-x, self.mouse-y); }
+        pointer-event(e) => {
+            if (e.button != PointerEventButton.left || e.kind != PointerEventKind.up) { return; }
+            if (abs((self.mouse-x - self.pressed-x) / 1px) < 8 && abs((self.mouse-y - self.pressed-y) / 1px) < 8) {
+                root.clicked();
+            } else {
+                root.dropped(self.mouse-x, self.mouse-y);
+            }
         }
     }
 }

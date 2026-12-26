@@ -33,6 +33,7 @@ export global Ai {
     in property <[float]> heat; // 7 gün (Pzt önce) × 24 saat, 0..1
     in property <[string]> heat-tips;
     in property <string> status;
+    in property <bool> ready; // ilk rapor geldi; gelene dek iskelet
     in-out property <int> provider: 0; // 0 = tümü, 1.. = Claude, Codex, Antigravity, OpenCode
     in-out property <int> range: 1; // 0 = 24 sa, 1 = 7 gün, 2 = 30 gün
     in-out property <string> project; // "" = tümü
@@ -109,7 +110,8 @@ component Meter inherits HorizontalLayout {
     Text { text: root.text; color: Theme.text; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; min-width: 34px; }
 }
 
-component Quotas inherits Rectangle {
+export component Quotas inherits Rectangle {
+    callback clicked();
     property <int> cols: self.width >= 640px ? max(1, min(4, Ai.quotas.length)) : 2;
     property <int> lines: Ai.quotas.length == 0 ? 0 : floor((Ai.quotas.length - 1) / self.cols) + 1;
     height: self.lines * 96px + max(0, self.lines - 1) * Theme.gap;
@@ -122,6 +124,7 @@ component Quotas inherits Rectangle {
         border-radius: Theme.radius;
         border-width: 1px;
         border-color: Theme.stroke;
+        TouchArea { clicked => { root.clicked(); } }
         VerticalLayout {
             padding: 10px;
             spacing: 4px;
@@ -134,6 +137,38 @@ component Quotas inherits Rectangle {
             if q.w-pct >= 0: Meter { label: "W"; pct: q.w-pct; level: q.w-level; text: q.w-text; tick: q.w-tick; tint: Pal.pick(q.color); }
             Text { text: q.note; color: Theme.dim; font-size: 11px; overflow: elide; vertical-stretch: 1; vertical-alignment: bottom; }
         }
+    }
+}
+
+// Rapor kurulurken yerleşimin boş hâli; yalnız o sırada çizilir (nabız animasyonu)
+component Bone inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: parent.width * 0.4;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.subtle;
+        opacity: 0.4 + 0.6 * abs(sin(animation-tick() / 1.6s * 360deg));
+    }
+}
+
+component Skeleton inherits VerticalLayout {
+    spacing: 10px;
+    HorizontalLayout {
+        spacing: Theme.gap;
+        height: 78px;
+        for i in 4: Bone { }
+    }
+    Bone { height: 230px; }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        height: 160px;
+        for i in 2: Bone { }
     }
 }
 
@@ -313,7 +348,8 @@ export component AiPage inherits ScrollView {
         }
 
         Quotas { }
-        Stats { }
+        if !Ai.ready: Skeleton { }
+        if Ai.ready: Stats { }
         for n in Ai.insights: Rectangle {
             height: 28px;
             border-radius: Theme.radius-small;
@@ -325,7 +361,7 @@ export component AiPage inherits ScrollView {
             Text { x: 12px; width: parent.width - 36px; height: parent.height; text: n.text; color: Theme.text; font-size: Theme.font-caption; vertical-alignment: center; overflow: elide; }
             if n.kind > 0: Text { x: parent.width - 20px; height: parent.height; text: "→"; color: Theme.dim; vertical-alignment: center; }
         }
-        Card {
+        if Ai.ready: Card {
             title: Lang.t("Zaman içinde harcama", "Spend over time");
             note: Lang.t("efektif token · tıkla → o dilim · ", "effective tokens · click a column · ") + Ai.bin;
             HorizontalLayout {
@@ -340,14 +376,14 @@ export component AiPage inherits ScrollView {
             }
             Chart { slot: 11; kind: 20; scale: Ai.scale; height: 170px; clicked-at(f) => { Ai.column(f); } }
         }
-        if root.wide: HorizontalLayout {
+        if Ai.ready && root.wide: HorizontalLayout {
             spacing: Theme.gap;
             Projects { horizontal-stretch: 1; preferred-width: 100px; }
             Models { horizontal-stretch: 1; preferred-width: 100px; }
         }
-        if !root.wide: Projects { }
-        if !root.wide: Models { }
-        Heatmap { }
+        if Ai.ready && !root.wide: Projects { }
+        if Ai.ready && !root.wide: Models { }
+        if Ai.ready: Heatmap { }
         if Ai.groups.length > 0: Card {
             title: Lang.t("Claude bağlamını ne dolduruyor", "What fills Claude's context");
             note: Lang.t("efektif token, oturum toplamları", "effective tokens, whole sessions");
@@ -367,7 +403,7 @@ export component AiPage inherits ScrollView {
                 Text { text: g.tokens; color: Theme.dim; font-size: Theme.font-caption; width: 56px; horizontal-alignment: right; vertical-alignment: center; }
             }
         }
-        Card {
+        if Ai.ready: Card {
             title: Lang.t("En pahalı oturumlar", "Costliest sessions");
             note: Lang.t("tıkla → ayrıntı", "click for details");
             for s in Ai.sessions: Rectangle {

@@ -8,27 +8,7 @@ pub(super) fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
         return;
     };
     ui.set_ai_state(1);
-    // 3 = soluk (eski veri), aksi halde tray'in seviyesi
-    let level = |w: &Option<AiWindow>| {
-        if a.stale {
-            3
-        } else {
-            w.map_or(0, |w| w.level.min(2) as i32)
-        }
-    };
-    let eta = |session: bool, w: &Option<AiWindow>| match w {
-        Some(w) if !a.stale => {
-            aitab::eta_text(session, w.pct as f64 / 10.0, w.resets_at as i64, now)
-        }
-        _ => String::new(),
-    };
-    ui.set_ai_session(
-        (ai_line(tr("Oturum", "Session"), &a.session, now) + &eta(true, &a.session)).into(),
-    );
-    ui.set_ai_week((ai_line(tr("Hafta", "Week"), &a.week, now) + &eta(false, &a.week)).into());
     ui.set_ai_rate(aitab::live_rate(now, local_offset_s()).into());
-    ui.set_ai_session_level(level(&a.session));
-    ui.set_ai_week_level(level(&a.week));
     let note = if !a.error.is_empty() {
         a.error.clone()
     } else if a.stale {
@@ -42,22 +22,6 @@ pub(super) fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
         a.source.clone()
     };
     ui.set_ai_note(note.into());
-}
-
-/// "Oturum %33 · 4s16dk" (taskbar ile aynı biçim).
-pub(super) fn ai_line(label: &str, w: &Option<AiWindow>, now: i64) -> String {
-    use lowmon_ai::text::{lang, pct, remaining};
-    match w {
-        None => format!("{label} —"),
-        Some(w) => {
-            let left = if w.resets_at == 0 {
-                "—".into()
-            } else {
-                remaining(lang(), w.resets_at as i64 - now)
-            };
-            format!("{label} {} · {left}", pct(lang(), w.pct as f64 / 10.0))
-        }
-    }
 }
 
 pub(super) fn show_metrics(ui: &MainWindow, m: &Metrics, offset: i64) {
