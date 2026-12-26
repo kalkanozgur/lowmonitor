@@ -310,9 +310,10 @@ thread_local! {
     static HIST: std::cell::RefCell<(History, String)> = std::cell::RefCell::new((History::default(), String::new()));
 }
 
-/// `--ai` / `--processes` / `--settings` → açılacak sekme.
+/// `--live` / `--ai` / `--processes` / `--settings` → açılacak sekme.
 fn page_arg(mut args: impl Iterator<Item = String>) -> Option<i32> {
     args.find_map(|a| match a.as_str() {
+        "--live" => Some(0),
         "--ai" => Some(3),
         "--processes" => Some(2),
         "--settings" => Some(4),

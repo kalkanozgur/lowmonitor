@@ -12,6 +12,8 @@
 //! Yükseltme gerekmez. Yalnız okunurken maliyet var: çağıran gösterge kapalıyken `read` çağırmaz.
 pub mod log;
 #[cfg(windows)]
+mod power;
+#[cfg(windows)]
 mod win;
 
 /// Bir okuma; `None` = kaynak yok ya da okunamadı.
@@ -47,6 +49,8 @@ impl Default for Sources {
     }
 }
 
+#[cfg(windows)]
+pub use power::CpuPower;
 #[cfg(windows)]
 pub use win::{GpuSample, ProcGpu, SecondGpu, Sensors, hybrid};
 

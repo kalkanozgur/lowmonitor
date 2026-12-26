@@ -9,7 +9,8 @@ use windows::core::{PCWSTR, w};
 
 /// Komut satırıyla açılabilen sayfalar: `(argüman, sekme, isimli olay)`. İkinci kopya olayı tetikler,
 /// çalışan kopya o sekmeye geçer (taskbar göstergesi ve tray sol tık).
-pub const PAGES: [(&str, i32, PCWSTR); 3] = [
+pub const PAGES: [(&str, i32, PCWSTR); 4] = [
+    ("--live", 0, w!(r"Local\LowMonitorUi.ShowLive")),
     ("--ai", 3, w!(r"Local\LowMonitorUi.ShowAi")),
     ("--processes", 2, w!(r"Local\LowMonitorUi.ShowProcesses")),
     ("--settings", 4, w!(r"Local\LowMonitorUi.ShowSettings")),
@@ -289,14 +290,27 @@ pub fn proc_details(pid: u32) -> (Option<String>, Option<String>) {
     (path, cmd)
 }
 
-/// Kaydedilen (commit) bellek: (kullanılan, sınır) bayt.
-pub fn commit() -> Option<(u64, u64)> {
-    use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
-    let mut i = PERFORMANCE_INFORMATION::default();
-    // SAFETY: yapı boyutuyla verilir, API yalnız onu doldurur.
-    unsafe { GetPerformanceInfo(&mut i, size_of::<PERFORMANCE_INFORMATION>() as u32) }.ok()?;
-    let page = i.PageSize as u64;
-    Some((i.CommitTotal as u64 * page, i.CommitLimit as u64 * page))
+/// Takas dosyalarında duran bellek, bayt; takas dosyası yoksa `None`.
+pub fn page_file() -> Option<u64> {
+    use windows::Win32::System::ProcessStatus::{ENUM_PAGE_FILE_INFORMATION, EnumPageFilesW};
+    use windows::core::BOOL;
+    const PAGE: u64 = 4096; // x64 ve ARM64 Windows
+    unsafe extern "system" fn add(
+        sum: *mut core::ffi::c_void,
+        i: *mut ENUM_PAGE_FILE_INFORMATION,
+        _: PCWSTR,
+    ) -> BOOL {
+        // SAFETY: `sum` aşağıdaki yerel değişken, `i` çağrı boyunca geçerli.
+        unsafe {
+            let sum = &mut *sum.cast::<Option<u64>>();
+            *sum = Some(sum.unwrap_or(0) + (*i).TotalInUse as u64);
+        }
+        true.into()
+    }
+    let mut pages: Option<u64> = None;
+    // SAFETY: geri çağrı yalnız bu çağrı sürerken çalışır.
+    unsafe { EnumPageFilesW(Some(add), (&raw mut pages).cast()) }.ok()?;
+    Some(pages? * PAGE)
 }
 
 /// Pil: (yüzde, güç mW; eksi = boşalıyor). Pil yoksa `None`; güç bilinmiyorsa 0.

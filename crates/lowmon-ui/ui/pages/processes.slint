@@ -32,7 +32,8 @@ export struct ProcRow {
 export struct ProcDetail { name: string, pid: string, path: string, cmd: string, started: string, cpu: string, ws: string, io: string, gpu: string, read: string, written: string, net: string, net-rate: string, scale: string }
 
 // Üst şeritteki sistem toplamı
-export struct ProcTotal { label: string, value: string, extra: bool }
+// share: genişlik payı; room: hücrenin göründüğü en dar liste
+export struct ProcTotal { label: string, value: string, share: float, room: length }
 
 export global Procs {
     in property <[ProcRow]> rows;
@@ -204,10 +205,11 @@ export component ProcessesPage inherits HorizontalLayout {
                 padding-left: 16px;
                 spacing: 0px; // aralık hücrenin içinde: gizli hücre boşluk bırakmasın
                 for t in Procs.totals: cell := HorizontalLayout {
-                    // Dar şeritte ek hücreler (kaydedilen bellek, pil) gizlenir
-                    property <bool> shown: !t.extra || root.list-width >= 800px;
-                    horizontal-stretch: self.shown ? 1 : 0;
-                    min-width: t.label == "CPU" ? 40px : 0px;
+                    // Genişlik yalnız paydan gelir, metinden değil: değerler değişince hücreler kaymaz
+                    property <bool> shown: root.list-width >= t.room;
+                    horizontal-stretch: self.shown ? t.share : 0;
+                    min-width: 0px;
+                    preferred-width: 0px;
                     if cell.shown: VerticalLayout {
                         padding-right: 12px;
                         alignment: center;
