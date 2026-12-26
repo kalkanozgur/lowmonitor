@@ -4,7 +4,7 @@ Davranışın kaynağı [spesifikasyon.md](../spesifikasyon.md), gerekçelerin k
 
 ## 1. Bir bakışta
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph servis ["Windows servisi, session 0"]
     svc[lowmon-svc]
   end
