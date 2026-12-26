@@ -35,6 +35,20 @@
 - Karar: ana (ayrık) adaptörün toplamı tray'in canlı örneğinden (≤ 5 s); yoksa arayüz sorgular.
 - Uygulama içi (Süreçler, 90 s, iş parçacığı CPU'su): `gpu` 328 ms (önce, 1 koşu) → 344 / 203 / 266 ms; toplam tek çekirdek %0,78 → 0,71 – 0,92. Fark ölçüm gürültüsü içinde.
 
+## Süreç listesi tamponu (servis bellek bütçesi)
+
+`NtQuerySystemInformation` tamponu, 307 süreç / ~4800 iş parçacığı (gereken 568 KB), `--release`, 50 tarama, 2 tur (geçici test, depoda değil):
+
+| İlk ayırma · büyüme | Tampon | Private artışı | Private WS artışı |
+|---|---|---|---|
+| 512 KB sabit · ×1,5 (eski) | 860 KB | +1,36 MB | +1,35 MB |
+| Gereken kadar · ×1,5 | 860 KB | +0,86 MB | +0,85 MB |
+| Gereken kadar · ×1,25 (yeni) | 717 KB | +0,70 MB | +0,70 MB |
+
+- Neden: serbest bırakılan 512 KB ilk blok heap'te kalıyor.
+- Servis soak'ta private ort. 3,8 / en çok 5,0 MB, private WS 3,3 MB (hedef <3 MB, ADR-0026). Kurulu serviste etkisi yeni sürüm kurulunca soak ile ölçülür.
+- Ayrıca: bir tarama ~3,4 ms CPU; `topn_every = 5` ile servis CPU'sunun yaklaşık yarısı.
+
 ## Tray sensör okuması: ikinci GPU aralığı
 
 `Sensors::read` (yalnız GPU'lar), `--release`, 120 okuma, 500 ms arayla (geçici test, depoda değil):

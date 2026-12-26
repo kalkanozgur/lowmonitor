@@ -33,11 +33,9 @@ fn field(r: &[u8; 48], off: usize) -> u64 {
     u64::from_le_bytes(r[off..off + 8].try_into().unwrap_or_default())
 }
 
-/// `buf`'u doldurur. u64 → 8 bayt hizalı; boşsa 512 KB ayrılır, yetmezse ×1.5 büyür, küçülmez. Hata → `false`.
+/// `buf`'u doldurur. u64 → 8 bayt hizalı; gereken boyutun ×1.25'i ayrılır (boş tamponda çağrı boyutu
+/// söyler), küçülmez. Hata → `false`.
 pub fn snapshot(buf: &mut Vec<u64>) -> bool {
-    if buf.is_empty() {
-        *buf = vec![0; 512 * 1024 / 8];
-    }
     loop {
         let mut len = 0u32;
         // SAFETY: buf bayt boyutuyla birlikte veriliyor.
@@ -52,7 +50,9 @@ pub fn snapshot(buf: &mut Vec<u64>) -> bool {
         if st != STATUS_INFO_LENGTH_MISMATCH {
             return st >= 0;
         }
-        *buf = vec![0; ((len as usize).max(buf.len() * 8) * 3 / 2).div_ceil(8)];
+        // Sabit bir ilk blok ya da geniş pay servisin belleğinde kalıcı yer tutar (heap geri vermez)
+        // 4096 tabanı: boyut 0 bildirilirse boş tamponla döngüde kalınmasın
+        *buf = vec![0; ((len as usize).max(buf.len() * 8).max(4096) * 5 / 4).div_ceil(8)];
     }
 }
 
