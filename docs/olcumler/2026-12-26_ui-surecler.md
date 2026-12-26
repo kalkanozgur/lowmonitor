@@ -49,3 +49,15 @@
 - Servis soak'ta private ort. 3,8 / en çok 5,0 MB, private WS 3,3 MB (hedef <3 MB, ADR-0026). Kurulu serviste etkisi yeni sürüm kurulunca soak ile ölçülür.
 - Ayrıca: bir tarama ~3,4 ms CPU; `topn_every = 5` ile servis CPU'sunun yaklaşık yarısı.
 
+## Tray sensör okuması: ikinci GPU aralığı
+
+`Sensors::read` (yalnız GPU'lar), `--release`, 120 okuma, 500 ms arayla (geçici test, depoda değil):
+
+| Durum | CPU ms / okuma | Süre ms / okuma |
+|---|---|---|
+| İkinci GPU her okumada | 6,12 | 32,2 |
+| İkinci GPU 5 okumada bir | 3,52 | 26,5 |
+
+- Karar: ikinci GPU 10 s'de bir (tray okuma aralığı 2 s). `RunningTime` birikimli olduğundan ortalama korunur; dakika içi tepe 10 s ortalamasıdır.
+- Uygulama içinde (tray süreci) ayrıca ölçülmedi.
+

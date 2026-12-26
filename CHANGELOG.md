@@ -18,6 +18,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ### Değişti
 - Süreç listesi tamponu gereken boyuta göre ayrılır (sabit 512 KB ilk blok yok): servis, arayüz ve tray'de ~0,66 MB daha az bellek (mikro ölçüm)
+- Tümleşik (ikinci) GPU 2 s yerine 10 s'de bir örneklenir (geçmişte 10 s ortalaması): sensör okuması CPU'su ~6,1 → ~3,5 ms (mikro ölçüm)
 - Süreçler sekmesi ayrık GPU'ya ikinci kez sormuyor (toplam tray'den): GPU örneği CPU'su ~7 → ~5 ms, süresi 70 → 5 ms (ayrı ölçüm; uygulama CPU'sunda fark gürültü içinde)
 - Sağ tık menüsü sadeleşti, alt menüler kalktı; ayarlar Ayarlar sayfasında (ADR-0088)
 - AI sekmesi tek pano oldu: Claude, Codex, Antigravity ve OpenCode token harcaması, proje / model sıralaması, ısı haritası, kota kartları (ADR-0084)
@@ -30,6 +31,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- Arayüz penceresi (başlık çubuğu, görev çubuğu, Alt+Tab) genel exe simgesi yerine LowMonitor simgesini gösteriyor
 - `agy usage` zaman aşımında `agy`'nin başlattığı `language_server` geride kalmıyor
 - `agy` çıktıktan sonra başlattığı süreç çıktıyı açık tutarsa AI kotası okuması takılmıyor
 - Süreç ayrıntısında uzun yol "E:" sonrasında kırılmıyor; panel sığdığı için "Sonlandır" düğmesi kesilmiyor

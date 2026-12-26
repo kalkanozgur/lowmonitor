@@ -591,11 +591,16 @@ impl Hwinfo {
 
 /// Disk sıcaklığı bu kadar okumada bir yenilenir: sorgu ~5 ms bekletir (aygıt G/Ç), değer yavaş değişir.
 const DISK_EVERY: u32 = 15;
+/// İkinci GPU yalnız geçmişe yazılır ve sorgusu pahalı: bu kadar okumada bir. `RunningTime` birikimli
+/// olduğu için değer aradaki ortalamadır, kayıp yok.
+const GPU2_EVERY: u32 = 5;
 
 /// Açık kaynaklar; `Send` değil (tek iş parçacığında kurulup okunur).
 pub struct Sensors {
     gpu: Option<Gpu>,
     gpu2: Option<Gpu>,
+    /// İkinci GPU'nun son örneği
+    gpu2_pct: Option<u32>,
     disk_temp: bool,
     thermal: Option<Thermal>,
     /// CPU °C okunsun mu (ACPI termal bölge değer vermezse servisin PawnIO okuması)
@@ -620,6 +625,7 @@ impl Sensors {
         Self {
             gpu,
             gpu2,
+            gpu2_pct: None,
             disk_temp: s.disk_temp,
             thermal: s.cpu_temp.then(Thermal::open).flatten(),
             cpu_temp: s.cpu_temp,
@@ -651,10 +657,17 @@ impl Sensors {
         }
         self.reads = self.reads.wrapping_add(1);
         let (gpu_pct, gpu_c) = self.gpu.as_mut().map_or((None, None), Gpu::read);
+        if let Some(g) = &mut self.gpu2 {
+            if self.reads.is_multiple_of(GPU2_EVERY) {
+                self.gpu2_pct = Some(g.busy());
+            } else {
+                g.tick(); // yeni motor taraması aynı aralıkta kalsın
+            }
+        }
         Reading {
             gpu_pct,
             gpu_c,
-            gpu2_pct: self.gpu2.as_mut().map(Gpu::busy),
+            gpu2_pct: self.gpu2_pct,
             cpu_c: self
                 .thermal
                 .as_mut()
