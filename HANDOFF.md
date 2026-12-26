@@ -9,7 +9,7 @@
 - 24 saatlik soak (`dev-2026-12-25-sayac`) sürüyor; 06:57 kapatmasıyla kesilir, açılışta devam eder. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 - 12:30: AI sekmesi hızlandırıldı, Geçmiş kart sırası, Canlı'da kota kartları (ADR-0093). `target\ready-gpu` arayüzü bu sürüm; ekranda onay bekliyor.
 - 13:00: Süreçler'de "Ağ 24 sa" sütunu (ADR-0094, Windows kaydından). Anlık hız istenirse ETW yalnız sekme açıkken (servis + UAC).
-- 14:00: Süreçler'de toplam yazılan G/Ç ve anlık ağ hızı (ADR-0095). Hız için yeni servis gerekir; gerçek ETW denenmedi.
+- 13:30: Süreçler'de toplam yazılan G/Ç ve anlık ağ hızı (ADR-0095). Hız için yeni servis gerekir; gerçek ETW denenmedi.
 - LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
 
 ## Açık sorun
