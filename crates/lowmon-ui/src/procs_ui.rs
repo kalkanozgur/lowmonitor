@@ -43,10 +43,13 @@ struct GpuNow {
     procs: std::collections::HashMap<(u32, i64), Option<u16>>,
 }
 
+/// (süreç listesi, tray'in ana adaptör yüzdesi)
+type GpuAsk = (Vec<(u32, i64)>, Option<u32>);
+
 /// GPU örneklemesi ayrı thread'de: uyuyan ayrık GPU'nun sorgusu 50 ms'yi bulabilir (ADR-0089). Gönderici
 /// düşünce thread çıkar, süreç tutamaçları kapanır.
 struct GpuWorker {
-    tx: std::sync::mpsc::SyncSender<Vec<(u32, i64)>>,
+    tx: std::sync::mpsc::SyncSender<GpuAsk>,
     rx: std::sync::mpsc::Receiver<GpuNow>,
 }
 
@@ -54,7 +57,7 @@ impl GpuWorker {
     #[cfg(windows)]
     fn start() -> Option<Self> {
         use std::sync::mpsc::{channel, sync_channel};
-        let (tx, list_rx) = sync_channel::<Vec<(u32, i64)>>(1);
+        let (tx, list_rx) = sync_channel::<GpuAsk>(1);
         let (out_tx, rx) = channel();
         std::thread::Builder::new()
             .name("gpu".into())
@@ -63,13 +66,13 @@ impl GpuWorker {
                     return;
                 };
                 let mut first = true;
-                while let Ok(list) = list_rx.recv() {
+                while let Ok((list, primary)) = list_rx.recv() {
                     // Değerler iki örnek farkı: ilk istekte kısa bir aralıkla iki kez
                     if std::mem::take(&mut first) {
-                        gpu.sample(list.iter().copied());
+                        gpu.sample(list.iter().copied(), primary);
                         std::thread::sleep(std::time::Duration::from_millis(500));
                     }
-                    let s = gpu.sample(list.into_iter());
+                    let s = gpu.sample(list.into_iter(), primary);
                     let now = GpuNow {
                         totals: s.totals,
                         procs: s.procs,
@@ -287,14 +290,19 @@ pub(super) fn procs_sync(ui: &MainWindow) {
 }
 
 /// Üst şerit: canlı örnekten CPU / bellek / disk / ağ, GPU örnekleyicisinden adaptör toplamları.
-fn procs_totals(ui: &MainWindow) {
+/// Tray'in son canlı örneği; 5 s'den eskiyse yok.
+fn live_sample() -> Option<history::Sample> {
     let now = now_ms() / 1000;
-    let sample = HIST.with_borrow(|(h, _)| {
+    HIST.with_borrow(|(h, _)| {
         h.iter()
             .last()
             .copied()
             .filter(|s| now.saturating_sub(s.ts_s) <= 5)
-    });
+    })
+}
+
+fn procs_totals(ui: &MainWindow) {
+    let sample = live_sample();
     let (_, ram_mb) = LAST_M.get();
     let gb = |mb: f32| format!("{:.1}", mb / 1024.0);
     #[cfg(windows)]
@@ -365,8 +373,9 @@ fn gpu_exchange(p: &mut ProcUi) {
         if let Some(g) = w.rx.try_iter().last() {
             p.gpu = Some(g);
         }
-        let _ =
-            w.tx.try_send(p.rows.iter().map(|r| (r.pid, r.ctime)).collect());
+        let primary = live_sample().and_then(|s| s.gpu_pct).map(u32::from);
+        let list = p.rows.iter().map(|r| (r.pid, r.ctime)).collect();
+        let _ = w.tx.try_send((list, primary));
     }
 }
 

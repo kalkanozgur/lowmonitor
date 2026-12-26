@@ -20,3 +20,18 @@
 - Canlı: ölçülebilir fark yok (aralıklar örtüşüyor; `TotalProcessorTime` çözünürlüğü 15,6 ms).
 - Süreçler: ek ~0,6 – 0,9 puan tek çekirdek (toplam CPU'nun ~%0,05'i). Süreç başına GPU sorgusu ve süreç tutamaçları (süreç başına +1); yalnız sekme açıkken. Bellek aynı. Kabul (ADR-0089).
 - Sonradan eklenen kaydedilen bellek + pil (2 s'de birer çağrı) bu ölçümde yok; ölçülmedi.
+
+## GPU örneğinin kırılımı ve ana adaptör sorgusunun kaldırılması
+
+`ProcGpu::sample`, 307–308 süreç, `--release`, 60 örnek × 2 tur (geçici test, depoda değil):
+
+| Durum | CPU ms / örnek | Süre ms / örnek |
+|---|---|---|
+| Yalnız adaptör toplamları (süreç yok) | 4,4 – 5,0 | 63 – 68 |
+| Tüm süreçler | 7,0 – 7,3 | 70 – 84 |
+| Ana adaptör toplamı sorgulanmadan, yalnız toplam | 3,4 – 3,7 | 3,3 – 3,4 |
+| Ana adaptör toplamı sorgulanmadan, tüm süreçler | 4,7 – 5,0 | 5,0 – 5,1 |
+
+- Karar: ana (ayrık) adaptörün toplamı tray'in canlı örneğinden (≤ 5 s); yoksa arayüz sorgular.
+- Uygulama içi (Süreçler, 90 s, iş parçacığı CPU'su): `gpu` 328 ms (önce, 1 koşu) → 344 / 203 / 266 ms; toplam tek çekirdek %0,78 → 0,71 – 0,92. Fark ölçüm gürültüsü içinde.
+

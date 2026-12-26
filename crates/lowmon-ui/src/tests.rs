@@ -348,6 +348,7 @@ fn processes_page_with_totals() {
             dw: 40,
             rx: 300,
             tx: 5,
+            gpu_pct: Some(20),
             ..Default::default()
         }))
     });
@@ -365,6 +366,10 @@ fn processes_page_with_totals() {
     assert_eq!(totals[1].value, "16.0 / 32.0 GB");
     // Kaydedilen bellek gerçek makineden: "kullanılan / sınır GB"
     assert!(totals[2].value.ends_with(" GB"), "{totals:?}");
+    // Ana adaptörün toplamı tray'in örneğinden (GPU'suz makinede hücre yok)
+    if let Some(t) = totals.iter().find(|t| t.label.starts_with("GPU")) {
+        assert!(t.value.starts_with("20 %"), "{totals:?}");
+    }
     assert!(g.get_rows().row_count() > 5);
     // GPU'ya göre sıralama başlıktan
     g.set_sort_key(5);

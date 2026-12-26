@@ -16,7 +16,7 @@ fn cost_and_values() {
     let mut gpu = lowmon_sensors::ProcGpu::open().expect("GPU adaptörü");
     for round in 0..4 {
         let t = std::time::Instant::now();
-        let got = gpu.sample(procs.iter().copied());
+        let got = gpu.sample(procs.iter().copied(), None);
         println!("tur {round}: adaptörler {:?} %", got.totals);
         let got: std::collections::HashMap<_, _> = got
             .procs
