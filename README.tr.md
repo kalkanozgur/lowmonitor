@@ -23,7 +23,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 ## Özellikler
 ### Masaüstü arayüzü
 - Windows 11 tarzı (sistem teması ve vurgu rengi); sekmeler: Canlı, Geçmiş, Süreçler, AI, Ayarlar; olaylar sağ üstteki zilde. AI sekmesi Claude, Codex, Antigravity ve OpenCode için tek pano: kota kartları, zaman içinde harcama, projeler, modeller, gün × saat ısı haritası ve en pahalı oturumlar; grafik sütununa, projeye ya da modele tıklayınca süzülür, oturuma tıklayınca ayrıntısı açılır, kota çubuğundaki işaret pencerenin neresinde olduğunu gösterir (yalnız yerel dosyalardan okunur)
-- Süreçler: CPU ve belleğin yanında süreç başına G/Ç ve GPU, süreç başına anlık ağ hızı ve toplam yazılan, her uygulamanın son 24 saatteki ağ kullanımı, üstte sistem toplamları (kaydedilen bellek ve pil dahil); Geçmiş ayrık ve tümleşik GPU'yu ayrı çizer
+- Süreçler: CPU ve belleğin yanında süreç başına G/Ç ve GPU, süreç başına anlık ağ hızı ve toplam yazılan, her uygulamanın son 24 saatteki ağ kullanımı, üstte sistem toplamları (kaydedilen bellek ve pil dahil); Canlı ve Geçmiş ayrık ve tümleşik GPU'yu ayrı çizer
 - Tepsi simgesine sol tık arayüzü açar (ya da Süreçler, AI panosu, menü, hiçbiri: Ayarlar > Genel)
 - Tepsi simgesi ilk açılışta saatin yanında görünür (siz gizlemediyseniz), sağ tık menüsü koyu / açık temayı izler (belgelenmemiş Windows davranışı)
 - Tepsi simgesi: CPU (solda) ve RAM (sağda, ortadan yarık) için dörder bölme; beyaz, %60’tan sarı, %75’ten turuncu, %90’dan kesintisiz kırmızı blok; AI ajanı çalışırken ortada mor çizgi; servise ulaşılamazsa boş çerçeveler ve kırmızı çarpı
@@ -34,7 +34,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`deck.toml`, `taskbar.toml`, `ai
 
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / disk kullanım % / ↓; disk sıcaklığı sürükleyip geri alınabilir); hücreler ve boyut özelleştirilebilir (tray ▸ Göstergeler, `taskbar.toml` `[sys]`)
-- Beş tonlu gösterge ve çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı izler; isteğe bağlı yuva yükseleni yazar
+- Beş tonlu gösterge ve çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı izler
 - AI kullanım göstergesi (sağlayıcı başına iki kısa satır; isteğe bağlı Claude Code, Antigravity ve Codex etkinlik hook'ları; gösterilen sağlayıcılar için kendiliğinden kurulur; OpenCode çalışırken geçici simge): Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken (ve Antigravity `Stop` hook'undan sonra bir kez) `agy usage`'dan model havuzları; ikisi de kapalıyken son değer kalır, eskidikçe soluklaşır (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
 - Taskbar üzerinde fare tekerleği sistem sesini değiştirir ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; kapatılabilir)

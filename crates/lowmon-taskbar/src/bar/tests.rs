@@ -231,7 +231,7 @@ fn counts_are_drawn_above_the_icon() {
 }
 
 #[test]
-fn smart_slot_keeps_width_and_bars_are_drawn() {
+fn bars_are_drawn() {
     use windows_sys::Win32::Graphics::Gdi::GetPixel;
     let cfg = Config::default();
     let mut token = 0;
@@ -246,25 +246,18 @@ fn smart_slot_keeps_width_and_bars_are_drawn() {
         rgb: 0x00FF00,
     };
     let fam = draw::font_family(&cfg.font);
-    let draw = |slot: Option<[crate::Line; 2]>, bars: Vec<(u8, u32)>| {
+    let draw = |bars: Vec<(u8, u32)>| {
         let grid = Grid {
             rows: [vec![line("CPU: 5 %")], vec![line("CPU: 48 °C")]],
             right: false,
             icon: None,
             bars,
-            slot,
         };
         draw::draw(&grid, 48, 96, &cfg, fam, &mut Vec::new()).unwrap()
     };
-    let none = draw(None, Vec::new()).w;
-    let empty = draw(Some([line(""), line("")]), Vec::new()).w;
-    let long = draw(
-        Some([line("DISK ↑ 100 %"), line("WWWWWWWWW… 100 %")]),
-        Vec::new(),
-    )
-    .w;
+    let none = draw(Vec::new()).w;
     // kırmızı tam çubuk (COLORREF alt baytı)
-    let img = draw(None, vec![(10, 0xFF0000), (0, 0xFF0000)]);
+    let img = draw(vec![(10, 0xFF0000), (0, 0xFF0000)]);
     // SAFETY: DC görüntüyle birlikte yaşar.
     let red = |x, y| unsafe { GetPixel(img.dc, x, y) } & 0xFF > 0x80;
     let (full, idle_low, idle_high) = (red(3, 24), red(6, 24), img.w - none);
@@ -273,8 +266,6 @@ fn smart_slot_keeps_width_and_bars_are_drawn() {
         GdipDeleteFontFamily(fam);
         GdiplusShutdown(token);
     }
-    assert_eq!(empty, long, "yuva genişliği içerikten bağımsız");
-    assert!(empty > none + 60, "{empty} {none}");
     assert!(full && !idle_low, "{full} {idle_low}");
     assert_eq!(idle_high, 2 * 2 + 1 + 4, "iki çubuk + boşluk");
 }

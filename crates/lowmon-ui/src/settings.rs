@@ -8,17 +8,10 @@ pub use lowmon_deck::tomlw::{Val, apply, write};
 
 use crate::SettingsForm;
 use lowmon_ai::{Auth, text::Lang};
-use lowmon_taskbar::{BubbleAgents, Monitor, SmartSlot};
+use lowmon_taskbar::{BubbleAgents, Monitor};
 use std::io::Write;
 
 const AGENTS: [BubbleAgents; 3] = [BubbleAgents::List, BubbleAgents::Steps, BubbleAgents::Count];
-
-/// Akıllı yuva biçimi: (değer, `taskbar.toml` karşılığı); sıra ayar ekranındaki listeyle aynı
-const SMARTS: [(SmartSlot, &str); 3] = [
-    (SmartSlot::Fixed, "fixed"),
-    (SmartSlot::Compact, "compact"),
-    (SmartSlot::Off, "off"),
-];
 
 const MONS: [Monitor; 4] = [
     Monitor::Primary,
@@ -95,7 +88,6 @@ pub fn load() -> (SettingsForm, Vec<String>) {
             .unwrap_or(3) as i32,
         cpu_temp: tb.sys.cpu_temp,
         sys_cores: tb.sys.cores,
-        sys_smart: SMARTS.iter().position(|m| m.0 == tb.sys.smart).unwrap_or(0) as i32,
         warn: s(&tb.sys.warn_pct),
         crit: s(&tb.sys.crit_pct),
         twarn: s(&tb.sys.temp_warn_c),
@@ -228,12 +220,6 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
     );
     ch!(tb, cpu_temp, &["sys", "cpu_temp"], Val::Bool(new.cpu_temp));
     ch!(tb, sys_cores, &["sys", "cores"], Val::Bool(new.sys_cores));
-    ch!(
-        tb,
-        sys_smart,
-        &["sys", "smart"],
-        Val::Str(SMARTS[new.sys_smart.clamp(0, 2) as usize].1.into())
-    );
     let (w, c) = pair("%", &new.warn, &new.crit, 100)?;
     ch!(tb, warn, &["sys", "warn_pct"], Val::Int(w));
     ch!(tb, crit, &["sys", "crit_pct"], Val::Int(c));
@@ -428,7 +414,6 @@ mod tests {
             sys_mon: 0,
             ag_claude_gpt: false,
             rotate_sec: "12".into(),
-            sys_smart: 1,
             bubble_transparency: "70".into(),
             ..base()
         };
@@ -441,8 +426,7 @@ mod tests {
                 (&["ai", "bubble_transparency"][..], Val::Int(70)),
                 (&["ai", "rotate_sec"][..], Val::Int(12)),
                 (&["ai", "antigravity_claude_gpt"][..], Val::Bool(false)),
-                (&["sys", "monitor"][..], Val::Str("primary".into())),
-                (&["sys", "smart"][..], Val::Str("compact".into()))
+                (&["sys", "monitor"][..], Val::Str("primary".into()))
             ]
         );
         assert!(deck.is_empty());

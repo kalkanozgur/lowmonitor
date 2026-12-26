@@ -24,6 +24,8 @@ pub struct Sample {
     pub cpu_c: Option<i16>,
     pub gpu_pct: Option<u8>,
     pub gpu_c: Option<i16>,
+    /// İkinci adaptör (hibritte tümleşik); arayüz kendi okur, sensör mesajında yok (ADR-0099)
+    pub gpu2_pct: Option<u8>,
     pub disk_c: Option<i16>,
 }
 

@@ -48,7 +48,7 @@ impl Default for Sources {
 }
 
 #[cfg(windows)]
-pub use win::{GpuSample, ProcGpu, Sensors, hybrid};
+pub use win::{GpuSample, ProcGpu, SecondGpu, Sensors, hybrid};
 
 /// `D3DKMT_ADAPTERTYPE` bitleri (d3dkmthk.h).
 pub const ADAPTER_SOFTWARE: u32 = 1 << 2;

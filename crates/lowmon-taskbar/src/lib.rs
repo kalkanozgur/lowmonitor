@@ -112,21 +112,6 @@ pub struct Grid {
     pub icon: Option<Icon>,
     /// Bloğun en solundaki çekirdek çubukları (ADR-0097): (yükseklik 0..=10, 0xRRGGBB)
     pub bars: Vec<(u8, u32)>,
-    /// Sütunların solunda sabit genişlikte akıllı yuva (ADR-0097)
-    pub slot: Option<[Line; 2]>,
-}
-
-/// Akıllı yuva biçimi (ADR-0097, `[sys] smart`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SmartSlot {
-    /// Boşken yeri durur
-    Fixed,
-    /// Boşken blok daralır
-    Compact,
-    /// Varsayılan: yükseleni renk tonu zaten gösteriyor (ADR-0098)
-    #[default]
-    Off,
 }
 
 impl Grid {
@@ -137,7 +122,6 @@ impl Grid {
             right: true,
             icon: None,
             bars: Vec::new(),
-            slot: None,
         }
     }
 
@@ -346,7 +330,7 @@ pub fn set_ai_key(text: &str, key: &str, value: &str) -> String {
 }
 
 /// `[sys]`: sistem ızgarası (ADR-0033). Eşik: değer ≥ uyarı → turuncu, ≥ kritik → kırmızı.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sys {
     pub enabled: bool,
@@ -376,7 +360,8 @@ pub struct Sys {
     pub show_down: bool,
     /// CPU hücresinin solunda çekirdek çubukları (ADR-0097)
     pub cores: bool,
-    pub smart: SmartSlot,
+    /// Kaldırılan akıllı yuvanın anahtarı (ADR-0099): eski dosya hata vermesin diye okunur, kullanılmaz
+    pub smart: serde::de::IgnoredAny,
     /// Hücre sırası (ADR-0083): virgüllü ad listesi (`"cpu,cpu_c,…"`), ardışık çiftler bir sütun (üst, alt).
     /// İlk `SYS_SLOTS` hücre ızgarada; kalan yedek yuvada, çizilmez (ADR-0085)
     #[serde(deserialize_with = "de_order")]
@@ -506,7 +491,7 @@ impl Default for Sys {
             show_up: true,
             show_down: true,
             cores: true,
-            smart: SmartSlot::Off,
+            smart: serde::de::IgnoredAny,
             order: SYS_CELLS,
         }
     }
@@ -819,6 +804,12 @@ bubble = true
             },
         ]);
         assert!(g.right && g.rows[0].len() == 1 && g.rows[1][0].text == "b");
+    }
+
+    #[test]
+    fn removed_smart_key_is_ignored() {
+        let c = Config::parse("[sys]\nsmart = \"compact\"\nshow_gpu = false").unwrap();
+        assert!(!c.sys.show_gpu);
     }
 
     #[test]
