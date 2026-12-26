@@ -14,7 +14,13 @@ use windows_sys::Wdk::Graphics::Direct3D::{
     D3DKMTQueryAdapterInfo, D3DKMTQueryStatistics, KMTQAITYPE_ADAPTERPERFDATA,
     KMTQAITYPE_ADAPTERTYPE,
 };
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_PropertyW,
+    CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CM_LOCATE_DEVNODE_NORMAL,
+    CM_Locate_DevNodeW, CR_SUCCESS,
+};
+use windows_sys::Win32::Devices::Properties::DEVPKEY_Device_PowerData;
+use windows_sys::Win32::Foundation::{CloseHandle, DEVPROPKEY, HANDLE, INVALID_HANDLE_VALUE, LUID};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
@@ -36,6 +42,7 @@ use windows_sys::Win32::System::Threading::{
     EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_QUERY_INFORMATION,
     PROCESS_QUERY_LIMITED_INFORMATION, SetEvent,
 };
+use windows_sys::core::GUID;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -46,6 +53,59 @@ fn wide(s: &str) -> Vec<u16> {
 /// Çalışmış düğümler bu kadar okumada bir yeniden taranır (yeni başlayan motorlar görünsün).
 const RESCAN_EVERY: u32 = 30;
 
+// Uyuyan ayrık GPU'ya gönderilen her D3DKMT sorgusu onu D0'a kaldırır (ADR-0091); güç durumu PnP'den
+// okunur, bu aygıta dokunmaz.
+
+/// Adaptör LUID'inin aygıt özelliği (display sınıfı).
+const DEVPKEY_GPU_LUID: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x60b193cb_5276_4d0f_96fc_f173abad3ec6),
+    pid: 2,
+};
+
+/// Sabit boylu aygıt özelliği; yoksa / sığmazsa `None`.
+fn devnode_prop<const N: usize>(dev: u32, key: &DEVPROPKEY) -> Option<[u8; N]> {
+    let mut buf = [0u8; N];
+    let (mut kind, mut len) = (0, N as u32);
+    // SAFETY: tampon boyutuyla verilir; diğer çıktılar yerel.
+    let r = unsafe { CM_Get_DevNode_PropertyW(dev, key, &mut kind, buf.as_mut_ptr(), &mut len, 0) };
+    (r == CR_SUCCESS).then_some(buf)
+}
+
+/// Display sınıfında LUID'i eşleşen aygıt düğümü.
+fn find_devnode(luid: LUID) -> Option<u32> {
+    let want = (u64::from(luid.HighPart as u32) << 32) | u64::from(luid.LowPart);
+    let class = wide("{4d36e968-e325-11ce-bfc1-08002be10318}");
+    let flags = CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT;
+    let mut len = 0u32;
+    // SAFETY: filtre NUL sonlu; boy çıktısı yerel.
+    if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, class.as_ptr(), flags) } != CR_SUCCESS {
+        return None;
+    }
+    let mut ids = vec![0u16; len as usize];
+    // SAFETY: tampon boyutuyla verilir.
+    if unsafe { CM_Get_Device_ID_ListW(class.as_ptr(), ids.as_mut_ptr(), len, flags) } != CR_SUCCESS
+    {
+        return None;
+    }
+    ids.split(|&c| c == 0)
+        .filter(|id| !id.is_empty())
+        .find_map(|id| {
+            let id: Vec<u16> = id.iter().copied().chain(Some(0)).collect();
+            let mut dev = 0;
+            // SAFETY: kimlik NUL sonlu; çıktı yerel.
+            let found =
+                unsafe { CM_Locate_DevNodeW(&mut dev, id.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) }
+                    == CR_SUCCESS;
+            (found && devnode_prop(dev, &DEVPKEY_GPU_LUID).map(u64::from_le_bytes) == Some(want))
+                .then_some(dev)
+        })
+}
+
+/// `CM_POWER_DATA.PD_MostRecentPowerState` (@4): 1 = D0, 2..4 = uyuyor. Okunamazsa `false` (sorgulanır).
+fn asleep(dev: u32) -> bool {
+    devnode_prop::<64>(dev, &DEVPKEY_Device_PowerData).is_some_and(|b| b[4] > 1)
+}
+
 /// Seçilen adaptör: hibrit sistemde ayrık GPU, yoksa ilk donanım adaptörü (`pick_adapter`).
 struct Gpu {
     adapter: D3DKMT_ADAPTERINFO,
@@ -54,6 +114,8 @@ struct Gpu {
     nodes: Vec<(u32, i64)>,
     at: Instant,
     reads: u32,
+    /// Yalnız hibrit ayrık GPU: güç durumunun okunduğu aygıt düğümü
+    dev: Option<u32>,
 }
 
 impl Gpu {
@@ -64,11 +126,11 @@ impl Gpu {
         let first = pick_adapter(&types);
         let second = first.and_then(|f| second_adapter(&types, f));
         let mut out = (None, None);
-        for (i, (a, _)) in all.into_iter().enumerate() {
+        for (i, (a, kind)) in all.into_iter().enumerate() {
             if Some(i) == first {
-                out.0 = Some(Self::new(a));
+                out.0 = Some(Self::new(a, kind));
             } else if Some(i) == second {
-                out.1 = Some(Self::new(a));
+                out.1 = Some(Self::new(a, kind));
             } else {
                 close(a);
             }
@@ -76,7 +138,7 @@ impl Gpu {
         out
     }
 
-    fn new(adapter: D3DKMT_ADAPTERINFO) -> Self {
+    fn new(adapter: D3DKMT_ADAPTERINFO, kind: u32) -> Self {
         // SAFETY: yapı sıfırlanıp sorgu alanları doldurulur; sonuç yalnız başarıda okunur.
         let node_count = unsafe {
             let mut q: D3DKMT_QUERYSTATISTICS = std::mem::zeroed();
@@ -94,9 +156,16 @@ impl Gpu {
             nodes: Vec::new(),
             at: Instant::now(),
             reads: 0,
+            dev: (kind & crate::ADAPTER_HYBRID_DISCRETE != 0)
+                .then(|| find_devnode(adapter.AdapterLuid))
+                .flatten(),
         };
-        g.rescan();
+        g.rescan(); // açılışta uyuyor olsa da bir kez: düğüm listesi boş kalmasın
         g
+    }
+
+    fn asleep(&self) -> bool {
+        self.dev.is_some_and(asleep)
     }
 
     fn running(&self, node: u32) -> Option<i64> {
@@ -124,7 +193,12 @@ impl Gpu {
     }
 
     /// En yoğun motorun son okumadan bu yana kullanımı %. İlk okumada önceki örnek yok → 0.
-    fn busy(&mut self) -> u32 {
+    /// `None` = GPU uyuyor, hiçbir sorgu gönderilmedi.
+    fn busy(&mut self) -> Option<u32> {
+        if self.asleep() {
+            self.at = Instant::now();
+            return None;
+        }
         self.tick();
         let now = Instant::now();
         let dt = now.duration_since(self.at).as_nanos() as f64 / 100.0; // RunningTime birimi: 100 ns
@@ -137,20 +211,22 @@ impl Gpu {
                 self.nodes[i].1 = cur;
             }
         }
-        usage_pct(busiest, dt)
+        Some(usage_pct(busiest, dt))
     }
 
     /// Okuma sayacı: yeni çalışmaya başlayan motorlar (süreç sorguları için de) aralıkla taranır.
     fn tick(&mut self) {
         self.reads += 1;
-        if self.reads.is_multiple_of(RESCAN_EVERY) {
+        if self.reads.is_multiple_of(RESCAN_EVERY) && !self.asleep() {
             self.rescan();
         }
     }
 
-    /// (kullanım %, °C).
+    /// (kullanım %, °C). Uyuyan GPU: %0, sıcaklık yok.
     fn read(&mut self) -> (Option<u32>, Option<i32>) {
-        let busy = self.busy();
+        let Some(busy) = self.busy() else {
+            return (Some(0), None);
+        };
         // SAFETY: çıktı yapısı yerel, boyutuyla verilir; adaptör tutamacı açık.
         let temp = unsafe {
             let mut d: D3DKMT_ADAPTER_PERFDATA = std::mem::zeroed();
@@ -313,7 +389,7 @@ impl ProcGpu {
                 // Dışarıdan değer kesilince ilk kendi okuması uzun aralığın ortalaması olur:
                 // tabanı yenile, o turda son bilineni göster
                 None => {
-                    let own = g.busy();
+                    let own = g.busy().unwrap_or(0);
                     self.borrowed.take_if(|_| i == 0).unwrap_or(own)
                 }
             })
@@ -323,6 +399,8 @@ impl ProcGpu {
         self.at = now;
         let mut old = std::mem::take(&mut self.seen);
         let mut out = HashMap::new();
+        // Uyuyan GPU'da süreç çalışamaz: sorgulamak onu yalnız uyandırır
+        let awake: Vec<bool> = self.gpus.iter().map(|g| !g.asleep()).collect();
         for key in procs {
             let mut seen = old.remove(&key).unwrap_or_else(|| Seen {
                 process: Process::open(key.0),
@@ -333,6 +411,7 @@ impl ProcGpu {
                     .gpus
                     .iter()
                     .enumerate()
+                    .filter(|&(i, _)| awake[i])
                     .flat_map(|(i, g)| g.nodes.iter().map(move |&(node, _)| (i, g, node)))
                     .filter_map(|(i, g, node)| Some((i, node, self.running(h, g, node)?)))
                     .collect();
@@ -345,7 +424,12 @@ impl ProcGpu {
                     .max()
                     .unwrap_or(0);
                 // Açıldı ama hiçbir düğüm sorgulanamadıysa (kısıtlı tutamaç) değer bilinmiyor
-                let failed = cur.is_empty() && self.gpus.iter().any(|g| !g.nodes.is_empty());
+                let failed = cur.is_empty()
+                    && self
+                        .gpus
+                        .iter()
+                        .zip(&awake)
+                        .any(|(g, &a)| a && !g.nodes.is_empty());
                 seen.last = cur;
                 let pct = if elapsed > 0.0 {
                     (10_000.0 * busiest.max(0) as f64 / elapsed).min(10_000.0)
@@ -668,7 +752,7 @@ impl Sensors {
         let (gpu_pct, gpu_c) = self.gpu.as_mut().map_or((None, None), Gpu::read);
         if let Some(g) = &mut self.gpu2 {
             if self.reads.is_multiple_of(GPU2_EVERY) {
-                self.gpu2_pct = Some(g.busy());
+                self.gpu2_pct = Some(g.busy().unwrap_or(0));
             } else {
                 g.tick(); // yeni motor taraması aynı aralıkta kalsın
             }
@@ -695,4 +779,22 @@ pub fn hybrid() -> bool {
         close(a);
         found || t & crate::ADAPTER_HYBRID_DISCRETE != 0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hibrit sistemde ayrık GPU'nun aygıt düğümü bulunur ve güç durumu okunur; başka sistemde boş geçer.
+    #[test]
+    fn discrete_power_state_readable() {
+        for (a, kind) in adapters() {
+            if kind & crate::ADAPTER_HYBRID_DISCRETE != 0 {
+                let dev = find_devnode(a.AdapterLuid).expect("aygıt düğümü");
+                let data = devnode_prop::<64>(dev, &DEVPKEY_Device_PowerData).expect("güç verisi");
+                assert!((1..=4).contains(&data[4]), "güç durumu {}", data[4]);
+            }
+            close(a);
+        }
+    }
 }
