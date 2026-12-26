@@ -34,7 +34,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 
 ### Taskbar
 - System grid (CPU / GPU / MEM / ↑, °C / disk busy % / ↓; disk temperature can be dragged back in); cells and size are customisable (tray ▸ Indicators, `taskbar.toml` `[sys]`)
-- Five-tone meter with per-core load bars and a smart slot that names what is rising and the busiest process (fixed width, shrinking or off)
+- Five-tone meter with per-core load bars; on hybrid laptops the GPU column follows the busy GPU; an optional slot names what is rising
 - AI usage meter (two short lines per provider; optional Claude Code, Antigravity and Codex activity hooks, set up automatically for the shown providers; a temporary icon while OpenCode works): Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (and once after an Antigravity `Stop` hook); when both are closed the last value stays, dimmed as it ages (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
 - Mouse wheel over the taskbar changes the system volume ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; can be turned off)

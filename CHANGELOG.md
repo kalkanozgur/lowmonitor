@@ -3,7 +3,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
-- Taskbar göstergesinde çekirdek başına yük çubukları ve akıllı yuva: o an yükselen gösterge ve en çok CPU kullanan süreç; sabit genişlik, boşta daralan ya da kapalı (Ayarlar ▸ Taskbar göstergeleri, ADR-0097). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
+- Taskbar göstergesinin en solunda çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı gösterir (`iG` / `dG`, ayrık uyuyorsa `uyku`); isteğe bağlı akıllı yuva yükselen göstergeyi yazar (varsayılan kapalı) (Ayarlar ▸ Taskbar göstergeleri, ADR-0097, 0098). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
 - Süreçler'de süreç başına anlık ağ hızı (servis gerekir, yalnız sekme açıkken dinler) ve başlangıçtan beri yazılan / okunan toplam G/Ç (ADR-0095)
 - Süreçler'de uygulama başına son 24 saatin ağ kullanımı (Windows kaydından, yönetici gerekmez) (ADR-0094)
 - Görev çubuğunda disk kullanımı hücresi (`DISK: 12 %`, en meşgul diskin aktif süresi) disk sıcaklığının yerini alır; sıcaklık Ayarlar ▸ Hücre yerleşimi'ndeki yedek yuvadan ızgaraya sürüklenebilir (ADR-0085). Hücre aç / kapa değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner

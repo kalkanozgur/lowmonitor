@@ -1,13 +1,11 @@
 //! Servis pipe istemcisi: örnekler ve alarmlar.
 use super::*;
 use lowmon_core::proto::PIPE_NAME;
-use std::{fs::File, io, sync::Mutex, time::Instant};
+use std::{fs::File, io};
 use windows_sys::Win32::{Foundation::GENERIC_READ, Storage::FileSystem::FILE_WRITE_DATA};
 
 /// Taskbar'daki en çok çekirdek çubuğu; fazlası komşularıyla birleşir.
 pub(super) const CORES: usize = 16;
-/// Son gelen en yoğun süreç: (geliş anı, ad, CPU 0.01 %). Akıllı yuva için (ADR-0097).
-pub(super) static TOP: Mutex<Option<(Instant, String, u16)>> = Mutex::new(None);
 
 /// Tray için gereken özet; None = servise bağlı değil.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -123,7 +121,7 @@ pub(super) fn session(f: &mut File) -> io::Result<()> {
     proto::write(
         f,
         &ClientMsg::Subscribe {
-            channels: CH_SAMPLE | CH_TOP | CH_EVENT,
+            channels: CH_SAMPLE | CH_EVENT,
             rate_ms: RATE_MS,
         },
     )?;
@@ -140,13 +138,6 @@ pub(super) fn session(f: &mut File) -> io::Result<()> {
                 seq = seq.wrapping_add(1);
                 live.seq = seq;
                 post(Some(live));
-            }
-            // Çizim sonraki örnekle
-            ServerMsg::Top(v) => {
-                *lock(&TOP) = v
-                    .into_iter()
-                    .next()
-                    .map(|e| (Instant::now(), e.name, e.cpu));
             }
             ServerMsg::Alarms(a) => {
                 // Bağlanmadan önce Raise olmuş alarmlar (tray geç açıldı / servis yeniden başladı)
@@ -180,7 +171,6 @@ pub(super) fn pipe_loop() {
             let _ = session(&mut f);
         }
         lock(&ALARMS).clear();
-        *lock(&TOP) = None;
         post(None);
         thread::sleep(RETRY);
     }

@@ -246,7 +246,7 @@ fn smart_slot_keeps_width_and_bars_are_drawn() {
         rgb: 0x00FF00,
     };
     let fam = draw::font_family(&cfg.font);
-    let draw = |slot: Option<[crate::Line; 2]>, bars: Option<crate::Bars>| {
+    let draw = |slot: Option<[crate::Line; 2]>, bars: Vec<(u8, u32)>| {
         let grid = Grid {
             rows: [vec![line("CPU: 5 %")], vec![line("CPU: 48 °C")]],
             right: false,
@@ -256,17 +256,15 @@ fn smart_slot_keeps_width_and_bars_are_drawn() {
         };
         draw::draw(&grid, 48, 96, &cfg, fam, &mut Vec::new()).unwrap()
     };
-    let none = draw(None, None).w;
-    let empty = draw(Some([line(""), line("")]), None).w;
-    let long = draw(Some([line("DISK ↑ 100 %"), line("WWWWWWWWW… 100 %")]), None).w;
+    let none = draw(None, Vec::new()).w;
+    let empty = draw(Some([line(""), line("")]), Vec::new()).w;
+    let long = draw(
+        Some([line("DISK ↑ 100 %"), line("WWWWWWWWW… 100 %")]),
+        Vec::new(),
+    )
+    .w;
     // kırmızı tam çubuk (COLORREF alt baytı)
-    let img = draw(
-        None,
-        Some(crate::Bars {
-            col: 0,
-            bars: vec![(10, 0xFF0000), (0, 0xFF0000)],
-        }),
-    );
+    let img = draw(None, vec![(10, 0xFF0000), (0, 0xFF0000)]);
     // SAFETY: DC görüntüyle birlikte yaşar.
     let red = |x, y| unsafe { GetPixel(img.dc, x, y) } & 0xFF > 0x80;
     let (full, idle_low, idle_high) = (red(3, 24), red(6, 24), img.w - none);

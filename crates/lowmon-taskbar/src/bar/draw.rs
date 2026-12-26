@@ -142,10 +142,12 @@ pub(super) fn draw(
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
         let (bar_w, bar_gap) = (scale(2, dpi), scale(1, dpi));
-        let bars_w = grid.bars.as_ref().map_or(0, |b| {
-            let n = b.bars.len() as i32;
-            n * bar_w + (n - 1).max(0) * bar_gap + scale(4, dpi)
-        });
+        let n = grid.bars.len() as i32;
+        let bars_w = if n > 0 {
+            n * bar_w + (n - 1) * bar_gap + scale(4, dpi)
+        } else {
+            0
+        };
         let col_gap = scale(cfg.col_gap_px, dpi);
         // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
         let (isz, igap) = match grid.icon {
@@ -208,11 +210,8 @@ pub(super) fn draw(
         GdipGraphicsClear(g.0, 0x0100_0000);
         let y0 = ((h as f32 - 2.0 * lh) / 2.0).max(0.0);
         for (r, (row, cells)) in text.iter().zip(&grid.rows).enumerate() {
-            let mut x = pad + isz + igap + slot_adv;
+            let mut x = pad + isz + igap + bars_w + slot_adv;
             for (c, (t, cell)) in row.iter().zip(cells).enumerate() {
-                if grid.bars.as_ref().is_some_and(|b| b.col == c) {
-                    x += bars_w;
-                }
                 let mut brush: *mut GpSolidFill = null_mut();
                 GdipCreateSolidFill(0xFF00_0000 | cell.rgb, &mut brush);
                 let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
@@ -242,7 +241,7 @@ pub(super) fn draw(
                 GdipCreateSolidFill(0xFF00_0000 | cell.rgb, &mut brush);
                 let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
                 let rect = RectF {
-                    X: (pad + isz + igap) as f32,
+                    X: (pad + isz + igap + bars_w) as f32,
                     Y: y0 + r as f32 * lh,
                     Width: slot_w as f32,
                     Height: lh,
@@ -258,19 +257,16 @@ pub(super) fn draw(
                 );
             }
         }
-        if let Some(bars) = &grid.bars {
-            // İki satır boyunca, sütununun hemen solunda; yük yoksa 1 px taban kalır
-            let before: i32 = cols.iter().take(bars.col).map(|c| c + col_gap).sum();
-            let mut x = pad + isz + igap + slot_adv + before;
-            let (top, bottom) = (y0 as i32 + pad, (y0 + 2.0 * lh) as i32 - pad);
-            for &(level, rgb) in &bars.bars {
-                let high = ((bottom - top) * i32::from(level.min(10)) / 10).max(bar_gap);
-                let mut brush: *mut GpSolidFill = null_mut();
-                GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);
-                let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
-                GdipFillRectangleI(g.0, brush.0, x, bottom - high, bar_w, high);
-                x += bar_w + bar_gap;
-            }
+        // Çekirdek çubukları en solda, iki satır boyunca; yük yoksa 1 px taban kalır
+        let mut x = pad + isz + igap;
+        let (top, bottom) = (y0 as i32 + pad, (y0 + 2.0 * lh) as i32 - pad);
+        for &(level, rgb) in &grid.bars {
+            let high = ((bottom - top) * i32::from(level.min(10)) / 10).max(bar_gap);
+            let mut brush: *mut GpSolidFill = null_mut();
+            GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);
+            let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
+            GdipFillRectangleI(g.0, brush.0, x, bottom - high, bar_w, high);
+            x += bar_w + bar_gap;
         }
         // Maskesi olmayan sağlayıcı: simge yerine baş harf
         if let Some(ic) = grid.icon.filter(|i| i.provider.mask().is_none()) {
