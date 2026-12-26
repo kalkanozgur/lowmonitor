@@ -3,15 +3,16 @@
 > En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da.
 
 ## Durum
-- `main`'de v1.7.0'dan sonraki her şey `CHANGELOG.md` > Unreleased'de; sürüm çıkarılmadı (tag kullanıcıda).
-- 2026-12-26 gece: sade tray menüsü, sol tık ayarı, yeni simgeler, Süreçler'de G/Ç + GPU + toplamlar, Geçmiş'te iki GPU, performans ve bellek iyileştirmeleri (#160–#169). Elle denenmedi.
-- 11:00: GPU uykusu (#171), pencere boyutu ve hücre ızgarası (#172) düzeltildi ve birleşti. Çalışan tray `target\ready-gpu` (main ile aynı tray).
-- 24 saatlik soak (`dev-2026-12-25-sayac`) sürüyor; 06:57 kapatmasıyla kesilir, açılışta devam eder. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
-- 12:30: AI sekmesi hızlandırıldı, Geçmiş kart sırası, Canlı'da kota kartları (ADR-0093). `target\ready-gpu` arayüzü bu sürüm; ekranda onay bekliyor.
-- 13:00: Süreçler'de "Ağ 24 sa" sütunu (ADR-0094, Windows kaydından). Anlık hız istenirse ETW yalnız sekme açıkken (servis + UAC).
-- 14:23: Süreçler'de toplam yazılan G/Ç ve anlık ağ hızı (ADR-0095). Kurulu olan artık lokal `1.7.0-local` paketi (main 27768f7); hız ve UAC algılaması kurulu serviste doğrulandı.
-- 15:00: taskbar CPU ortalaması (ADR-0096) ve akıllı sistem göstergesi (ADR-0097: beş ton, çekirdek çubukları, akıllı yuva). Denendi → ADR-0098 (grafik en solda, çalışan GPU) → ADR-0099 (yuva kalktı, `GPU` adları, Canlı'da iki GPU; 18:00'de kuruldu, beğenildi) → ADR-0100 (tık hedefleri, Süreçler şeridi).
-- LowDeck (telefon) ve Gemini CLI kullanılmıyor; `agy` kullanılıyor.
+- `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0100); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
+- Kurulu: lokal `1.7.0-local` (ADR-0100, `d140442`), ekranda doğrulandı. #183 (tık tam ekran pencereyi küçültmüyor) kurulmadı; paket `target\setup\`.
+- 24 saatlik soak `dev-2026-12-25-sayac`: 21 / 24 saat (18:51); bitince rapor commit edilir. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
+
+## Repo haritası için (sıradaki iş: kullanıcı, ChatGPT ile)
+- Okuma sırası: `AGENTS.md` → bu dosya → spek §2 (bileşenler), §3 (repo yapısı), §6 (IPC), §14 (ADR özeti). Spek ile kod çelişirse not et, düzeltme.
+- Akış: `lowmon-svc` (servis; ölçüm + `.lwm` kaydı) → pipe → `lowmon-tray` (içinde `lowmon-deck`) → loopback → `lowmon-ui` (Slint). `lowmon-hook` (AI araçlarının olayları) → tray. `lowmon-net`: pipe → LAN, isteğe bağlı.
+- Kitaplıklar: `core` (biçim, kayıt, süreç, tray komutları), `proto` (pipe tipleri), `sensors` (GPU, disk, sıcaklık, işlemci gücü), `ai` (kota, token, hook durumu), `taskbar` (göstergeyi çizer).
+- En büyükler (test dahil satır): `ui` 9,9 bin, `ai` 8,1 bin, `tray` 6,7 bin, `svc` 5,8 bin, `deck` 4,4 bin. Dış repolar: `lowdeck` (proto, client; telefon tarafı kullanılmıyor), `lowvolume`. Gemini CLI yerine `agy`.
+- Atla: `target/`, `graphify-out/` (yerel, güncelliği bilinmiyor), `lowmonitor_full.txt`, `docs/olcumler/`. Harita önerisi: `docs/referans/`, dal → PR.
 
 ## Açık sorun
 - Servis belleği hedefin üstünde (soak 8,9 sa: private ort. 3,8 / en çok 5,0 MB, hedef <3 MB); #169 ~0,66 MB düşürmeli, gerçek serviste ölçülmedi
@@ -27,7 +28,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] ADR-0100 kurulu ve ekranda doğrulandı (18:45). Kalan: tam ekran pencerede tık küçültmüyor (paket hazır), boşta tray CPU'su
+- [ ] #183 paketini kur, tam ekran pencerede göstergeye tıkla; boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
 - [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
@@ -43,8 +44,8 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
 
 ## Sıradaki 3 adım
-1. Evde: `main`'den release derle, tray'i yeniden başlat; ADR-0093, ızgara, pencere boyutu ve gece değişikliklerini elle dene
-2. Onayla v1.8.0 (CHANGELOG başlığı + Run workflow), kur
+1. Repo haritası (yukarıdaki bölüm); çıkan tutarsızlıklar "Açık sorun"a
+2. Kalan elle denemeler, sonra onayla v1.8.0 (CHANGELOG başlığı + Run workflow), kur
 3. Kurulumdan sonra ilk iş: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür)
 
 ## Dokunma
