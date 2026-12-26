@@ -29,6 +29,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- Arayüz penceresi (başlık çubuğu, görev çubuğu, Alt+Tab) genel exe simgesi yerine LowMonitor simgesini gösteriyor
 - `agy usage` zaman aşımında `agy`'nin başlattığı `language_server` geride kalmıyor
 - `agy` çıktıktan sonra başlattığı süreç çıktıyı açık tutarsa AI kotası okuması takılmıyor
 - Süreç ayrıntısında uzun yol "E:" sonrasında kırılmıyor; panel sığdığı için "Sonlandır" düğmesi kesilmiyor

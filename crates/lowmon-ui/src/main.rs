@@ -161,7 +161,17 @@ fn window_events(ui: &MainWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     let weak = ui.as_weak();
     let mods = std::cell::Cell::new(slint::winit_030::winit::keyboard::ModifiersState::empty());
-    ui.window().on_winit_window_event(move |_, ev| {
+    #[cfg(windows)]
+    let iconed = std::cell::Cell::new(None);
+    ui.window().on_winit_window_event(move |_window, ev| {
+        // Pencere simgesi: winit sınıfında simge yok, Windows genel exe simgesini gösterir. Gizlenip
+        // yeniden açılan pencere yeni olabilir, o yüzden kimlik başına bir kez.
+        #[cfg(windows)]
+        _window.with_winit_window(|w| {
+            if iconed.replace(Some(w.id())) != Some(w.id()) {
+                win::set_window_icon(w);
+            }
+        });
         if let WindowEvent::ModifiersChanged(m) = ev {
             mods.set(m.state());
         }
