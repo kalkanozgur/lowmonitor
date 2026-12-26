@@ -98,11 +98,13 @@ if ($Install) {
 }
 
 if ($Sample) {
+    # Test exe'leri (lowmon_ai-<özet>.exe, lowmon-endtest.exe) ölçüme karışmasın
+    $own = "Name like 'lowmon%' and not Name like 'lowmon[_]%' and Name != 'lowmon-endtest.exe'"
     $now = Get-Date -Format s
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s')
     $ws = @{}
-    Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name like 'lowmon%'" | ForEach-Object { $ws[[int]$_.IDProcess] = [long]($_.WorkingSetPrivate / 1KB) }
-    $rows = @(Get-CimInstance Win32_Process -Filter "Name like 'lowmon%'" | ForEach-Object {
+    Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $own | ForEach-Object { $ws[[int]$_.IDProcess] = [long]($_.WorkingSetPrivate / 1KB) }
+    $rows = @(Get-CimInstance Win32_Process -Filter $own | ForEach-Object {
             [pscustomobject]@{
                 ts = $now; boot = $boot; name = $_.Name; pid = $_.ProcessId
                 start = "$($_.CreationDate.Ticks)"
