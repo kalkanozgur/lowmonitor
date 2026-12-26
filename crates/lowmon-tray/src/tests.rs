@@ -7,6 +7,7 @@ fn tooltip_format() {
         ram_kb: 8 << 20,
         rx_bps: 3 << 19,
         tx_bps: 0,
+        ..Live::default()
     };
     assert_eq!(
         tooltip(Some(l), 16 << 20, &[], None, None),
@@ -135,5 +136,24 @@ fn icon_cells() {
     for n in [20, 24, 32] {
         assert_eq!(pixels(n, Some((100.0, 100.0)), false, true).len(), n * n);
         pixels(n, None, false, false);
+    }
+}
+
+#[test]
+fn core_bars_are_sorted_then_smoothed() {
+    let (c, n) = sorted_cores(&[0, 200, 40, 10]);
+    assert_eq!((n, &c[..4]), (4, &[200, 40, 10, 0][..]));
+    // 32 iş parçacığı 16 çubuğa: en yoğunu hep görünür
+    let mut load = [0u8; 32];
+    load[31] = 200;
+    let (c, n) = sorted_cores(&load);
+    assert_eq!((n, c[0], c[1]), (16, 200, 0));
+    // yük çekirdek değiştirse de sıralı ilk çubuk dolu kalır
+    let mut last = Vec::new();
+    for load in [[200, 0], [0, 200], [200, 0]] {
+        assert_eq!(
+            smooth_cores(&mut last, sorted_cores(&load).0)[..2],
+            [200, 0]
+        );
     }
 }

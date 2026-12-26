@@ -3,6 +3,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- Taskbar göstergesinde çekirdek başına yük çubukları ve akıllı yuva: o an yükselen gösterge ve en çok CPU kullanan süreç; sabit genişlik, boşta daralan ya da kapalı (Ayarlar ▸ Taskbar göstergeleri, ADR-0097). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
 - Süreçler'de süreç başına anlık ağ hızı (servis gerekir, yalnız sekme açıkken dinler) ve başlangıçtan beri yazılan / okunan toplam G/Ç (ADR-0095)
 - Süreçler'de uygulama başına son 24 saatin ağ kullanımı (Windows kaydından, yönetici gerekmez) (ADR-0094)
 - Görev çubuğunda disk kullanımı hücresi (`DISK: 12 %`, en meşgul diskin aktif süresi) disk sıcaklığının yerini alır; sıcaklık Ayarlar ▸ Hücre yerleşimi'ndeki yedek yuvadan ızgaraya sürüklenebilir (ADR-0085). Hücre aç / kapa değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
@@ -21,6 +22,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 
 ### Değişti
+- Taskbar göstergesi beş tonlu: boşta gri, sonra beyaz, sarı, turuncu, kırmızı (ADR-0097)
 - Taskbar ve simgedeki CPU % artık son ~5 sn'nin ortalaması: tek saniyelik sıçramalar "%100" yazdırmıyor (ADR-0096)
 - AI sekmesi hızlı açılır: token satırları diskte önbelleklenir (okuma ~3,5–7 sn → ~0,15 sn), kotalar raporu beklemez, yüklenirken iskelet görünür (ADR-0093)
 - Süreç listesi tamponu gereken boyuta göre ayrılır (sabit 512 KB ilk blok yok): servis, arayüz ve tray'de ~0,66 MB daha az bellek (mikro ölçüm)

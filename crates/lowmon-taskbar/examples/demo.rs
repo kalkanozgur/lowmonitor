@@ -1,7 +1,7 @@
 //! Elle deneme: `cargo run -p lowmon-taskbar --example demo [saniye] [gap_px]` (varsayılan 30, 8).
 //! Taskbar'a iki blok koyar (2×4 örnek ızgara ikinci monitör varsa orada, yoksa sağda; iki satır ortak monitörde); sağ tık ya da süre dolunca çıkar.
 //! Sol tık soldaki bloğun rengini / metnini değiştirir.
-use lowmon_taskbar::{Bar, Config, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor};
+use lowmon_taskbar::{Bar, Bars, Config, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
@@ -111,6 +111,14 @@ fn main() {
                 ],
                 right: false,
                 icon: None,
+                bars: Some(Bars {
+                    col: 0,
+                    bars: (0..16u8).rev().map(|v| (v * 2 / 3, 0xFFFFFF)).collect(),
+                }),
+                slot: Some(["DISK ↑ 64 %", "rustc 41 %"].map(|t| Line {
+                    text: t.to_string(),
+                    rgb: 0xFFE14D,
+                })),
             },
         );
         bar.show(1, Grid::lines(lines(0)));

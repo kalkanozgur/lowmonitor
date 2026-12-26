@@ -5,6 +5,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     DeleteDC, DeleteObject, SelectObject,
 };
 
+/// Akıllı yuvanın genişlik şablonu (süreç adı en çok 10 karakter)
+const SLOT_SAMPLE: &str = "abcdefghij 100 %";
 /// PixelFormat32bppPARGB (gdipluspixelformats.h; windows-sys'te yok)
 const PARGB: i32 = 0x000E_200B;
 
@@ -87,6 +89,7 @@ pub(super) fn draw(
         GdipCreateFromHDC(dc, &mut g);
         let g = Gp(g, GdipDeleteGraphics);
         GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
+        let dg = g.0;
         let big = RectF {
             X: 0.0,
             Y: 0.0,
@@ -114,13 +117,35 @@ pub(super) fn draw(
                 })
                 .collect::<Vec<i32>>()
         });
-        drop(g);
         // Metinsiz blok (yalnız simge, ADR-0081): boş dizge 0 yükseklik ölçer, simge de 0 kalırdı
         if lh == 0.0 {
             lh = px * 4.0 / 3.0;
         }
+        // Akıllı yuva: genişliği metne değil şablona bağlı (yuva içeriği değişince blok oynamasın)
+        let slot_w = grid.slot.as_ref().map_or(0, |_| {
+            let t: Vec<u16> = SLOT_SAMPLE.encode_utf16().collect();
+            let mut b = RectF::default();
+            GdipMeasureString(
+                dg,
+                t.as_ptr(),
+                t.len() as i32,
+                font.0,
+                &big,
+                fmt.0,
+                &mut b,
+                null_mut(),
+                null_mut(),
+            );
+            b.Width.ceil() as i32
+        });
+        drop(g);
         *cols = columns([&measured[0], &measured[1]], cols);
         let pad = scale(3, dpi);
+        let (bar_w, bar_gap) = (scale(2, dpi), scale(1, dpi));
+        let bars_w = grid.bars.as_ref().map_or(0, |b| {
+            let n = b.bars.len() as i32;
+            n * bar_w + (n - 1).max(0) * bar_gap + scale(4, dpi)
+        });
         let col_gap = scale(cfg.col_gap_px, dpi);
         // simge: bir satır yüksekliğinin ~%110'u kare, metnin solunda
         let (isz, igap) = match grid.icon {
@@ -138,11 +163,14 @@ pub(super) fn draw(
             0
         };
         let ix = pad + slack;
+        let slot_adv = if slot_w > 0 { slot_w + col_gap } else { 0 };
         let w = cols.iter().sum::<i32>()
             + col_gap * (cols.len() as i32 - 1).max(0)
             + 2 * pad
             + isz
-            + igap;
+            + igap
+            + slot_adv
+            + bars_w;
         let h = h.max(1);
 
         let mut bi: BITMAPINFO = std::mem::zeroed();
@@ -180,8 +208,11 @@ pub(super) fn draw(
         GdipGraphicsClear(g.0, 0x0100_0000);
         let y0 = ((h as f32 - 2.0 * lh) / 2.0).max(0.0);
         for (r, (row, cells)) in text.iter().zip(&grid.rows).enumerate() {
-            let mut x = pad + isz + igap;
+            let mut x = pad + isz + igap + slot_adv;
             for (c, (t, cell)) in row.iter().zip(cells).enumerate() {
+                if grid.bars.as_ref().is_some_and(|b| b.col == c) {
+                    x += bars_w;
+                }
                 let mut brush: *mut GpSolidFill = null_mut();
                 GdipCreateSolidFill(0xFF00_0000 | cell.rgb, &mut brush);
                 let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
@@ -201,6 +232,44 @@ pub(super) fn draw(
                     brush.0,
                 );
                 x += cols[c] + col_gap;
+            }
+        }
+        if let Some(slot) = &grid.slot {
+            GdipSetStringFormatTrimming(fmt.0, StringTrimmingEllipsisCharacter);
+            for (r, cell) in slot.iter().enumerate() {
+                let t: Vec<u16> = cell.text.encode_utf16().collect();
+                let mut brush: *mut GpSolidFill = null_mut();
+                GdipCreateSolidFill(0xFF00_0000 | cell.rgb, &mut brush);
+                let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
+                let rect = RectF {
+                    X: (pad + isz + igap) as f32,
+                    Y: y0 + r as f32 * lh,
+                    Width: slot_w as f32,
+                    Height: lh,
+                };
+                GdipDrawString(
+                    g.0,
+                    t.as_ptr(),
+                    t.len() as i32,
+                    font.0,
+                    &rect,
+                    fmt.0,
+                    brush.0,
+                );
+            }
+        }
+        if let Some(bars) = &grid.bars {
+            // İki satır boyunca, sütununun hemen solunda; yük yoksa 1 px taban kalır
+            let before: i32 = cols.iter().take(bars.col).map(|c| c + col_gap).sum();
+            let mut x = pad + isz + igap + slot_adv + before;
+            let (top, bottom) = (y0 as i32 + pad, (y0 + 2.0 * lh) as i32 - pad);
+            for &(level, rgb) in &bars.bars {
+                let high = ((bottom - top) * i32::from(level.min(10)) / 10).max(bar_gap);
+                let mut brush: *mut GpSolidFill = null_mut();
+                GdipCreateSolidFill(0xFF00_0000 | rgb, &mut brush);
+                let brush = Gp(brush.cast::<GpBrush>(), GdipDeleteBrush);
+                GdipFillRectangleI(g.0, brush.0, x, bottom - high, bar_w, high);
+                x += bar_w + bar_gap;
             }
         }
         // Maskesi olmayan sağlayıcı: simge yerine baş harf

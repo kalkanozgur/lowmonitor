@@ -110,6 +110,30 @@ pub struct Grid {
     pub right: bool,
     /// Satırların solunda sağlayıcı simgesi (Claude kıvılcımı, `claude.a8` maskesi), 0xRRGGBB (ADR-0045)
     pub icon: Option<Icon>,
+    /// Sistem ızgarasının çekirdek çubukları (ADR-0097)
+    pub bars: Option<Bars>,
+    /// Sütunların solunda sabit genişlikte akıllı yuva (ADR-0097)
+    pub slot: Option<[Line; 2]>,
+}
+
+/// Bir sütunun solunda, iki satır boyunca duran dikey çubuklar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bars {
+    pub col: usize,
+    /// (yükseklik 0..=10, 0xRRGGBB)
+    pub bars: Vec<(u8, u32)>,
+}
+
+/// Akıllı yuva biçimi (ADR-0097, `[sys] smart`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmartSlot {
+    /// Boşken yeri durur
+    #[default]
+    Fixed,
+    /// Boşken blok daralır
+    Compact,
+    Off,
 }
 
 impl Grid {
@@ -119,6 +143,8 @@ impl Grid {
             rows: [vec![a], vec![b]],
             right: true,
             icon: None,
+            bars: None,
+            slot: None,
         }
     }
 
@@ -355,6 +381,9 @@ pub struct Sys {
     pub show_disk_c: bool,
     pub show_up: bool,
     pub show_down: bool,
+    /// CPU hücresinin solunda çekirdek çubukları (ADR-0097)
+    pub cores: bool,
+    pub smart: SmartSlot,
     /// Hücre sırası (ADR-0083): virgüllü ad listesi (`"cpu,cpu_c,…"`), ardışık çiftler bir sütun (üst, alt).
     /// İlk `SYS_SLOTS` hücre ızgarada; kalan yedek yuvada, çizilmez (ADR-0085)
     #[serde(deserialize_with = "de_order")]
@@ -483,6 +512,8 @@ impl Default for Sys {
             show_disk_c: true,
             show_up: true,
             show_down: true,
+            cores: true,
+            smart: SmartSlot::Fixed,
             order: SYS_CELLS,
         }
     }

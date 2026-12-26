@@ -22,7 +22,7 @@ use lowmon_deck::tomlw::Val;
 
 use lowmon_core::{
     metrics::{EventKind, Sample},
-    proto::{self, CH_EVENT, CH_SAMPLE, ClientMsg, PROTO, Role, ServerMsg},
+    proto::{self, CH_EVENT, CH_SAMPLE, CH_TOP, ClientMsg, PROTO, Role, ServerMsg},
 };
 use std::{
     cell::{Cell, RefCell},
