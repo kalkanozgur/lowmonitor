@@ -363,6 +363,8 @@ fn processes_page_with_totals() {
     assert!(totals.len() >= 4, "{totals:?}");
     assert_eq!(totals[0].value, "12 %");
     assert_eq!(totals[1].value, "16.0 / 32.0 GB");
+    // Kaydedilen bellek gerçek makineden: "kullanılan / sınır GB"
+    assert!(totals[2].value.ends_with(" GB"), "{totals:?}");
     assert!(g.get_rows().row_count() > 5);
     // GPU'ya göre sıralama başlıktan
     g.set_sort_key(5);

@@ -35,6 +35,8 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",  # MonitorFromPoint: kayıtlı konum ekranda mı
     "Win32_Security",
+    "Win32_System_Power",  # Süreçler şeridi: pil
+    "Win32_System_ProcessStatus",  # Süreçler şeridi: kaydedilen bellek
     "Win32_System_Registry",  # SHELLEXECUTEINFOW (runas --kill)
     "Win32_System_Threading",
     "Win32_System_Time",
