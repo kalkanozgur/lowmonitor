@@ -345,12 +345,12 @@ export component SettingsPage inherits Rectangle {
                         }
                         Row {
                             title: Lang.t("Çekirdek çubukları", "Core bars");
-                            sub: Lang.t("CPU hücresinin solunda her çekirdeğin yükü (en yoğundan)", "Load of each core left of the CPU cell (busiest first)");
+                            sub: Lang.t("Göstergenin en solunda her çekirdeğin yükü (en yoğundan)", "Load of each core at the far left of the meter (busiest first)");
                             Toggle { checked: root.st.sys-cores; toggled => { root.st.sys-cores = !root.st.sys-cores; } }
                         }
                         Row {
                             title: Lang.t("Akıllı yuva", "Smart slot");
-                            sub: Lang.t("Yükselen göstergeyi ve en yoğun süreci gösterir", "Shows what is rising and the busiest process");
+                            sub: Lang.t("Izgaranın solunda o an yükselen göstergeyi yazar", "Names what is rising, left of the grid");
                             ComboBox { width: 160px; model: [Lang.t("sabit genişlik", "fixed width"), Lang.t("boşta daralır", "shrinks when idle"), Lang.t("kapalı", "off")]; current-index <=> root.st.sys-smart; }
                         }
                         Row {
@@ -373,7 +373,7 @@ export component SettingsPage inherits Rectangle {
                         // SYS_CELLS sırası; tray yazar ve göstergeyi yeniden kurar (cmd 60 + i)
                         for l[i] in [
                             Lang.t("CPU kullanımı %", "CPU usage %"), Lang.t("CPU sıcaklığı °C", "CPU temperature °C"),
-                            Lang.t("GPU kullanımı %", "GPU usage %"), Lang.t("GPU sıcaklığı °C", "GPU temperature °C"),
+                            Lang.t("GPU kullanımı % (iki kartta çalışan)", "GPU usage % (the busy one of two)"), Lang.t("GPU sıcaklığı °C (iki kartta ayrık)", "GPU temperature °C (discrete of two)"),
                             Lang.t("Bellek %", "Memory %"), Lang.t("Disk kullanımı %", "Disk usage %"),
                             Lang.t("Ağ ↑ gönderme", "Network ↑ upload"), Lang.t("Ağ ↓ alma", "Network ↓ download"),
                             Lang.t("Disk sıcaklığı °C", "Disk temperature °C"),

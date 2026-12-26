@@ -684,9 +684,9 @@ impl Hwinfo {
 
 /// Disk sıcaklığı bu kadar okumada bir yenilenir: sorgu ~5 ms bekletir (aygıt G/Ç), değer yavaş değişir.
 const DISK_EVERY: u32 = 15;
-/// İkinci GPU yalnız geçmişe yazılır ve sorgusu pahalı: bu kadar okumada bir. `RunningTime` birikimli
-/// olduğu için değer aradaki ortalamadır, kayıp yok.
-const GPU2_EVERY: u32 = 5;
+/// İkinci GPU'nun sorgusu pahalı: bu kadar okumada bir (≈ 4 s; taskbar'da gösterilir, ADR-0098).
+/// `RunningTime` birikimli olduğu için değer aradaki ortalamadır, kayıp yok.
+const GPU2_EVERY: u32 = 2;
 
 /// Açık kaynaklar; `Send` değil (tek iş parçacığında kurulup okunur).
 pub struct Sensors {

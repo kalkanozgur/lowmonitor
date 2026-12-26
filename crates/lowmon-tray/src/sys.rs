@@ -1,4 +1,4 @@
-//! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun + çekirdek çubukları ve akıllı yuva (ADR-0097).
+//! Taskbar sistem ızgarası (ADR-0033 Faz 2): 2 satır × 4 sütun + çekirdek çubukları ve akıllı yuva (ADR-0097, 0098).
 //! CPU %, MEM %, ağ ↑↓ pipe `Sample`'ından (`Live`); GPU % / °C, CPU °C, disk % / °C `lowmon-sensors`'tan.
 //! Sensörler ayrı iş parçacığında, blok açıkken ya da deck sensör abonesi varken, 2 s'de bir okunur (PDH açılışı ~0,3 s,
 //! disk sorgusu 5–35 ms bekletir); sonuç `READING`'e yazılır, çizim UI thread'inde.
@@ -7,8 +7,8 @@ mod smart;
 use crate::{Live, ai};
 use lowmon_core::fmt::rate;
 use lowmon_sensors::{Reading, Sensors, Sources, log};
-use lowmon_taskbar::{Bars, Grid, Line, SYS_SLOTS, SmartSlot, Sys, SysCell};
-use smart::{Smart, pct_steps, rgb, tone};
+use lowmon_taskbar::{Grid, Line, SYS_SLOTS, SmartSlot, Sys, SysCell};
+use smart::{GpuPick, Smart, pct_steps, rgb, tone};
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -46,8 +46,10 @@ thread_local! {
     static CFG: Cell<Option<Sys>> = const { Cell::new(None) };
     static SMART: RefCell<Smart> = RefCell::default();
 }
-/// Süreç adı bundan eskiyse gösterilmez (servis varsayılanı 5 s'de bir yollar).
-const TOP_TTL: Duration = Duration::from_secs(15);
+/// İki GPU'lu hibrit sistem; sensör iş parçacığı açılışta yazar.
+static HYBRID: AtomicBool = AtomicBool::new(false);
+/// Hibritte GPU hücresi ayrık kartı mı gösteriyor (`GpuPick`).
+static DGPU: AtomicBool = AtomicBool::new(false);
 
 /// Izgara ayarını uygular ve sensör iş parçacığını yeniden kurar (`[sys] enabled = false` → ızgara yok;
 /// iş parçacığı yalnız deck sensör abonesi varsa sürer, ADR-0033 / LowDeck `TOPIC_SENSORS`).
@@ -140,6 +142,8 @@ pub fn sync(hwnd: HWND) {
         .name("sensors".into())
         .spawn(move || {
             let mut s = Sensors::open(src);
+            HYBRID.store(lowmon_sensors::hybrid(), Ordering::Relaxed);
+            let mut pick = GpuPick::default();
             // Sıcaklık geçmişi (ADR-0035): dakika bitince bir kayıt
             let (mut minute, log_path) = (log::Minute::default(), log::path());
             if !src.cpu_temp {
@@ -155,6 +159,7 @@ pub fn sync(hwnd: HWND) {
                     }
                 }
                 let r = s.read();
+                DGPU.store(pick.update(r.gpu2_pct, r.gpu_pct), Ordering::Relaxed);
                 {
                     let mut on = hot();
                     if GEN.load(Ordering::Relaxed) != generation {
@@ -220,12 +225,9 @@ pub fn render() {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .unwrap_or_default();
-    let top = crate::TOP
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .filter(|t| t.0.elapsed() < TOP_TTL)
-        .map(|t| (t.1.clone(), (f64::from(t.2) / 100.0).round() as i32));
+    let hybrid = HYBRID
+        .load(Ordering::Relaxed)
+        .then(|| DGPU.load(Ordering::Relaxed));
     let g = SMART.with_borrow_mut(|st| {
         grid(
             live.as_ref(),
@@ -234,7 +236,7 @@ pub fn render() {
             &cfg,
             lowmon_taskbar::light_theme(),
             st,
-            top.as_ref().map(|(n, p)| (n.as_str(), *p)),
+            hybrid,
         )
     });
     ai::BAR.with_borrow_mut(|b| match b {
@@ -245,7 +247,8 @@ pub fn render() {
 }
 
 /// Izgara içeriği. `live` yok (servis kapalı) ya da sensör yok → o hücre `—`, gri.
-/// `st`: ton histerezisi ve akıllı yuva; `top`: en çok CPU kullanan süreç (ad, %).
+/// `st`: ton histerezisi ve akıllı yuva; `dgpu`: hibritte GPU hücresi ayrık kartı mı gösteriyor
+/// (None = hibrit değil).
 pub fn grid(
     live: Option<&Live>,
     r: &Reading,
@@ -253,13 +256,19 @@ pub fn grid(
     c: &Sys,
     light: bool,
     st: &mut Smart,
-    top: Option<(&str, i32)>,
+    dgpu: Option<bool>,
 ) -> Grid {
     let cpu = live.map(|l| (l.cpu as f64 / 100.0).round() as i32);
     let mem = live
         .filter(|_| mem_total_kb > 0)
         .map(|l| (100.0 * l.ram_kb as f64 / mem_total_kb as f64).round() as i32);
-    let gpu = r.gpu_pct.map(|v| v as i32);
+    // Hibritte tek hücre, çalışan kart: `gpu2` tümleşik (ADR-0098)
+    let (gpu_label, gpu) = match dgpu {
+        None => ("GPU", r.gpu_pct),
+        Some(true) => ("dG", r.gpu_pct),
+        Some(false) => ("iG", r.gpu2_pct),
+    };
+    let gpu = gpu.map(|v| v as i32);
     let disk = r.disk_pct.map(|v| v as i32);
     let pct_st = pct_steps(c);
     let mem_st = [60, 70, c.warn_pct, c.crit_pct];
@@ -300,8 +309,16 @@ pub fn grid(
     let mut line = |k: SysCell| match k {
         SysCell::Cpu => cell(k, "CPU", cpu, "%", pct_st),
         SysCell::CpuC => cell(k, "CPU", r.cpu_c, "°C", temp_st),
-        SysCell::Gpu => cell(k, "GPU", gpu, "%", pct_st),
-        SysCell::GpuC => cell(k, "GPU", r.gpu_c, "°C", temp_st),
+        SysCell::Gpu => cell(k, gpu_label, gpu, "%", pct_st),
+        // Hibritte sıcaklık hep ayrık kartın; kullanımı var ama sıcaklığı yoksa kart uyuyor
+        SysCell::GpuC if dgpu.is_some() && r.gpu_c.is_none() && r.gpu_pct == Some(0) => Line {
+            text: format!("dG: {}", crate::tr("uyku", "sleep")),
+            rgb: rgb(0, light),
+        },
+        SysCell::GpuC => {
+            let label = if dgpu.is_some() { "dG" } else { "GPU" };
+            cell(k, label, r.gpu_c, "°C", temp_st)
+        }
         SysCell::Mem => cell(k, "MEM", mem, "%", mem_st),
         SysCell::Disk => cell(k, "DISK", disk, "%", pct_st),
         SysCell::DiskC => cell(k, "HDD", r.disk_c, "°C", disk_st),
@@ -310,12 +327,8 @@ pub fn grid(
     };
     // Sütun = çift (üst, alt): ikisi de kapalıysa sütun çıkar, biri kapalıysa yeri boş kalır (satır kaymaz)
     let mut rows = [Vec::new(), Vec::new()];
-    let mut cpu_col = None;
     for pair in c.order[..SYS_SLOTS].chunks(2) {
         if pair.iter().any(|&k| c.shows(k)) {
-            if pair.contains(&SysCell::Cpu) && c.show_cpu {
-                cpu_col = Some(rows[0].len());
-            }
             for (row, &k) in rows.iter_mut().zip(pair) {
                 row.push(if c.shows(k) { line(k) } else { blank() });
             }
@@ -323,21 +336,17 @@ pub fn grid(
     }
     let shown = !rows[0].is_empty();
     let bars = live
-        .filter(|l| c.cores && l.core_n > 0)
-        .zip(cpu_col)
-        .map(|(l, col)| Bars {
-            col,
-            bars: l.cores[..usize::from(l.core_n)]
-                .iter()
-                .map(|&v| {
-                    // 0.5 % birimi (200 = %100) → 0..10 yükseklik; renk CPU hücresiyle aynı eşikler
-                    let level = ((u16::from(v) + 10) / 20).min(10) as u8;
-                    (level, rgb(tone(i32::from(v / 2), pct_st), light))
-                })
-                .collect(),
-        });
+        .filter(|_| c.cores && shown)
+        .map_or(&[][..], |l| &l.cores[..usize::from(l.core_n)])
+        .iter()
+        .map(|&v| {
+            // 0.5 % birimi (200 = %100) → 0..10 yükseklik; renk CPU hücresiyle aynı eşikler
+            let level = ((u16::from(v) + 10) / 20).min(10) as u8;
+            (level, rgb(tone(i32::from(v / 2), pct_st), light))
+        })
+        .collect();
     let slot = (shown && c.smart != SmartSlot::Off)
-        .then(|| st.slot(live.map(|l| l.seq), [cpu, gpu, mem, disk], c, top, light))
+        .then(|| st.slot(live.map(|l| l.seq), [cpu, gpu, mem, disk], c, light))
         .flatten()
         .or_else(|| (shown && c.smart == SmartSlot::Fixed).then(|| [blank(), blank()]));
     Grid {
@@ -476,5 +485,25 @@ mod tests {
             ..Sys::default()
         };
         assert!(rows(none)[0].is_empty(), "hepsi kapalı → blok gizlenir");
+        // hibrit: çalışan kartın kullanımı; alt satır ayrık kartın sıcaklığı ya da uyku
+        let gpu = |dgpu, r: &Reading| -> [String; 2] {
+            grid(None, r, 0, &c, false, &mut Smart::default(), Some(dgpu))
+                .rows
+                .map(|row| row[1].text.clone())
+        };
+        let asleep = Reading {
+            gpu_pct: Some(0),
+            gpu_c: None,
+            gpu2_pct: Some(12),
+            ..r
+        };
+        assert_eq!(gpu(false, &asleep)[0], "iG: 12 %");
+        assert!(
+            gpu(false, &asleep)[1].starts_with("dG: ") && !gpu(false, &asleep)[1].contains('°')
+        );
+        assert_eq!(
+            gpu(true, &r),
+            ["dG: 0 %".to_owned(), "dG: 92 °C".to_owned()]
+        );
     }
 }

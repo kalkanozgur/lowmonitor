@@ -9,4 +9,5 @@
 | 16 çubuk + yuva | 218–225 |
 
 - Sonuç: çizim başına ~45 µs fazla. Izgara 2 s'de bir çizilir → ≈ 0,02 ms/s; tray bütçesi (~3 ms/s) içinde.
-- Ölçülmeyen: `CH_TOP` aboneliğinin trafiği (5 s'de bir ≤ 5 kayıt), çalışan tray'de toplam CPU.
+- ADR-0098: `CH_TOP` aboneliği kaldırıldı. Tümleşik GPU sorgusu (release, 100 kez, 3 tekrar, 4 düğüm): 1,42 / 1,60 / 2,32 ms; 10 s yerine 4 s'de bir → ≈ +0,3 ms/s.
+- Kurulu tray (ADR-0097, oturum balonu çalışırken, 30 s): 15,1 ve 5,2 ms/s; boşta ölçülmedi.

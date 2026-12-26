@@ -29,6 +29,34 @@ pub fn pct_steps(c: &Sys) -> [i32; 4] {
     [15, 60, c.warn_pct, c.crit_pct]
 }
 
+/// Ayrık kart bu kadar yoğunsa tümleşik daha yoğun olsa da gösterilir.
+const DGPU_HEAVY: u32 = 30;
+/// Ayrık kartın "çalışıyor" sayıldığı en düşük kullanım.
+const DGPU_BUSY: u32 = 5;
+/// Bu kadar okuma (≈ 6 s) çalışmayınca tümleşiğe dönülür.
+const DGPU_CALM: u8 = 3;
+
+/// Hibritte GPU hücresinin hangi kartı gösterdiği (ADR-0098). Ayrığa hemen, tümleşiğe geç dönülür.
+#[derive(Default)]
+pub struct GpuPick {
+    dgpu: bool,
+    calm: u8,
+}
+
+impl GpuPick {
+    /// Her sensör okumasında bir kez; `true` = ayrık kartı göster.
+    pub fn update(&mut self, igpu: Option<u32>, dgpu: Option<u32>) -> bool {
+        let d = dgpu.unwrap_or(0);
+        if d >= DGPU_HEAVY || (d >= DGPU_BUSY && d >= igpu.unwrap_or(0)) {
+            (self.dgpu, self.calm) = (true, 0);
+        } else if self.dgpu {
+            self.calm += 1;
+            self.dgpu = self.calm < DGPU_CALM;
+        }
+        self.dgpu
+    }
+}
+
 #[derive(Default)]
 pub struct Smart {
     tones: [u8; SYS_CELLS.len()],
@@ -66,6 +94,10 @@ impl Smart {
             let slow = self.slow[i].get_or_insert(v as f32);
             rising[i] = v >= always || (v >= floor && v as f32 - *slow >= delta);
             *slow += (v as f32 - *slow) / 8.0;
+            // tepe geçti: bekleme süresi dolmadan da bırak, eski değer asılı kalmasın
+            if self.owner == Some(i) && v < floor {
+                self.owner = None;
+            }
         }
         self.hold = match self.owner {
             Some(o) if rising[o] => HOLD,
@@ -93,7 +125,6 @@ impl Smart {
         seq: Option<u32>,
         vals: [Option<i32>; 4],
         c: &Sys,
-        top: Option<(&str, i32)>,
         light: bool,
     ) -> Option<[Line; 2]> {
         if seq.is_none() {
@@ -107,29 +138,17 @@ impl Smart {
         }
         let o = self.owner?;
         let v = vals[o]?;
-        let line = |text, v| Line {
-            text,
-            rgb: rgb(tone(v, pct_steps(c)).max(1), light),
-        };
-        let process = top.filter(|t| t.1 >= 5).map_or_else(
-            || Line {
-                text: String::new(),
-                rgb: 0,
-            },
-            |(name, pct)| line(format!("{} {pct} %", short(name)), pct),
-        );
         // ok yalnız gerçekten yükselirken; bekleme süresinde değer düşmüş olabilir
         let up = if self.hold == HOLD { " ↑" } else { "" };
-        Some([line(format!("{}{up} {v} %", NAMES[o]), v), process])
-    }
-}
-
-/// `.exe`'siz, en çok 10 karakter.
-fn short(name: &str) -> String {
-    let name = name.strip_suffix(".exe").unwrap_or(name);
-    match name.char_indices().nth(10) {
-        Some(_) => name.chars().take(9).chain(['…']).collect(),
-        None => name.to_owned(),
+        let line = Line {
+            text: format!("{}{up} {v} %", NAMES[o]),
+            rgb: rgb(tone(v, pct_steps(c)).max(1), light),
+        };
+        let blank = Line {
+            text: String::new(),
+            rgb: 0,
+        };
+        Some([line, blank])
     }
 }
 
@@ -151,46 +170,60 @@ mod tests {
 
     #[test]
     fn slot_follows_the_riser() {
-        let c = Sys::default();
+        let c = Sys {
+            smart: SmartSlot::Fixed,
+            ..Sys::default()
+        };
         let mut s = Smart::default();
         let mut seq = 0;
         let mut feed = |s: &mut Smart, cpu, mem, disk| {
             seq += 1;
             let vals = [Some(cpu), Some(0), Some(mem), Some(disk)];
-            s.slot(Some(seq), vals, &c, Some(("rustc.exe", 41)), false)
-                .map(|l| l.map(|l| l.text))
+            s.slot(Some(seq), vals, &c, false)
+                .map(|l| l[0].text.clone())
         };
         // boşta: sürekli yüksek MEM yuvayı tutmaz
         for _ in 0..3 {
             assert_eq!(feed(&mut s, 5, 88, 2), None);
         }
-        let got = feed(&mut s, 5, 88, 64).unwrap();
-        assert_eq!(got, ["DISK ↑ 64 %".to_owned(), "rustc 41 %".to_owned()]);
+        assert_eq!(feed(&mut s, 5, 88, 64).unwrap(), "DISK ↑ 64 %");
         // az farkla yükselen yuvayı almaz, 10 puan öndeki alır
-        assert_eq!(feed(&mut s, 70, 88, 64).unwrap()[0], "DISK ↑ 64 %");
-        assert_eq!(feed(&mut s, 80, 88, 64).unwrap()[0], "CPU ↑ 80 %");
-        // yük bitince 5 örnek daha kalır
+        assert_eq!(feed(&mut s, 70, 88, 64).unwrap(), "DISK ↑ 64 %");
+        assert_eq!(feed(&mut s, 80, 88, 64).unwrap(), "CPU ↑ 80 %");
+        // tabanın üstünde durulunca 4 örnek daha kalır, ok'suz
         for _ in 0..4 {
-            assert!(feed(&mut s, 5, 88, 2).is_some());
+            assert_eq!(feed(&mut s, 32, 88, 2).unwrap(), "CPU 32 %");
         }
+        assert_eq!(feed(&mut s, 32, 88, 2), None);
+        // tabanın altına düşünce hemen boşalır
+        assert!(feed(&mut s, 95, 88, 2).is_some());
         assert_eq!(feed(&mut s, 5, 88, 2), None);
     }
 
     #[test]
     fn same_sample_does_not_advance() {
-        let c = Sys::default();
+        let c = Sys {
+            smart: SmartSlot::Fixed,
+            ..Sys::default()
+        };
         let mut s = Smart::default();
         let vals = [Some(95), None, None, None];
         for _ in 0..20 {
-            s.slot(Some(1), vals, &c, None, false);
+            s.slot(Some(1), vals, &c, false);
         }
         assert_eq!(s.hold, HOLD);
-        assert_eq!(s.slot(None, vals, &c, None, false), None);
+        assert_eq!(s.slot(None, vals, &c, false), None);
     }
 
     #[test]
-    fn process_names_are_shortened() {
-        assert_eq!(short("rustc.exe"), "rustc");
-        assert_eq!(short("GoogleDriveFS.exe"), "GoogleDri…");
+    fn gpu_pick_enters_fast_and_leaves_late() {
+        let mut p = GpuPick::default();
+        let mut feed = |i, d| p.update(Some(i), Some(d));
+        assert!(!feed(20, 0) && !feed(20, 8), "tümleşik daha yoğun");
+        assert!(feed(2, 8));
+        assert!(feed(20, 0) && feed(20, 0), "iki sakin okuma yetmez");
+        assert!(!feed(20, 0));
+        assert!(feed(90, 40), "ağır yükte ayrık öne geçer");
+        assert!(p.update(None, None), "okuma yoksa hemen dönmez");
     }
 }
