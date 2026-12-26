@@ -168,19 +168,5 @@ Tray içinde çalışır. `server.rs` dinleyici + oturum; `hub.rs` son durum + a
 - `lowmon-deck/src/hub.rs`: istemciye yazma `Hub` kilidi altında (istemci başına ≤ 2 s).
 - `lowmon-deck/src/server.rs`: LAN açıkken bağlantı şifresiz TCP; token süreç sonlandırma ve güç yetkisi verir.
 
-## 7. Spek ile kodun ayrıştığı yerler
-Kodda doğrulandı, spek düzeltilmedi:
-
-| Spek | Kod |
-|---|---|
-| §2, §9: arayüz veriye yalnız deck üzerinden erişir | Süreç başına ağ (ADR-0095) ve ayar yükleme için pipe'a doğrudan da bağlanır (`win.rs` `open_service`) |
-| §2: `lowmon-ai` "JSON span tabanlı" | yalnız Claude tarafı; `codex.rs`, `hooks.rs`, `ledger.rs` `serde_json` kullanır |
-| §4: RAM için `GlobalMemoryStatusEx`; disk tutamaçları açık kalır; tampon ×1,5; zamanlayıcı elle sıfırlanır | yalnız `GetPerformanceInfo`; her okumada açılıp kapanır ("Güvenle kaldır" için); ×1,25; otomatik sıfırlanır |
-| §4, §5: 60 s'de bir disk / arayüz keşfi, çökmede en çok 60 s kayıp | 60 örnekte bir: yalnız `interval_ms = 1000` iken 60 s |
-| §6.3: `ProducerPush`, `Export { format }` var; `QueryNet` / `Net` yok | tersi |
-| §9: AI sayfası sağlayıcı alt sekmeleriyle anlatılır | tek pano (ADR-0084; aynı bölümün başında notu var) |
-| §9: Canlı'da çekirdek başına CPU ve commit var; imleç metni `Hover.text`'ten gelir | kartta toplam % + çekirdek sayısı, kullanılan / toplam GB; Canlı ve Geçmiş `MetricData.tip` kullanır |
-| §11: `install` anahtarı da üretir | ilk açılışta servis üretir (aynı bölümün 6. maddesi de böyle) |
-
 ## Nasıl çıkarıldı
-2026-12-26 konseyi, her üye ayrı crate: OpenCode ×2 (core + proto; sensors + net), ChatGPT `gpt-6-luna` (tray, taskbar, araçlar), Claude Opus (svc, deck), Gemini `hydrogen` (ai), Gemini `helium` (ui). Birleştirme ve kodla karşılaştırma: Claude Code, `claude-opus-5-6`. Crate eklenince, taşınınca ya da bir kanal değişince güncelleyin.
+2026-12-26 konseyi, her üye ayrı crate: OpenCode ×2 (core + proto; sensors + net), ChatGPT `gpt-6-luna` (tray, taskbar, araçlar), Claude Opus (svc, deck), Gemini `hydrogen` (ai), Gemini `helium` (ui). Birleştirme ve kodla karşılaştırma: Claude Code, `claude-opus-5-6`. Crate eklenince, taşınınca ya da bir kanal değişince güncelleyin. Bu çalışmada bulunan spek farkları aynı gün spekte düzeltildi.

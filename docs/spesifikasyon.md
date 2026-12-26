@@ -50,7 +50,7 @@
 | `lowmon-core` (lib) | Kayıt formatı, kripto, config; `lowmon-proto`'yu yeniden dışa verir | — | Tüm exe'ler paylaşır |
 | `lowmon-svc` | Toplayıcı, log yazıcı, alarm motoru, pipe sunucu | LocalService + servis SID'i | Windows servisi |
 | `lowmon-deck` (lib) | Telefon/arayüz sunucusu: hub, TCP dinleyici (LAN + loopback), UDP keşif, Core Audio/SMTC/kilit, pipe köprüsü (ADR-0031) | — | `windows` crate (COM/WinRT); `lowdeck-proto` LowDeck'ten git rev |
-| `lowmon-ai` (lib) | Claude abonelik kullanımı (5 sa oturum + hafta): Claude Code OAuth (+ yenileme) / sessionKey, WinHTTP, tempo seviyesi, limit CSV'si; Codex yerel JSONL (`~/.codex/sessions`); Antigravity (Gemini) yerel loopback RPC (`~/.gemini/antigravity/daemon/hub_*.json`, ADR-0064), yedek `agy usage` alt süreci (`agy` açıkken ya da Antigravity `Stop` hook'undan sonra bir kez, `refresh_sec` başına en çok 1, ADR-0065, ADR-0077); kaynak kapalıyken son değer (`ai\antigravity-last.tsv`); sorgu yalnız ilgili istemci açıkken (ADR-0032, ADR-0047) | — | `windows-sys` (WinHTTP, DPAPI, ToolHelp); JSON span tabanlı (kimlik dosyası bayt-korumalı yamalanır) |
+| `lowmon-ai` (lib) | Claude abonelik kullanımı (5 sa oturum + hafta): Claude Code OAuth (+ yenileme) / sessionKey, WinHTTP, tempo seviyesi, limit CSV'si; Codex yerel JSONL (`~/.codex/sessions`); Antigravity (Gemini) yerel loopback RPC (`~/.gemini/antigravity/daemon/hub_*.json`, ADR-0064), yedek `agy usage` alt süreci (`agy` açıkken ya da Antigravity `Stop` hook'undan sonra bir kez, `refresh_sec` başına en çok 1, ADR-0065, ADR-0077); kaynak kapalıyken son değer (`ai\antigravity-last.tsv`); sorgu yalnız ilgili istemci açıkken (ADR-0032, ADR-0047) | — | `windows-sys` (WinHTTP, DPAPI, ToolHelp); Claude yanıtları ve kimlik dosyası JSON span tabanlı okunur (kimlik bayt-korumalı yamalanır); Codex, hook dosyaları ve token defteri `serde_json` |
 | `lowmon-taskbar` (lib) | Taskbar'a gömülü renkli metin blokları (2 satır × N sütun hücre ızgarası; bloklar yan yana) (`Shell_TrayWnd` alt penceresi, GDI+); AI kullanımı, ileride trafik vb. (ADR-0032) | — | `windows-sys` (GDI+, WinEvent); katmanlı alt pencere için exe manifesti (supportedOS Win10) |
 | `lowmon-tray` | Tray ikon, tooltip, alarm bildirimi; `lowmon-deck`'i ve AI işçisini süreç içinde çalıştırır | Kullanıcı | GUI framework yok |
 | `lowmon-hook` | Claude Code (`~/.claude/settings.json`, snake_case) ve Antigravity (`~/.gemini/config/hooks.json`, camelCase; `PreToolUse` yalnız `ask_question` → `{"decision":"allow"}`, diğer `PreToolUse` araçlarında savunma `{"decision":"ask"}`, diğer olaylarda `{}`) hook komutu: stdin'den (ilk 8 KB + son 8 KB) olay adı, oturum kimliği, araç adı, proje adı, güvenli özet (`Bash`/`run_command` özeti, dosya adı, `Role`); bekleme (`AskUserQuestion`, `ask_question`, `Notification`) ve tur başı / sonu olaylarında pencere tutamacı (`hwnd`, ADR-0048, ADR-0051, ADR-0066); Claude `StopFailure` hata türü (`[a-z_]`) ve masaüstü oturum kimliği (`host`) → tray'e `WM_COPYDATA`, çıkar (ADR-0034) | Kullanıcı (Claude Code / Antigravity başlatır) | Yalnız `kernel32` + `user32`; sessiz, çıkış 0 |
@@ -130,22 +130,22 @@ Bağımlılık sürümleri ve profiller tek yerde: kökteki `Cargo.toml` (`[work
 | Metrik | API | Periyot | Tahmini maliyet |
 |---|---|---|---|
 | CPU toplam + çekirdek | `NtQuerySystemInformation(SystemProcessorPerformanceInformation)` | 1 s | ~5 µs |
-| RAM, commit, cache | `GlobalMemoryStatusEx`, `GetPerformanceInfo` | 1 s | ~5 µs |
+| RAM, commit, cache | `GetPerformanceInfo` | 1 s | ~5 µs |
 | Disk okuma/yazma | `DeviceIoControl(IOCTL_DISK_PERFORMANCE)` → `\\.\PhysicalDriveN` | 1 s | ~10 µs/disk |
 | Ağ rx/tx | `GetIfEntry2` (aktif arayüz indeksleri cache) | 1 s | ~10 µs/arayüz |
 | Top-N süreç | `NtQuerySystemInformation(SystemProcessInformation)` | 5 s | ~1–3 ms |
 
 **Uygulama kuralları**
-- Disk handle'ları ve arayüz listesi başlangıçta açılır; `WM_DEVICECHANGE` yerine 60 s'de bir yeniden keşif (servis penceresiz).
-- `SystemProcessInformation` buffer'ı tek sefer ayrılır, `STATUS_INFO_LENGTH_MISMATCH` gelirse ×1.5 büyütülür, küçültülmez.
+- Disk ve arayüz listesi başlangıçta çıkarılır; `WM_DEVICECHANGE` yerine 60 örnekte bir yeniden keşif (servis penceresiz; `interval_ms = 1000` iken 60 s). Disk handle'ı saklanmaz, her okumada açılıp kapanır: açık kalırsa Windows "Güvenle kaldır"ı reddeder.
+- `SystemProcessInformation` buffer'ı gereken boyuta göre ayrılır: `STATUS_INFO_LENGTH_MISMATCH` gelirse bildirilen boyutun ×1.25'i, küçültülmez.
 - Top-N: CPU delta'sı için `pid + CreateTime` anahtarlı küçük hash map; ölen süreçler her taramada temizlenir.
 - Tüm hesaplar delta tabanlı; ilk örnek atılır.
 
 **Zamanlama ve güç**
 ```rust
 // Kavramsal akış
-let timer = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_MANUAL_RESET, TIMER_ALL_ACCESS)?;
-SetWaitableTimerEx(timer, &due, 1000 /*ms period*/, None, None, None, 100 /*TolerableDelay ms*/)?;
+let timer = CreateWaitableTimerExW(None, None, 0 /*auto-reset*/, TIMER_ALL_ACCESS)?;
+SetWaitableTimerEx(timer, &due, interval_ms, None, None, None, 100 /*TolerableDelay ms*/)?;
 // EcoQoS
 let state = PROCESS_POWER_THROTTLING_STATE {
     Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -222,9 +222,9 @@ Seal block (segment kapanırken, kayıt tipi 0xFF)
 
 ### 5.6 Dayanıklılık ve bilinen sınırlar
 - `SERVICE_CONTROL_PRESHUTDOWN` ve `STOP`'ta tampon flush + Seal → kayıp yok.
-- Çökmede en fazla 60 s kayıp; açılışta mühürsüz segment doğrulanır, `Gap` kaydıyla devam edilir.
+- Çökmede en fazla 60 örnek kayıp (`interval_ms = 1000` iken 60 s); açılışta mühürsüz segment doğrulanır, `Gap` kaydıyla devam edilir.
 - **Sınır:** Açık (mühürsüz) segmentin *son* blokları silinirse tek başına tespit edilemez.
-  - Önlem: zincir başı (son tag + blok sayısı) `state.bin`'e ayrı ACL ile yazılır; tutarsızlık açılışta `Event` olarak loglanır.
+  - Önlem: zincir başı (son tag + blok sayısı) `state.bin`'e yazılır (ACL kök klasörden kalıtılır: yalnız servis ve SYSTEM yazar); tutarsızlık açılışta `Event` olarak loglanır.
 - Blok `state.bin`'den önce diske zorlanır. Saat 1 saatten fazla geri alınırsa doğru günün segmentine dönülür (ADR-0073).
 
 ---
@@ -248,11 +248,12 @@ Seal block (segment kapanırken, kayıt tipi 0xFF)
 | C→S | `QueryRange { from, to, resolution: Raw \| Minute }` (Top-N dönmez, ADR-0020) | Herkes |
 | C→S | `QueryEvents { from, to }`: yalnız `RangeItem::Event` (`Range` + `Ack`), PC arayüzü Olaylar ekranı (LowDeck ADR-0003) | Herkes |
 | C→S | `Control(Pause \| Resume \| ReloadConfig)` — ayar değişikliği = Admin `config.toml` yazar + `ReloadConfig`; `interval_ms` dahil çalışırken uygulanır (ADR-0027) | Admin |
-| C→S | `Export { from, to, format: Csv }` | Admin |
-| C→S | `ProducerPush { channel_id, payload }` (GPU vb.) | Producer |
-| S→C | `Sample`, `TopN`, `Event`, `Alarms` (CH_EVENT = 4 aboneliğinde aktif liste, `Ack`'tan önce), `RangeChunk` (Export), `Range` (QueryRange, Event dahil), `Ack`, `Error { code }` — ADR-0028 | — |
+| C→S | `Export { from, to }` (yalnız CSV) | Admin |
+| C→S | `QueryNet`: süreç başına ağ baytı; ilk istek ETW dinlemesini açar, bağlantı kapanınca durur (ADR-0095) | Herkes |
+| S→C | `Sample`, `TopN`, `Event`, `Alarms` (CH_EVENT = 4 aboneliğinde aktif liste, `Ack`'tan önce), `RangeChunk` (Export), `Range` (QueryRange, Event dahil), `Net` (QueryNet), `Ack`, `Error { code }` — ADR-0028 | — |
 
 - Abone yoksa canlı mesaj serileştirilmez bile.
+- `Producer` rolü ayrılmıştır ama veri gönderme mesajı yoktur; `lowmon-gpu` ile tasarlanacak (§15).
 - `QueryRange` sonucu ≤ 64 KB'lık `Range(Vec<RangeItem>)` çerçeveleriyle akıtılır, `Ack` ile biter (ADR-0020). Export CSV'si `RangeChunk` ile.
 
 ---
@@ -319,24 +320,24 @@ clear    = { below = 85.0, for_s = 30 }
 
 ## 9. Arayüz (`lowmon-ui`)
 
-> **ADR-0019 → ADR-0029 → ADR-0031:** UI Slint ile, bu repoda `lowmon-ui` (eski LowDeck masaüstü). Veriye yalnız tray'deki `lowmon-deck` üzerinden erişir (loopback, `lowdeck-proto`); port + token `deck.toml`'dan. Pipe'a bağlanan deck'tir. Medya/ses kontrolü yok, yalnız izler (ADR-0031 §6).
+> **ADR-0019 → ADR-0029 → ADR-0031:** UI Slint ile, bu repoda `lowmon-ui` (eski LowDeck masaüstü). Veriyi tray'deki `lowmon-deck` üzerinden alır (loopback, `lowdeck-proto`); port + token `deck.toml`'dan. Servis pipe'ına doğrudan yalnız iki iş için bağlanır: Süreçler açıkken süreç başına ağ hızı (`QueryNet`, ADR-0095) ve yükseltilmiş kopyada `ReloadConfig` (ADR-0030). Medya/ses kontrolü yok, yalnız izler (ADR-0031 §6).
 
 > **ADR-0054:** Slint kalır; sol gezinme menüsü (Canlı, Olaylar, Geçmiş, Süreçler, AI; altta Ayarlar; pencere ≥ 900 px etiketli 140 px, altında 48 px simge rayı; menü üzerinde tekerlek = önceki / sonraki sekme; `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri / panel kapat), Fluent renkleri sistem teması + vurgu renginden, Segoe Fluent Icons. Grafikler Rust'ta tiny-skia ile fiziksel piksel boyutunda çizilir. Liste modelleri yerinde güncellenir. Pencere boyutu, konumu ve son sekme kapanışta `%LOCALAPPDATA%\LowMonitor\ui-state.txt`'e yazılır (yönetici kopyası yazmaz).
-> **ADR-0084:** menü sırası Canlı, Geçmiş, Süreçler, AI (altta Ayarlar); Olaylar sağ üstteki zilde. AI sayfası alt sekmesiz tek panodur (sağlayıcı ve aralık süzgeci, `lowmon-ai::ledger`); aşağıdaki sekme ve alt sekme anlatımında ADR-0084 geçerlidir.
+> **ADR-0084:** menü sırası Canlı, Geçmiş, Süreçler, AI (altta Ayarlar); Olaylar sağ üstteki zilde. AI sayfası alt sekmesiz tek panodur (sağlayıcı ve aralık süzgeci, `lowmon-ai::ledger`). Aşağıdaki numaralar menü sırası değildir.
 
 **Ekranlar.** Menünün altında bağlantı noktası (yeşil / sorunda turuncu, metni başlığın altında). Aktif alarm bandı tüm sekmelerde üstte (Olaylar hariç), tıklayınca Olaylar, ✕ aktif alarmları listeden kaldırır (ADR-0056).
-1. **Canlı:** CPU (toplam + çekirdek) + CPU °C, GPU % + °C, RAM/commit, disk (+ en sıcak disk °C), ağ (son 5 dk). 5 kart: CPU / GPU / bellek / disk / ağ; sıcaklık ilgili kartta (değer + çizgi), ayrı sıcaklık kartı yok; ortak imleç tüm kartlarda o anın kutucuğunu (değer + sıcaklık) gösterir. Arayüz açılınca ve küçültmeden dönünce son 5 dk servis kaydından doldurulur (tek sorgu; diske henüz yazılmamış ≤ 60 örnek için 65 s sonra bir kez daha); karta tık Geçmiş'te aynı metriği büyük açar. Sıcaklık/GPU tray sensörlerinden deck `TOPIC_SENSORS` ile (ADR-0033 Faz 4a). — ilk teslimat. Üstte AI kota kartları (AI sekmesindekiler; tıklayınca AI sekmesi), altında tüketim hızı ve okuma notu (ADR-0093; veri yoksa gizli).
+1. **Canlı:** CPU toplam (+ çekirdek sayısı) + CPU °C, GPU % + °C, RAM (kullanılan / toplam), disk (+ en sıcak disk °C), ağ (son 5 dk). 5 kart: CPU / GPU / bellek / disk / ağ; sıcaklık ilgili kartta (değer + çizgi), ayrı sıcaklık kartı yok; ortak imleç tüm kartlarda o anın kutucuğunu (değer + sıcaklık) gösterir. Arayüz açılınca ve küçültmeden dönünce son 5 dk servis kaydından doldurulur (tek sorgu; diske henüz yazılmamış ≤ 60 örnek için 65 s sonra bir kez daha); karta tık Geçmiş'te aynı metriği büyük açar. Sıcaklık/GPU tray sensörlerinden deck `TOPIC_SENSORS` ile (ADR-0033 Faz 4a). — ilk teslimat. Üstte AI kota kartları (AI sekmesindekiler; tıklayınca AI sekmesi), altında tüketim hızı ve okuma notu (ADR-0093; veri yoksa gizli).
 2. **Olaylar:** `CH_EVENT` canlı + `QueryRange` `RangeItem::Event` geçmişi (son 24 sa); aktif alarm kartları, filtre + arama; her olayın altında okunur açıklama (sistem olayları adına göre, alarm metrik önekine göre).
 3. **Geçmiş:** zaman aralığı → `QueryRange`, otomatik çözünürlük (aralık > 6 saat → 1 dk; nokta aralığı 1 dk'nın altına inmez), en geniş 30 gün; aralık çipleri, kaydırma, tekerlekle yakınlaştırma, kartlarda ortak imleç (kutucuk: zaman, değerler, sıcaklık), karta tık = büyüt, başlıktan sürükle = sırala (ADR-0093). CPU °C, GPU % + °C, disk en yüksek °C tray'in dakikalık dosyasından (`%LOCALAPPDATA%\LowMonitor\sensors.bin`, 7 g halka, ort + max; ADR-0035).
 4. **Süreçler:** `lowmon-ui` süreçleri kendisi tarar (2 s, yalnız sekme açıkken; Top-N kullanılmaz); ada göre gruplu tablo, satırda bilgi (ayrıntı paneli: yol, komut satırı) ve sonlandır düğmeleri, grup başlığında hepsini sonlandır (§10, ADR-0030, ADR-0057).
-5. **AI:** Sağlayıcı alt sekmeleri (`Claude` · `Antigravity` · `Codex`, ADR-0066): Claude alt sekmesi token harcamasını (bugün / hafta / son 1 sa hızı, model başına yığılmış sütun, token dökümü, oturum tablosu; Son oturum / Bugün / Bu hafta; veri `~/.claude/projects`, limit CSV'si ve bulut özetlerinden arka iş parçacığında), Antigravity alt sekmesi özet kartlarını (`Kaynak`, `En yüksek S/W`) ve havuz kotalarını (`yerel RPC` / `agy`), Codex alt sekmesi `~/.codex/sessions/…/rollout-*.jsonl` kotasını gösterir. `lowmon-ui --ai` bu sekmeyle açar.
+5. **AI:** tek pano (ADR-0084). Üstte sağlayıcı (Claude, Codex, Antigravity, OpenCode) ve aralık (24 sa / 7 g / 30 g) süzgeci; Claude seçiliyken hesap süzgeci. Kota kartları, yığılmış harcama sütunları, proje ve model sıralaması, gün × saat ısı haritası, en pahalı oturumlar; sütun, proje ya da modele tık süzer, oturuma tık ayrıntısını açar. Token verisi yerel dosyalardan (`lowmon-ai::ledger`), kotalar sağlayıcıya göre §2'deki kaynaklardan; hepsi arka iş parçacığında okunur, token satırları diskte önbelleklenir, yüklenirken iskelet görünür (ADR-0093). `lowmon-ui --ai` bu sekmeyle açar.
 6. **Ayarlar:** kategoriler Genel, Taskbar göstergeleri, AI kullanımı, Telefon, Ses tekerleği, Servis, Güncelleme ve tanılama. Tray'in tuttuğu ayarlar ve eylemler `WM_APP + 13` komutuyla (menüyle aynı ID), durum `WM_APP + 14` ile istenen `%LOCALAPPDATA%\LowMonitor\tray-status.txt`'ten (ADR-0055); tray kapalıysa pasif. Durum sayfa açılınca, komuttan 0,5 s sonra, pencere odak alınca ve güncelleme sürerken 1 s'de bir istenir. Dosya formu: kullanıcı dosyaları `ai.toml` (dil, sorgu aralığı, kimlik, rapor oturumu, CSV, tüm Claude hesapları), `taskbar.toml` (monitör, yazı boyutu, AI / sistem bloğu, monitörleri, balon, `rotate_sec`, `antigravity_gemini`, `antigravity_claude_gpt`, CPU °C, eşikler), `deck.toml` (bind, port). AI kullanımı kategorisinde ayrıca `Antigravity` grubu (canlı durum, havuz anahtarları, hook kur/kaldır) bulunur. Yalnız değişen anahtar yazılır (`toml_edit`, yorum + sıra korunur); sonuç dosyanın ayrıştırıcısından geçmezse yazılmaz; kaydedince tray'e `WM_APP + 6` (bit 0 ai + taskbar, bit 1 deck) → yeniden yükleme. Servis ayarları (`ProgramData\LowMonitor\config.toml`, kullanıcıya kapalı): "Servis ayarlarını düzenle" → UAC → `lowmon-ui.exe --service-settings`; yükseltilmiş kopya `[sampling]` (`interval_ms`, `topn_every`, `topn_count`) ve `[retention]` (`raw_days`, `total_days`) alanlarını ve `[events] uac` onay kutusunu aynı kurallarla (`toml_edit`, `Config::parse` doğrulaması) yerinde yazar (kökte BA dosya oluşturamaz, korumalı DACL korunur), ardından `Control::ReloadConfig` gönderir (ADR-0030 eki). Sonraki parti: alarm kuralları.
 
 **Performans kuralları (Slint)**
-- Yeniden çizim yalnız veri değişince, ≤ 1 Hz; sürekli timer/animasyon yok.
-- Simge durumu → abonelik bırakılır; geri gelince yeniden abone.
+- Yeniden çizim yalnız veri değişince, ≤ 1 Hz; sürekli timer/animasyon yok. İstisnalar yalnız ilgili sayfa açıkken: AI iskeletinin yükleme animasyonu, Süreçler'in 2 s'lik taraması.
+- Simge durumu → ölçüm, AI ve sensör aboneliği bırakılır (olaylar sürer: alarm bandı güncel kalsın); geri gelince yeniden abone.
 - Grafik verisi sabit kapasiteli ring buffer.
-- Grafik hover'ı (Canlı + Geçmiş): dikey çizgi + kutucuk (saat / kova aralığı + o andaki seriler). Metin Rust'ta en yakın örnekten (`Hover.text`); yeniden çizim yalnız fare hareketinde ve yeni veride.
+- Grafik hover'ı (Canlı + Geçmiş): dikey çizgi + kutucuk (saat / kova aralığı + o andaki seriler). Metin Rust'ta en yakın örnekten (kartlarda `MetricData.tip`, AI grafiğinde `Hover.text`); yeniden çizim yalnız fare hareketinde ve yeni veride.
 - Yetki: arayüz ve tray yükseltilmemiş; Admin işleri UAC ile: servis ayarı yazma ve süreç müdahalesi `lowmon-ui`'nın yükseltilmiş kopyası (ADR-0030).
 
 ---
@@ -369,7 +370,7 @@ clear    = { below = 85.0, for_s = 30 }
 
 ```powershell
 # Admin PowerShell
-.\lowmon-svc.exe install     # servis kaydı + SID + ACL + anahtar + config
+.\lowmon-svc.exe install     # servis kaydı + SID + ACL + config (anahtar ilk açılışta)
 .\lowmon-svc.exe start
 .\lowmon-svc.exe uninstall [--purge]   # --purge: log + anahtar + config silinir
 ```
