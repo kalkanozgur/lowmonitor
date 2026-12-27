@@ -50,6 +50,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Alarm süresi, ölçüm gelmeyen zamanı saymıyor
 - Telefon sunucusu aşırı büyük geçmiş aralığında çökmüyor; art arda 5 hatalı anahtar gönderen adres bir dakika kabul edilmez (ADR-0102)
 - Servis kurulumu, yöneticiye ait olmayan veri klasörünü kabul etmiyor (ADR-0102)
+- Servis normal durunca Windows bunu hata saymıyor: olay günlüğüne "beklenmedik kapanma" yazılmaz, 5 sn sonra yeniden başlatma planlanmaz
 - AI balonu tam ekran video ve oyunun üstünde kalmaz (bekliyor / bitti / hata balonu da), kenarlıksız ve F11 tam ekran dahil
 - Gizlenmiş balon AI bloğuna tıkla kapanmaz; Codex / OpenCode araç olayları Antigravity sayılmaz; AI göstergesi kapalıyken OpenCode yanıp sönme zamanlayıcısı kalkar
 - Tepsi simgesine ya da göstergeye tık, tam ekran açık arayüz penceresini küçültmüyor
