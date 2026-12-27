@@ -316,7 +316,7 @@ pub struct State {
     pub snapshot: Option<api::Snapshot>,
     /// Son başarılı sorgu (Unix s); 0 = hiç
     pub fetched_at: i64,
-    /// "OAuth" | "Web"
+    /// "OAuth" | "Web" | "Codex" | Antigravity kaynağı
     pub source: &'static str,
     /// Son sorgu hatası; boş = başarılı. Sır içermez.
     pub error: String,
@@ -339,8 +339,27 @@ pub struct Account {
 }
 
 impl State {
+    /// Sayısal tüketiciler için: Codex'te ↻ yeni bir %0 ölçümü değildir.
+    pub fn measured(&self, now: i64) -> Option<api::Snapshot> {
+        let mut s = self.snapshot?;
+        if self.source == "Codex" {
+            for w in [&mut s.five_hour, &mut s.seven_day] {
+                if w.is_some_and(|w| w.resets_at.is_some_and(|r| r <= now)) {
+                    *w = None;
+                }
+            }
+        }
+        Some(s)
+    }
+
     /// Veri eski: son sorgu hatalı, sorgu kapalı ya da 2 aralıktan eski (abs: saat geri alınabilir).
     pub fn stale(&self, now: i64, refresh_sec: u64) -> bool {
+        if self.source == "Codex" {
+            let Some(s) = self.measured(now) else {
+                return true;
+            };
+            return now - self.fetched_at > 3600 && s.five_hour.is_none();
+        }
         !self.error.is_empty()
             || !self.active
             || (now - self.fetched_at).abs() > 2 * refresh_sec as i64

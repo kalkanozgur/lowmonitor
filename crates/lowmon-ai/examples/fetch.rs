@@ -25,7 +25,7 @@ fn main() {
             let now = lowmon_ai::fetch::now_ms() / 1000;
             println!("kaynak {src:?}, {} ms", t0.elapsed().as_millis());
             println!("csv: {}", lowmon_ai::usage::csv_row(now, &s));
-            let [a, b] = lowmon_ai::text::lines(&s, now, lang);
+            let [a, b] = lowmon_ai::text::taskbar(&s, now, lang, true, false);
             println!(
                 "{a}\n{b}\nseviye {:?}",
                 lowmon_ai::usage::levels(&s, now, &colors, false)

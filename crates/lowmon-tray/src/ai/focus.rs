@@ -22,18 +22,29 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             Click::None
         }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
-        EV_BUBBLE => {
-            focus_shown();
-            Click::None
-        }
-        // Balon görünürken AI bloğuna tık da oturuma götürür (ADR-0053; çalışırken balon tıklanamaz)
-        EV_LEFT
-            if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible)) && {
-                let a = clicked();
-                a.shown_window().is_some() || a.shown_host().is_some()
-            } =>
-        {
-            focus_shown();
+        // Balona ya da balon görünürken AI bloğuna tık o oturumun penceresini öne getirir (ADR-0053);
+        // yalnız ekrandaki dikkat balonu kapanır: "bitti" / API hatası silinir, araç hatası çalışmaya döner.
+        // Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
+        EV_BUBBLE | EV_LEFT if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible)) => {
+            let alert = BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::alert_visible));
+            if ev == EV_BUBBLE && !alert {
+                return Click::None;
+            }
+            let a = ACTIVITY.with_borrow(|a| a.split(!alert));
+            if ev == EV_LEFT && a.shown_window().is_none() && a.shown_host().is_none() {
+                return Click::Report;
+            }
+            if let Some(w) = a.shown_window() {
+                focus_window(w);
+            }
+            if let Some(host) = a.shown_host() {
+                open_host_session(host);
+            }
+            if alert {
+                activity_changed(|a| {
+                    a.dismiss_shown(now());
+                });
+            }
             Click::None
         }
         EV_LEFT => Click::Report,
@@ -42,37 +53,11 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
     }
 }
 
-/// Tıkın hedefi: dikkat balonundaki oturum, yoksa çalışan (AI bloğuna tık, ADR-0070).
-fn clicked() -> lowmon_ai::activity::Activity {
-    ACTIVITY.with_borrow(|a| {
-        let alert = a.split(false);
-        if alert.is_empty() {
-            a.split(true)
-        } else {
-            alert
-        }
-    })
-}
-
-/// Balona (ya da balon görünürken AI bloğuna) tık: gösterilen oturumun penceresini (terminal / VS Code / Claude) öne getirir; "bitti" /
-/// "hata" ise kayıt da silinir (ADR-0051). Tutamaç `lowmon-hook`'tan gelir; geçersiz / görünmezse
-/// yalnız silme. Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
-fn focus_shown() {
-    focus_window();
-    open_host_session();
-    activity_changed(|a| {
-        a.dismiss_shown();
-    });
-}
-
 /// Claude masaüstü oturumuysa o oturumu açar: `claude://code/continue?session=local_…` (ADR-0051 eki).
 /// Kimlik `activity::parse_hook`'ta biçimce denetlendi (URL'ye ek parametre giremez).
 // shortcut: belgelenmemiş masaüstü derin bağlantısı; uygulama yolu değiştirirse yalnız pencere öne gelir.
-fn open_host_session() {
+fn open_host_session(host: &str) {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let Some(host) = clicked().shown_host().map(String::from) else {
-        return;
-    };
     let url = format!("claude://code/continue?session={host}");
     // `claude://` hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`) oturumu
     // orada yok, yeni oturum açılıyordu. Bağlantı o profilin çalışan örneğine argümanla verilir (kullanıcı
@@ -80,8 +65,8 @@ fn open_host_session() {
     let appdata = env_path("APPDATA");
     let found = appdata
         .as_deref()
-        .and_then(|d| other_profile(d, &host))
-        .or_else(|| msix_roots().find_map(|d| other_profile(&d, &host)));
+        .and_then(|d| other_profile(d, host))
+        .or_else(|| msix_roots().find_map(|d| other_profile(&d, host)));
     let (file, params) = match (appdata.as_deref(), found) {
         (Some(appdata), Some(dir)) => {
             let Some(exe) = env_path("LOCALAPPDATA")
@@ -177,12 +162,9 @@ pub(super) fn session_title(host: &str) -> Option<String> {
     lowmon_ai::activity::record_title(&std::fs::read(file).ok()?)
 }
 
-fn focus_window() {
+fn focus_window(w: usize) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    };
-    let Some(w) = clicked().shown_window() else {
-        return;
     };
     let w = w as HWND;
     // SAFETY: tutamaç dışarıdan geldi; IsWindow ile doğrulanır, yalnız pencere durumu çağrıları.

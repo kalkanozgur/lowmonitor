@@ -51,6 +51,8 @@ pub const TIMER_FADE: usize = 0xA4;
 pub const TIMER_HOVER: usize = 0xA6;
 /// OpenCode "bitti" süresi dolunca tek seferlik çizim (30 s'lik tur beklenmez, ADR-0081)
 pub const TIMER_LINGER: usize = 0xA8;
+/// Tam ekranda gizlenen balon da izlenir; solmuş veya boş balon için çalışmaz.
+pub const TIMER_SCREEN: usize = 0xA9;
 const HOVER_STEP_MS: u32 = 15;
 const FADE_AFTER_MS: u32 = 10_000;
 const FADE_STEP_MS: u32 = 30;
@@ -212,7 +214,7 @@ pub(super) fn sync_blink() {
     let active = (c_work && visible(Provider::Claude))
         || (ag_work && visible(Provider::Gemini))
         || (cx_work && visible(Provider::Codex))
-        || (oc_work && MODE.get() == AiMode::Side);
+        || (oc_work && SHOW.get() && MODE.get() == AiMode::Side);
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; çalışan zamanlayıcıyı yeniden kurmak yalnız süresini yeniler.
     unsafe {
@@ -276,11 +278,7 @@ pub fn blink_tick() {
             render();
         }
     }
-    // Balonun üzerine gelince saydamlaşma (ADR-0069)
-    if BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::bubble_track)) {
-        // SAFETY: kendi penceremiz.
-        unsafe { SetTimer(OWNER.get() as HWND, TIMER_HOVER, HOVER_STEP_MS, None) };
-    }
+    screen_tick();
     // Ayrıntılı balon karesi (ADR-0067): kare değiştiyse balon yeniden yazılır (metin aynıysa çizim yok)
     let (t0, frame, more) = ANIM.get();
     if !away
@@ -289,6 +287,34 @@ pub fn blink_tick() {
         && ((now_ms - t0) / lowmon_ai::activity::FRAME_MS) as u32 != frame
     {
         show_activity();
+    }
+}
+
+pub(super) fn sync_screen() {
+    thread_local! {
+        static POLLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let poll = BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_needs_poll));
+    if poll == POLLING.get() {
+        return; // kayan yazı her karede zamanlayıcıyı başa sarmasın
+    }
+    let owner = OWNER.get() as HWND;
+    // SAFETY: zamanlayıcı tray penceresine ait.
+    unsafe {
+        if poll {
+            POLLING.set(SetTimer(owner, TIMER_SCREEN, 1000, None) != 0);
+        } else {
+            KillTimer(owner, TIMER_SCREEN);
+            POLLING.set(false);
+        }
+    }
+}
+
+/// Tam ekranı ve imleci izle; çalışırken imleç için daha sık çağrılır (ADR-0069).
+pub fn screen_tick() {
+    if BAR.with_borrow_mut(|b| b.as_mut().is_some_and(Bar::bubble_track)) {
+        // SAFETY: kendi penceremiz.
+        unsafe { SetTimer(OWNER.get() as HWND, TIMER_HOVER, HOVER_STEP_MS, None) };
     }
 }
 
@@ -311,7 +337,8 @@ pub(super) fn bubble_key(
     a: &lowmon_ai::activity::Activity,
 ) -> Option<(lowmon_ai::activity::Kind, String)> {
     if VERBOSE.get() {
-        a.verbose_lines(text::lang(), None).map(|(k, t, _)| (k, t))
+        a.verbose_lines(text::lang(), None, now(), AGENT_COUNT_ONLY.get())
+            .map(|(k, t, _)| (k, t))
     } else {
         a.lines(text::lang())
     }
@@ -350,10 +377,14 @@ fn working_text() -> (Option<(lowmon_ai::activity::Kind, String)>, bool) {
         return (a.lines(text::lang()), false);
     }
     let now_ms = lowmon_ai::fetch::now_ms();
+    let now = now_ms / 1000;
+    TOOL_MINUTES.set(a.shown_tool_minutes(now));
     let step = a.shown_step().map(|(i, n, t)| (i, n, t.to_owned()));
     let (t0, changed) = STEPS_SEEN.with_borrow_mut(|s| step_start(s, step, now_ms));
     let frame = ((now_ms - t0).max(0) / FRAME_MS) as u32;
-    let Some((kind, t, more)) = a.verbose_lines(text::lang(), Some(frame)) else {
+    let Some((kind, t, more)) =
+        a.verbose_lines(text::lang(), Some(frame), now, AGENT_COUNT_ONLY.get())
+    else {
         ANIM.set((t0, 0, false));
         return (None, changed);
     };
@@ -365,7 +396,7 @@ fn working_text() -> (Option<(lowmon_ai::activity::Kind, String)>, bool) {
 /// altta çalışan oturum, üstte bekliyor / hata / bitti (ADR-0070).
 pub(super) fn show_activity() {
     use lowmon_ai::activity::Kind;
-    let on = BUBBLE.get();
+    let on = SHOW.get() && BUBBLE.get();
     let (working, changed) = working_text();
     let working = working.filter(|_| on);
     let alert = ACTIVITY
@@ -407,6 +438,7 @@ pub(super) fn show_activity() {
         }
     });
     sync_blink();
+    sync_screen();
     let owner = OWNER.get() as HWND;
     // SAFETY: kendi penceremiz; aynı kimlikle yeniden kurmak süreyi baştan başlatır.
     unsafe {
@@ -440,6 +472,7 @@ pub(super) fn test_bubble() -> bool {
             b.bubble(Bubble::Working, bubble_block(true), Some(line), None, None);
         }
     });
+    sync_screen();
     // SAFETY: kendi penceremiz.
     unsafe { SetTimer(OWNER.get() as HWND, TIMER_FADE, FADE_AFTER_MS, None) };
     true
@@ -448,6 +481,9 @@ pub(super) fn test_bubble() -> bool {
 /// `TIMER_FADE`: ilk tetiklemede adım aralığına geçer, her adımda balonu biraz daha soldurur.
 pub fn fade_tick(hwnd: HWND) {
     let more = BAR.with_borrow_mut(|b| b.as_mut().is_some_and(|b| b.fade_bubble(32)));
+    if !more {
+        sync_screen();
+    }
     // SAFETY: kendi zamanlayıcımız.
     unsafe {
         if more {

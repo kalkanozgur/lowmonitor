@@ -4,13 +4,15 @@
 //! (`used_percent`, `window_minutes`, `resets_at` Unix s).
 //! İki pencere varsa `primary` → `S` (`five_hour`), `secondary` → `W` (`seven_day`): ücretsiz planda ikisi de
 //! günlük olabiliyor (1439 / 1440 dk, 2026-12-25). Tek pencere süresine göre: ≤ 12 sa → `S`, uzunu → `W`.
-//! Süresi dolmuş pencere (`resets_at` geçmiş) atlanır.
+//! Süresi dolmuş pencere, yeni ölçüm gelene kadar ↻ olarak gösterilir.
 //! shortcut: belgesiz dosya biçimi; alan adı değişirse "veri yok" (gri) olur, hata vermez.
 use crate::{
     State,
-    api::{Snapshot, Window},
+    api::{Snapshot, Window, parse_iso8601},
 };
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -19,11 +21,9 @@ use std::{
 
 /// Dosya sonundan okunan en çok bayt (son `token_count` satırı sonda)
 const TAIL: u64 = 256 * 1024;
-/// Bakılan en yeni dosya sayısı (yeni gün klasörü boşsa / `rate_limits: null` ise geriye gider)
-const MAX_FILES: usize = 20; // art arda `codex exec` kayıtları (penceresiz) gerçek anlık görüntüyü gömmesin
 /// Tek pencereli planda `S` üst sınırı (dk)
 const SHORT_MAX_MIN: i64 = 12 * 60;
-/// Son kayıt bundan eskiyse (sn) Codex "etkin değil" sayılır → gri
+/// AI sekmesindeki "etkin" etiketi için son kayıt yaşı (sn).
 const ACTIVE_SEC: i64 = 600;
 
 /// `CODEX_HOME` ya da `%USERPROFILE%\.codex`.
@@ -39,6 +39,20 @@ pub fn home_dir() -> PathBuf {
 /// Bir satır `token_count` olayı ve `rate_limits` nesnesi taşıyorsa anlık görüntü.
 /// `rate_limits: null` (ör. `codex exec`) → `None` (daha eski satıra bakılır).
 pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
+    let (mut s, _) = record(line)?;
+    expire(&mut s, now);
+    Some(s)
+}
+
+fn expire(s: &mut Snapshot, now: i64) {
+    for w in [&mut s.five_hour, &mut s.seven_day].into_iter().flatten() {
+        if w.resets_at.is_some_and(|r| r <= now) {
+            w.utilization = 0.0;
+        }
+    }
+}
+
+fn record(line: &str) -> Option<(Snapshot, Option<i64>)> {
     if !line.contains("\"token_count\"") {
         return None;
     }
@@ -48,13 +62,14 @@ pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
         return None;
     }
     let rl = p.get("rate_limits").filter(|r| r.is_object())?;
-    let has = |k| rl.get(k).is_some_and(|w| w.is_object());
-    // Penceresiz kayıt (limit dolunca `codex exec`): daha eski satıra bakılır
-    if !has("primary") && !has("secondary") {
+    if rl
+        .get("limit_id")
+        .is_some_and(|id| !id.is_null() && id != "codex")
+    {
         return None;
     }
     let mut s = Snapshot::default();
-    let pair = has("secondary");
+    let pair = rl.get("secondary").is_some_and(|w| w.is_object());
     for key in ["primary", "secondary"] {
         let Some(w) = rl.get(key).filter(|w| w.is_object()) else {
             continue;
@@ -65,13 +80,9 @@ pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
         ) else {
             continue;
         };
-        let resets = w.get("resets_at").and_then(|x| x.as_i64());
-        if resets.is_some_and(|r| r <= now) {
-            continue; // pencere yenilenmiş, son kayıttaki yüzde artık geçerli değil
-        }
         let win = Window {
             utilization: used.clamp(0.0, 100.0),
-            resets_at: resets,
+            resets_at: w.get("resets_at").and_then(|x| x.as_i64()),
         };
         let short = if pair {
             key == "primary"
@@ -84,7 +95,11 @@ pub fn parse_line(line: &str, now: i64) -> Option<Snapshot> {
             s.seven_day = Some(win);
         }
     }
-    Some(s)
+    if s.five_hour.is_none() && s.seven_day.is_none() {
+        return None;
+    }
+    let at = v["timestamp"].as_str().and_then(parse_iso8601);
+    Some((s, at))
 }
 
 /// Alt klasörleri (yalnız rakam adlı: yıl / ay / gün) büyükten küçüğe.
@@ -102,46 +117,29 @@ fn num_dirs(p: &Path) -> Vec<PathBuf> {
     v.into_iter().map(|x| x.1).collect()
 }
 
-/// En yeni `rollout-*.jsonl` dosyaları (değişme zamanı, yol), yeniden eskiye, en çok `MAX_FILES`.
-fn newest_files(root: &Path) -> Vec<(i64, PathBuf)> {
-    let mut out: Vec<(i64, PathBuf)> = Vec::new();
-    'all: for y in num_dirs(root) {
-        for m in num_dirs(&y) {
-            for d in num_dirs(&m) {
-                for e in fs::read_dir(&d).into_iter().flatten().flatten() {
-                    let name = e.file_name();
-                    let name = name.to_string_lossy();
-                    if !(name.starts_with("rollout-") && name.ends_with(".jsonl")) {
-                        continue;
-                    }
-                    let t = e
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_secs() as i64);
-                    out.push((t, e.path()));
-                }
-                if out.len() >= MAX_FILES {
-                    break 'all;
-                }
-            }
-        }
-    }
-    out.sort_by_key(|x| std::cmp::Reverse(x.0));
-    out.truncate(MAX_FILES);
-    out
+// shortcut: en yeni 7 klasörden daha eski bir günde açılıp sürdürülen oturum kaçırılır.
+fn newest_files(root: &Path) -> impl Iterator<Item = PathBuf> {
+    num_dirs(root)
+        .into_iter()
+        .flat_map(|y| num_dirs(&y))
+        .flat_map(|m| num_dirs(&m))
+        .take(7)
+        .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
+        .filter_map(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            (name.starts_with("rollout-") && name.ends_with(".jsonl")).then(|| e.path())
+        })
 }
 
-fn read_tail(path: &Path) -> Option<String> {
+fn read_tail(path: &Path, len: u64) -> Option<String> {
     let mut f = fs::File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
     let cut = len > TAIL;
     if cut {
         f.seek(SeekFrom::Start(len - TAIL)).ok()?;
     }
     let mut buf = Vec::with_capacity(TAIL.min(len) as usize);
-    f.take(TAIL).read_to_end(&mut buf).ok()?;
+    f.take(TAIL.min(len)).read_to_end(&mut buf).ok()?;
     let s = String::from_utf8_lossy(&buf).into_owned();
     // kesildiyse ilk (yarım) satır atılır
     Some(if cut {
@@ -151,28 +149,59 @@ fn read_tail(path: &Path) -> Option<String> {
     })
 }
 
-/// En yeni dosyalarda sondan başa ilk geçerli `token_count` → (anlık görüntü, dosyanın değişme zamanı).
+/// Dosya boyu ve son ham ölçüm (geçerli kayıt bulunamaması da önbelleklenir).
+type Cached = (u64, Option<(Snapshot, i64)>);
+
+/// Açık dosyanın NTFS değişme zamanı donabilir; yalnız zaman damgası yoksa kullanılır.
 pub fn latest(root: &Path, now: i64) -> Option<(Snapshot, i64)> {
-    for (mtime, path) in newest_files(root) {
-        let Some(text) = read_tail(&path) else {
-            continue;
-        };
-        if let Some(s) = text.lines().rev().find_map(|l| parse_line(l, now)) {
-            return Some((s, mtime));
-        }
+    thread_local! {
+        static CACHE: RefCell<HashMap<PathBuf, Cached>> = RefCell::new(HashMap::new());
     }
-    None
+    let (mut s, at) = CACHE.with_borrow_mut(|cache| {
+        let old = std::mem::take(cache);
+        cache.reserve(old.len());
+        newest_files(root)
+            .filter_map(|path| {
+                let meta = fs::metadata(&path).ok()?;
+                let len = meta.len();
+                let last = match old.get(&path) {
+                    Some(&(size, last)) if size == len => last,
+                    _ => {
+                        let mtime = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map_or(0, |d| d.as_secs() as i64);
+                        // kayıtlar zaman sırasıyla eklenir: sondan ilk geçerli olan en yenisi
+                        let found = read_tail(&path, len)
+                            .and_then(|t| t.lines().rev().find_map(record))
+                            .map(|(s, at)| (s, at.unwrap_or(mtime)));
+                        // büyüyen dosyanın kuyruğunda kayıt kalmadıysa (ya da okunamadıysa) eskisi geçerli
+                        found.or_else(|| {
+                            old.get(&path)
+                                .filter(|&&(size, _)| size < len)
+                                .and_then(|&(_, last)| last)
+                        })
+                    }
+                };
+                cache.insert(path, (len, last));
+                last
+            })
+            .max_by_key(|&(_, at)| at)
+    })?;
+    expire(&mut s, now);
+    Some((s, at))
 }
 
 /// Tray için durum: veri yoksa `State::default()` (gri `S —` / `W —`). `active` = son kayıt yeni mi.
 pub fn state(root: &Path, now: i64) -> State {
     match latest(root, now) {
-        Some((snapshot, mtime)) => State {
+        Some((snapshot, fetched_at)) => State {
             snapshot: Some(snapshot),
-            fetched_at: mtime,
+            fetched_at,
             source: "Codex",
             error: String::new(),
-            active: now - mtime < ACTIVE_SEC,
+            active: now - fetched_at < ACTIVE_SEC,
             accounts: Vec::new(),
         },
         None => State::default(),
@@ -225,11 +254,21 @@ mod tests {
     }
 
     #[test]
+    fn only_codex_or_legacy_limits() {
+        let l = line(r#"{"limit_id":"codex","primary":{"used_percent":14,"window_minutes":300}}"#);
+        assert!(parse_line(&l, NOW).is_some());
+        assert!(parse_line(&l.replace("codex", "premium"), NOW).is_none());
+        assert!(parse_line(&l.replace("\"codex\"", "null"), NOW).is_some());
+    }
+
+    #[test]
     fn expired_window_and_missing_limits() {
         let l =
             line(r#"{"primary":{"used_percent":99,"window_minutes":300,"resets_at":1797999999}}"#);
         let s = parse_line(&l, NOW).unwrap();
-        assert_eq!((s.five_hour, s.seven_day), (None, None));
+        let w = s.five_hour.unwrap();
+        assert_eq!((w.utilization, w.resets_at), (0.0, Some(NOW - 1)));
+        assert_eq!(s.seven_day, None);
         assert_eq!(parse_line(&line("null"), NOW), None); // codex exec: rate_limits null
         assert_eq!(
             parse_line(&line(r#"{"primary":null,"secondary":null}"#), NOW),
@@ -246,6 +285,29 @@ mod tests {
     }
 
     #[test]
+    fn stale_only_after_an_hour_without_a_live_short_window() {
+        let mut st = State {
+            source: "Codex",
+            fetched_at: NOW,
+            ..Default::default()
+        };
+        assert!(st.stale(NOW, 180));
+        let mut s = parse_line(
+            &line(r#"{"primary":{"used_percent":14,"window_minutes":300,"resets_at":1798007200},"secondary":{"used_percent":13,"window_minutes":10080}}"#),
+            NOW,
+        )
+        .unwrap();
+        st.snapshot = Some(s);
+        assert!(!st.stale(NOW + 7199, 30));
+        assert!(st.stale(NOW + 7200, 7200));
+        assert!(st.measured(NOW + 7200).unwrap().five_hour.is_none());
+        s.five_hour = None;
+        st.snapshot = Some(s);
+        assert!(!st.stale(NOW + 3600, 30));
+        assert!(st.stale(NOW + 3601, 7200));
+    }
+
+    #[test]
     fn latest_reads_newest_valid_line_and_falls_back() {
         let root = std::env::temp_dir().join(format!("lowmon-codex-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -256,17 +318,55 @@ mod tests {
             line(r#"{"primary":{"used_percent":7,"window_minutes":300,"resets_at":1798003600}}"#);
         let newer =
             line(r#"{"primary":{"used_percent":9,"window_minutes":300,"resets_at":1798003600}}"#);
-        fs::write(d1.join("rollout-a.jsonl"), format!("{old}\n")).unwrap();
+        let a = d1.join("rollout-a.jsonl");
+        fs::write(&a, format!("{old}\n")).unwrap();
+        let freeze = || {
+            fs::File::options()
+                .write(true)
+                .open(&a)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1000))
+                .unwrap();
+        };
+        freeze();
         // yeni dosyada geçerli satır yok → eski güne düşer
         fs::write(
             d2.join("rollout-b.jsonl"),
             format!("{}\nfoo\n", line("null")),
         )
         .unwrap();
-        let (s, _) = latest(&root, NOW).unwrap();
+        let (s, at) = latest(&root, NOW).unwrap();
+        assert_eq!(at, 1000);
         assert_eq!(s.five_hour.unwrap().utilization, 7.0);
         // yeni dosyada geçerli satır varsa en sondaki kazanır
         fs::write(d2.join("rollout-b.jsonl"), format!("{old}\n{newer}\nfoo\n")).unwrap();
+        let (s, _) = latest(&root, NOW).unwrap();
+        assert_eq!(s.five_hour.unwrap().utilization, 9.0);
+        // Açık dosyanın mtime'ı donmuş, daha yeni klasörde 20'den fazla aday var.
+        let ts = "2026-12-01T12:00:00.123Z";
+        fs::write(&a, old.replace("\"t\"", &format!("\"{ts}\""))).unwrap();
+        freeze();
+        for i in 0..21 {
+            fs::write(
+                d2.join(format!("rollout-{i}.jsonl")),
+                newer.replace("\"t\"", "\"2026-12-01T11:59:59Z\""),
+            )
+            .unwrap();
+        }
+        fs::write(d2.join("rollout-b.jsonl"), line("null")).unwrap();
+        state(&root, NOW);
+        // büyüyen dosyanın son 256 KiB'ında kayıt yoksa önceki ölçümü kalır
+        let pad = "x".repeat(TAIL as usize + 1);
+        let grown = format!("{}\n{pad}\n", fs::read_to_string(&a).unwrap().trim_end());
+        fs::write(&a, grown).unwrap();
+        let st = state(&root, NOW);
+        assert_eq!(st.fetched_at, parse_iso8601(ts).unwrap());
+        assert_eq!(st.snapshot.unwrap().five_hour.unwrap().utilization, 7.0);
+        let (s, _) = latest(&root, NOW + 3600).unwrap();
+        assert_eq!(s.five_hour.unwrap().utilization, 0.0);
+        for day in 2..=7 {
+            fs::create_dir_all(root.join(format!("2026/12/{day:02}"))).unwrap();
+        }
         let (s, _) = latest(&root, NOW).unwrap();
         assert_eq!(s.five_hour.unwrap().utilization, 9.0);
         assert_eq!(state(&root.join("yok"), NOW), State::default());

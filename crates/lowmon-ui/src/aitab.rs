@@ -790,7 +790,7 @@ fn render_quotas(ui: &MainWindow, now: i64, samples: &[report::Sample]) {
     let mut cards: Vec<QuotaCard> = claude_card(now, samples).into_iter().collect();
     COLORS.with_borrow(|colors| {
         CODEX.with_borrow(|st| {
-            if let Some(snap) = &st.snapshot {
+            if let Some(snap) = st.measured(now) {
                 let note = if st.active {
                     tr("etkin", "active").into()
                 } else {
@@ -799,7 +799,7 @@ fn render_quotas(ui: &MainWindow, now: i64, samples: &[report::Sample]) {
                 cards.push(quota_card(
                     "Codex",
                     Provider::Codex,
-                    snap,
+                    &snap,
                     now,
                     colors,
                     st.fetched_at,

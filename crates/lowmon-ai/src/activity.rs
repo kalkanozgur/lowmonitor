@@ -113,12 +113,15 @@ pub struct Event {
     pub source: Source,
     pub session: String,
     pub hook: Hook,
+    /// Kesilen PostToolUseFailure, Stop olarak işlenir ama geç gelen araç sonucu olabilir.
+    pub interrupted: bool,
     /// `PreToolUse` / `PostToolUse` için araç adı; diğerlerinde boş
     pub tool: String,
     /// Proje klasörünün adı (`cwd` son parçası); yoksa boş
     pub project: String,
-    /// Güvenli özet (Bash açıklaması, dosya adı, desen); yoksa boş
+    /// Güvenli özet (Bash açıklaması, dosya adı, desen, Stop'ta bg_label); yoksa boş
     pub detail: String,
+    pub bg: usize,
     /// Oturumun üst düzey penceresi (HWND; `lowmon-hook` tur başı / sonu ve bekleme olaylarında yollar); yoksa 0
     pub window: usize,
     /// Claude masaüstü oturum kimliği (`local_…`, ADR-0051 eki); yoksa boş
@@ -159,11 +162,13 @@ fn valid_host(v: &str) -> bool {
 pub fn parse_hook(doc: &[u8]) -> Option<Event> {
     let root = json::root(doc).filter(|&r| json::is_object(doc, r))?;
     let field = |k| json::member(doc, root, k).and_then(|v| json::as_string(doc, v));
-    let hook = match field("hook_event_name")?.as_str() {
+    let event = field("hook_event_name")?;
+    let interrupted = event == "PostToolUseFailure" && field("interrupt").is_some();
+    let hook = match event.as_str() {
         "UserPromptSubmit" => Hook::UserPromptSubmit,
         "PreToolUse" => Hook::PreToolUse,
         "PostToolUse" => Hook::PostToolUse,
-        "PostToolUseFailure" if field("interrupt").is_some() => Hook::Stop,
+        "PostToolUseFailure" if interrupted => Hook::Stop,
         "PostToolUseFailure" => Hook::PostToolUseFailure,
         "Notification" => Hook::Notification,
         "Stop" | "Interrupt" => Hook::Stop,
@@ -178,13 +183,23 @@ pub fn parse_hook(doc: &[u8]) -> Option<Event> {
         Some("opencode") => Source::OpenCode,
         _ => Source::Claude,
     };
+    let bg = if hook == Hook::Stop {
+        json::member(doc, root, "bg")
+            .and_then(|v| std::str::from_utf8(&doc[v.begin..v.end]).ok())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0)
+    } else {
+        0
+    };
     Some(Event {
         source,
         session: field("session_id").filter(|s| !s.is_empty())?,
         hook,
+        interrupted,
         tool: field("tool_name").unwrap_or_default(),
         project: field("project").unwrap_or_default(),
-        detail: field("detail")
+        bg,
+        detail: field(if bg > 0 { "bg_label" } else { "detail" })
             .map(|d| cut(&d, DETAIL_MAX))
             .unwrap_or_default(),
         window: field("hwnd").and_then(|w| w.parse().ok()).unwrap_or(0),
@@ -336,8 +351,9 @@ struct Session {
     project: String,
     /// Masaüstü kaydından başlık (`record_title`); boş = `project` kullanılır
     title: String,
-    /// Yalnız araç çalışırken dolu
+    /// Araç, hata veya Stop'taki ilk arka plan işi
     detail: String,
+    bg: usize,
     kind: Kind,
     label: Label,
     /// Son bilinen penceresi; 0 = bilinmiyor
@@ -366,12 +382,27 @@ impl Agent {
 }
 
 impl Session {
+    fn status(&self, lang: Lang) -> String {
+        if self.bg > 0 {
+            format!(
+                "{} · {} {}",
+                text(&self.label, lang),
+                self.bg,
+                pick(lang, "arka planda", "in background")
+            )
+        } else {
+            text(&self.label, lang)
+        }
+    }
+
     fn stale(&self, now: i64) -> bool {
         match self.kind {
             Kind::Done => self.source == Source::OpenCode && now - self.at >= OC_DONE_SEC,
             Kind::Error => false,
-            Kind::Working => now - self.at >= WORKING_STALE_SEC,
-            Kind::Waiting => now - self.at >= WAITING_STALE_SEC,
+            Kind::Working if !matches!(self.label, Label::Tool(_)) => {
+                now - self.at >= WORKING_STALE_SEC
+            }
+            Kind::Working | Kind::Waiting => now - self.at >= WAITING_STALE_SEC,
         }
     }
 
@@ -419,22 +450,17 @@ impl Session {
         if ev.source == Source::Claude && matches!(ev.tool.as_str(), "Agent" | "Task") {
             match ev.hook {
                 Hook::PreToolUse if !ev.tool_use_id.is_empty() => {
-                    if let Some(existing) = self.agents.iter_mut().find(|a| a.id == ev.tool_use_id)
-                    {
-                        existing.label = cut(&ev.detail, DETAIL_MAX);
-                        existing.kind = ev.tool.clone();
-                        existing.since = now;
-                    } else {
-                        if self.agents.len() >= MAX_AGENTS {
-                            self.agents.remove(0);
-                        }
-                        self.agents.push(Agent {
-                            id: ev.tool_use_id.clone(),
-                            label: cut(&ev.detail, DETAIL_MAX),
-                            kind: ev.tool.clone(),
-                            since: now,
-                        });
+                    if let Some(i) = self.agents.iter().position(|a| a.id == ev.tool_use_id) {
+                        self.agents.remove(i);
+                    } else if self.agents.len() >= MAX_AGENTS {
+                        self.agents.remove(0);
                     }
+                    self.agents.push(Agent {
+                        id: ev.tool_use_id.clone(),
+                        label: cut(&ev.detail, DETAIL_MAX),
+                        kind: ev.tool.clone(),
+                        since: now,
+                    });
                 }
                 Hook::PostToolUse | Hook::PostToolUseFailure if !ev.tool_use_id.is_empty() => {
                     self.agents.retain(|a| a.id != ev.tool_use_id);
@@ -442,16 +468,31 @@ impl Session {
                 _ => {}
             }
         }
+        // Ana ajanın (`""`) bitişi gelmemiş araçları tur sınırında düşer; arka plan alt ajanları sürebilir
+        if matches!(
+            ev.hook,
+            Hook::Stop | Hook::StopFailure | Hook::UserPromptSubmit
+        ) {
+            self.open.retain(|a| !a.is_empty());
+        }
         if matches!(ev.hook, Hook::Stop | Hook::StopFailure) {
             self.agents.clear();
         }
         let plan_tool = ev.plan.is_some() || ev.step.is_some();
+        // İzin beklerken başka ajanın aracı "bekleyen araç"ın üstüne yazmaz; bildirimin hemen ardından
+        // gelen başlangıç isteyenin kendisidir (`keeps_waiting`)
+        let held = self.label == Label::Input && now - self.at > 1;
         // Antigravity'de `PreToolUse` yalnız soru aracı için kurulu (ADR-0066): son araç `PostToolUse`'tan
         let announced = ev.hook == Hook::PreToolUse
             || (ev.hook == Hook::PostToolUse && ev.source == Source::Antigravity);
         match ev.hook {
             Hook::UserPromptSubmit => self.last.clear(),
-            _ if announced && !plan_tool && !ev.tool.is_empty() && !is_question(&ev.tool) => {
+            _ if announced
+                && !held
+                && !plan_tool
+                && !ev.tool.is_empty()
+                && !is_question(&ev.tool) =>
+            {
                 self.last = tool_label(&ev.tool);
                 if !ev.detail.is_empty() {
                     self.last = format!("{} · {}", self.last, ev.detail);
@@ -476,6 +517,12 @@ impl Activity {
     /// Olayı işler; gösterilecek durum değişmiş olabilir (`current`).
     pub fn apply(&mut self, ev: &Event, now: i64) {
         let pos = self.sessions.iter().position(|s| s.id == ev.session);
+        if matches!(ev.source, Source::Claude | Source::Codex)
+            && (ev.interrupted || matches!(ev.hook, Hook::PostToolUse | Hook::PostToolUseFailure))
+            && pos.is_some_and(|i| matches!(self.sessions[i].label, Label::Done | Label::ApiError))
+        {
+            return;
+        }
         if ev.source == Source::Claude
             && matches!(
                 ev.hook,
@@ -516,10 +563,12 @@ impl Activity {
             Hook::PostToolUseFailure => (Kind::Error, Label::ToolFailed(tool_label(&ev.tool))),
             Hook::SubagentStop => return,
         };
-        let detail = if matches!(
-            label,
-            Label::Tool(_) | Label::ToolFailed(_) | Label::ApiError
-        ) {
+        let bg = if ev.hook == Hook::Stop { ev.bg } else { 0 };
+        let detail = if bg > 0
+            || matches!(
+                label,
+                Label::Tool(_) | Label::ToolFailed(_) | Label::ApiError
+            ) {
             ev.detail.clone()
         } else {
             String::new()
@@ -528,6 +577,7 @@ impl Activity {
             Some(i) => {
                 let s = &mut self.sessions[i];
                 s.source = ev.source;
+                s.bg = bg;
                 (s.kind, s.label, s.at, s.detail) = (kind, label, now, detail);
                 if !ev.project.is_empty() {
                     s.project = ev.project.clone();
@@ -554,6 +604,7 @@ impl Activity {
                     id: ev.session.clone(),
                     project: ev.project.clone(),
                     title: String::new(),
+                    bg,
                     detail,
                     kind,
                     label,
@@ -633,15 +684,37 @@ impl Activity {
     /// boş satırlar atlanır, bitenler sayılmaz.
     pub fn lines(&self, lang: Lang) -> Option<(Kind, String)> {
         let s = self.top()?;
-        let t = join([self.head(s, lang), text(&s.label, lang), s.detail.clone()]);
+        let t = join([self.head(s, lang), s.status(lang), s.detail.clone()]);
         Some((s.kind, t))
     }
 
     /// Ayrıntılı balon (ADR-0067): proje / durum / `Adım n/m · metin` / ayrıntı ya da `son: araç`.
     /// `frame`: adım değişiminden beri `FRAME_MS`'lik kare (`step_frame`); `None` = sabit metin.
     /// Üçüncü değer: sonraki karede metin değişebilir (animasyon sürüyor).
-    pub fn verbose_lines(&self, lang: Lang, frame: Option<u32>) -> Option<(Kind, String, bool)> {
+    pub fn verbose_lines(
+        &self,
+        lang: Lang,
+        frame: Option<u32>,
+        now: i64,
+        count_only: bool,
+    ) -> Option<(Kind, String, bool)> {
         let s = self.top()?;
+        let mut status = s.status(lang);
+        if let Some(minutes) = self.shown_tool_minutes(now) {
+            status.push_str(&format!(" · {minutes} {}", pick(lang, "dk", "min")));
+        }
+        let mut agents = String::new();
+        if let Some(agent) = s.agents.last() {
+            agents = format!(
+                "{} {}",
+                s.agents.len(),
+                pick(lang, "alt ajan", "subagent(s)")
+            );
+            if !count_only && !agent.label.is_empty() {
+                agents.push_str(" · ");
+                agents.push_str(&agent.label);
+            }
+        }
         let mut more = false;
         let step = s
             .step
@@ -658,13 +731,20 @@ impl Activity {
             })
             .unwrap_or_default();
         let tail = match s.label {
+            Label::Input => s.last.clone(),
             Label::Thinking if !s.last.is_empty() => {
                 format!("{} {}", pick(lang, "son:", "last:"), s.last)
             }
             _ => s.detail.clone(),
         };
-        let t = join([self.head(s, lang), text(&s.label, lang), step, tail]);
+        let t = join([self.head(s, lang), status, step, tail, agents]);
         Some((s.kind, t, more))
+    }
+
+    pub fn shown_tool_minutes(&self, now: i64) -> Option<i64> {
+        let s = self.top()?;
+        let elapsed = now - s.at;
+        (matches!(s.label, Label::Tool(_)) && elapsed > 30).then_some((elapsed / 60).max(1))
     }
 
     /// Balondaki oturumun geçerli plan adımı: (sıra, adım sayısı, metin). Değişince animasyon baştan başlar.
@@ -712,13 +792,22 @@ impl Activity {
             .filter(|h| !h.is_empty())
     }
 
-    /// Balona tık: dikkat balonundaki oturum "bitti" / "hata" ise kaydı silinir, sıradaki görünür. Silindiyse `true`.
-    pub fn dismiss_shown(&mut self) -> bool {
+    /// Balona tık: araç hatası kapanır, bitmiş tur silinir.
+    pub fn dismiss_shown(&mut self, now: i64) -> bool {
         let id = match self.split(false).top() {
             Some(s) if matches!(s.kind, Kind::Done | Kind::Error) => s.id.clone(),
             _ => return false,
         };
-        self.sessions.retain(|s| s.id != id);
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id)
+            && matches!(s.label, Label::ToolFailed(_))
+        {
+            s.kind = Kind::Working;
+            s.label = Label::Thinking;
+            s.at = now;
+            s.detail.clear();
+        } else {
+            self.sessions.retain(|s| s.id != id);
+        }
         true
     }
 
@@ -788,9 +877,11 @@ mod tests {
             source: Source::Claude,
             session: session.into(),
             hook,
+            interrupted: false,
             tool: tool.into(),
             project: String::new(),
             detail: String::new(),
+            bg: 0,
             window: 0,
             host: String::new(),
             org: String::new(),
@@ -800,6 +891,106 @@ mod tests {
             tool_use_id: String::new(),
             agent: String::new(),
         }
+    }
+
+    #[test]
+    fn background_stop_and_late_results() {
+        let mut stop = parse_hook(
+            br#"{"session_id":"s","hook_event_name":"Stop","bg":2,"bg_label":"scan api"}"#,
+        )
+        .unwrap();
+        for source in [Source::Claude, Source::Codex] {
+            let mut a = Activity::default();
+            stop.source = source;
+            let tool = |hook| Event {
+                source,
+                ..ev("s", hook, "Bash")
+            };
+            a.apply(&tool(Hook::PreToolUse), 1);
+            a.apply(&stop, 2);
+            assert_eq!(
+                a.lines(Lang::Tr),
+                Some((Kind::Done, "Bitti · 2 arka planda\nscan api".into()))
+            );
+            assert_eq!(
+                a.verbose_lines(Lang::En, None, 2, false),
+                Some((Kind::Done, "Done · 2 in background\nscan api".into(), false))
+            );
+            let cut =
+                br#"{"session_id":"s","hook_event_name":"PostToolUseFailure","interrupt":"1"}"#;
+            let mut interrupted = parse_hook(cut).unwrap();
+            interrupted.source = source;
+            a.apply(&interrupted, 3);
+            assert_eq!(
+                a.lines(Lang::En).unwrap().1,
+                "Done · 2 in background\nscan api"
+            );
+            for end in [Hook::Stop, Hook::StopFailure] {
+                a.apply(&tool(Hook::PreToolUse), 3);
+                a.apply(&tool(end), 4);
+                let before = a.clone();
+                for late in [Hook::PostToolUse, Hook::PostToolUseFailure] {
+                    a.apply(&tool(late), 5);
+                    assert_eq!(a, before);
+                }
+                assert!(a.top().unwrap().open.is_empty());
+                a.apply(&tool(Hook::PreToolUse), 6);
+                assert!(a.has_working(source));
+            }
+            a.apply(&stop, 7);
+            a.apply(&tool(Hook::UserPromptSubmit), 8);
+            assert_eq!(a.lines(Lang::En), Some((Kind::Working, "Thinking…".into())));
+            a.apply(&stop, 9);
+            a.apply(&tool(Hook::Stop), 10);
+            assert_eq!(a.lines(Lang::En), Some((Kind::Done, "Done".into())));
+        }
+    }
+
+    #[test]
+    fn tool_duration_permission_and_expiry() {
+        let mut a = Activity::default();
+        a.apply(&ev("s", Hook::PreToolUse, "Bash"), 0);
+        assert_eq!(a.shown_tool_minutes(30), None);
+        assert_eq!(a.shown_tool_minutes(31), Some(1));
+        assert_eq!(
+            a.verbose_lines(Lang::Tr, None, 120, false).unwrap().1,
+            "Bash… · 2 dk"
+        );
+        assert!(!a.prune(WORKING_STALE_SEC));
+        assert!(!a.prune(WAITING_STALE_SEC - 1));
+        assert!(a.prune(WAITING_STALE_SEC));
+        a.apply(&ev("s", Hook::PreToolUse, "Bash"), 0);
+        a.apply(&ev("s", Hook::Notification, ""), 1);
+        assert_eq!(
+            a.verbose_lines(Lang::En, None, 120, false).unwrap().1,
+            "Waiting for input\nBash"
+        );
+    }
+
+    #[test]
+    fn permission_wait_keeps_the_asking_tool() {
+        let mut a = Activity::default();
+        a.apply(&ev("s", Hook::PreToolUse, "Bash"), 1);
+        a.apply(&ev("s", Hook::Notification, ""), 2);
+        let mut sub = ev("s", Hook::PreToolUse, "Read");
+        sub.agent = "sub1".into();
+        a.apply(&sub, 10);
+        assert_eq!(
+            a.verbose_lines(Lang::En, None, 10, false).unwrap().1,
+            "Waiting for input\nBash"
+        );
+    }
+
+    #[test]
+    fn dismiss_tool_failure_keeps_session() {
+        let mut a = Activity::default();
+        a.apply(&ev("s", Hook::PreToolUse, "Bash"), 1);
+        a.apply(&ev("s", Hook::PostToolUseFailure, "Bash"), 2);
+        assert!(a.dismiss_shown(WORKING_STALE_SEC + 3));
+        assert!(!a.prune(WORKING_STALE_SEC + 3));
+        assert_eq!(a.current(), Some((Kind::Working, &Label::Thinking)));
+        assert_eq!(a.top().unwrap().last, "Bash");
+        assert!(a.top().unwrap().detail.is_empty());
     }
 
     #[test]
@@ -814,6 +1005,18 @@ mod tests {
         a.apply(&e1, 100);
         a.apply(&e2, 105);
         assert_eq!(a.shown_agents().len(), 2);
+        assert!(
+            a.verbose_lines(Lang::En, None, 105, false)
+                .unwrap()
+                .1
+                .ends_with("\n2 subagent(s) · read docs")
+        );
+        assert!(
+            a.verbose_lines(Lang::Tr, None, 105, true)
+                .unwrap()
+                .1
+                .ends_with("\n2 alt ajan")
+        );
         // Out-of-order completion by tool_use_id
         let mut d1 = ev("s1", Hook::PostToolUse, "Agent");
         d1.tool_use_id = "u1".into();
@@ -910,7 +1113,7 @@ mod tests {
         a.apply(&edit, 3);
         // araç sürerken: bugünkü ayrıntı
         assert_eq!(
-            a.verbose_lines(Lang::Tr, None),
+            a.verbose_lines(Lang::Tr, None, 3, false),
             Some((
                 Kind::Working,
                 "lowmonitor\nEdit…\nAdım 2/2 · Kodla\nui.rs".into(),
@@ -920,7 +1123,7 @@ mod tests {
         // düşünürken: adım ve son araç kalır
         a.apply(&ev("s", Hook::PostToolUse, "Edit"), 4);
         assert_eq!(
-            a.verbose_lines(Lang::En, None).map(|v| v.1),
+            a.verbose_lines(Lang::En, None, 4, false).map(|v| v.1),
             Some("lowmonitor\nThinking…\nStep 2/2 · Kodla\nlast: Edit · ui.rs".into())
         );
         // compact görünüm değişmez
@@ -933,7 +1136,7 @@ mod tests {
         a.apply(&ev("s", Hook::PreToolUse, "AskUserQuestion"), 6);
         a.apply(&ev("s", Hook::PostToolUse, "AskUserQuestion"), 7);
         assert!(
-            a.verbose_lines(Lang::Tr, None)
+            a.verbose_lines(Lang::Tr, None, 7, false)
                 .unwrap()
                 .1
                 .ends_with("Adım 1/2 · Bak\nson: Edit · ui.rs")
@@ -941,13 +1144,13 @@ mod tests {
         a.apply(&ev("s", Hook::Stop, ""), 8);
         a.apply(&ev("s", Hook::UserPromptSubmit, ""), 9);
         assert_eq!(
-            a.verbose_lines(Lang::Tr, None).map(|v| v.1),
+            a.verbose_lines(Lang::Tr, None, 9, false).map(|v| v.1),
             Some("lowmonitor\nDüşünüyor…\nAdım 1/2 · Bak".into())
         );
         // boş adım metni (hook'ta uzun adım yer tutucusu): yalnız sayaç
         a.apply(&plan_ev("s", Some(&["", "B"]), Some(Step::At(1))), 10);
         assert!(
-            a.verbose_lines(Lang::Tr, None)
+            a.verbose_lines(Lang::Tr, None, 10, false)
                 .unwrap()
                 .1
                 .ends_with("\nAdım 1/2")
@@ -1140,9 +1343,9 @@ mod tests {
         a.apply(&ev("c", Hook::Notification, ""), 7);
         assert_eq!(a.current().map(|c| c.0), Some(Kind::Waiting));
         // tık: bekleyen silinmez; hata silinir, sıradaki görünür
-        assert!(!a.dismiss_shown());
+        assert!(!a.dismiss_shown(7));
         a.apply(&ev("c", Hook::SessionEnd, ""), 8);
-        assert!(a.dismiss_shown());
+        assert!(a.dismiss_shown(8));
         assert_eq!(a.current().map(|c| c.0), Some(Kind::Working));
     }
 
@@ -1187,7 +1390,7 @@ mod tests {
         assert_eq!(a.current(), Some((Kind::Done, &Label::Done)));
         // "bitti" süreyle düşmez (ADR-0051); tık ya da sonraki olay kaldırır
         assert!(!a.prune(121 + WAITING_STALE_SEC * 10));
-        assert!(a.dismiss_shown());
+        assert!(a.dismiss_shown(121 + WAITING_STALE_SEC * 10));
         assert!(a.is_empty());
     }
 
@@ -1329,9 +1532,9 @@ mod tests {
             a.split(false).lines(Lang::En),
             Some((Kind::Waiting, "+1 session(s)\nWaiting for answer".into()))
         );
-        assert!(!a.dismiss_shown());
+        assert!(!a.dismiss_shown(4));
         a.apply(&ev("ask", Hook::SessionEnd, ""), 5);
-        assert!(a.dismiss_shown());
+        assert!(a.dismiss_shown(5));
         assert!(a.split(false).is_empty() && !a.split(true).is_empty());
     }
 

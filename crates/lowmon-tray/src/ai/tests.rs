@@ -86,7 +86,10 @@ fn empty_is_dim() {
         usage::levels(&s, 0, &cfg.colors, true),
         (Level::Dim, Level::Dim)
     );
-    assert_eq!(text::lines(&s, 0, text::Lang::En), ["S —", "W —"]);
+    assert_eq!(
+        text::taskbar(&s, 0, text::Lang::En, true, false),
+        ["S —", "W —"]
+    );
 }
 
 #[test]
@@ -190,9 +193,11 @@ fn every_account_block_blinks_together() {
         source: lowmon_ai::activity::Source::Claude,
         session: session.into(),
         hook: Hook::UserPromptSubmit,
+        interrupted: false,
         tool: String::new(),
         project: String::new(),
         detail: String::new(),
+        bg: 0,
         window: 0,
         host: String::new(),
         org: org.into(),
@@ -215,6 +220,29 @@ fn every_account_block_blinks_together() {
     assert_eq!(account_rgb(1, false), None);
     LABELS.set(Vec::new());
     ORG_LABELS.set(Default::default());
+}
+
+#[test]
+fn codex_reset_is_dim_and_omitted_from_deck() {
+    let cfg = Config::default();
+    let st = State {
+        source: "Codex",
+        fetched_at: 100,
+        snapshot: lowmon_ai::codex::parse_line(
+            r#"{"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":14,"window_minutes":300,"resets_at":110},"secondary":{"used_percent":0,"window_minutes":10080,"resets_at":900}}}}"#,
+            100,
+        ),
+        ..Default::default()
+    };
+    // Önbellekteki ölçüm, iki dosya taraması arasında sıfırlandı.
+    let grid = provider_grid(Provider::Codex, &st, &cfg, 110, false, None);
+    assert_eq!(grid.rows[0][0].text, "↻");
+    assert_eq!(grid.rows[0][0].rgb, color(Level::Dim, false));
+    assert_eq!(grid.rows[1][0].rgb, color(Level::Normal, false));
+    let u = usage_of(&st, &cfg, 110).unwrap();
+    assert!(u.session.is_none());
+    assert_eq!(u.week.unwrap().pct, 0);
+    assert!(!u.stale);
 }
 
 #[test]

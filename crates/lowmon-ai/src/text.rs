@@ -118,30 +118,23 @@ pub fn remaining(lang: Lang, secs: i64) -> String {
     }
 }
 
-/// Taskbar satırları: "S %23 · 2s14dk" / "W %41 · 3g05s" (S = oturum, W = hafta; ADR-0045).
-pub fn lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
-    let one = |label, w: &Option<Window>| match w {
-        None => format!("{} —", t(lang, label)),
-        Some(w) => format!(
-            "{} {} · {}",
-            t(lang, label),
-            pct(lang, w.utilization),
-            w.resets_at.map_or("—".into(), |r| remaining(lang, r - now))
-        ),
-    };
-    [
-        one(Msg::Session, &s.five_hour),
-        one(Msg::Week, &s.seven_day),
-    ]
-}
-
-/// Taskbar satırları (ADR-0079): etiketsiz, tek birimli geri sayım; üst kısa, alt uzun pencere.
-pub fn bar_lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
-    let one = |w: &Option<Window>| match w {
-        None => "—".into(),
-        Some(w) => match w.resets_at {
-            None => pct(lang, w.utilization),
-            Some(r) => {
+/// Taskbar satırları; üst kısa, alt uzun pencere. `long`: "S %23 · 2s14dk" (S = oturum, W = hafta; ADR-0045),
+/// değilse etiketsiz, tek birimli geri sayım "%23 · 2s" (ADR-0079). `codex`: yerel kayıt yeni ölçüm olmadan
+/// sıfırlanabilir, süresi dolan pencere "↻"; diğer kaynaklar son ölçümü korur (ADR-0101).
+pub fn taskbar(s: &Snapshot, now: i64, lang: Lang, long: bool, codex: bool) -> [String; 2] {
+    let one = |label, w: Option<Window>| {
+        let value = match w {
+            None => "—".into(),
+            Some(w) if codex && w.resets_at.is_some_and(|r| r <= now) => "↻".into(),
+            Some(w) if long => format!(
+                "{} · {}",
+                pct(lang, w.utilization),
+                w.resets_at.map_or("—".into(), |r| remaining(lang, r - now))
+            ),
+            Some(w) => {
+                let Some(r) = w.resets_at else {
+                    return pct(lang, w.utilization);
+                };
                 let left = remaining(lang, r - now);
                 // "3g05s" → "3g": ikinci sayı başlamadan kes
                 let unit = left.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
@@ -151,14 +144,49 @@ pub fn bar_lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
                 let first = &left[..end];
                 format!("{} · {first}", pct(lang, w.utilization))
             }
-        },
+        };
+        if long {
+            format!("{} {value}", t(lang, label))
+        } else {
+            value
+        }
     };
-    [one(&s.five_hour), one(&s.seven_day)]
+    [one(Msg::Session, s.five_hour), one(Msg::Week, s.seven_day)]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
+        taskbar(s, now, lang, true, true)
+    }
+
+    fn bar_lines(s: &Snapshot, now: i64, lang: Lang) -> [String; 2] {
+        taskbar(s, now, lang, false, true)
+    }
+
+    #[test]
+    fn reset_is_not_a_measured_zero() {
+        let s = Snapshot {
+            five_hour: Some(Window {
+                utilization: 0.0,
+                resets_at: Some(10),
+            }),
+            seven_day: Some(Window {
+                utilization: 0.0,
+                resets_at: Some(70),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(bar_lines(&s, 10, Lang::En), ["↻", "0% · 1m"]);
+        assert_eq!(lines(&s, 10, Lang::Tr), ["S ↻", "W %0 · 1dk"]);
+        assert_eq!(lines(&s, 71, Lang::En), ["S ↻", "W ↻"]);
+        assert_eq!(
+            taskbar(&s, 10, Lang::En, false, false),
+            ["0% · 0m", "0% · 1m"]
+        );
+    }
 
     #[test]
     fn bar_lines_are_short() {

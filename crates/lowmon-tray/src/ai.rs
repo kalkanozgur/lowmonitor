@@ -75,6 +75,8 @@ thread_local! {
     static BUBBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// `[ai] bubble_verbose` (ADR-0067)
     static VERBOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static AGENT_COUNT_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TOOL_MINUTES: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
     /// Ayrıntılı balon animasyonu: (adım değişim anı ms, son çizilen kare, sürüyor mu)
     static ANIM: std::cell::Cell<(i64, u32, bool)> = const { std::cell::Cell::new((0, 0, false)) };
     /// Son gösterilen plan adımları ve animasyonlarının başlangıcı (ms); sondaki şu an balonda
@@ -170,6 +172,7 @@ pub fn start(hwnd: HWND) {
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
     VERBOSE.set(tb.ai.bubble_verbose);
+    AGENT_COUNT_ONLY.set(tb.ai.bubble_agents == lowmon_taskbar::BubbleAgents::Count);
     LONG.set(tb.ai.long_lines);
     AG_POOLS.set((tb.ai.antigravity_gemini, tb.ai.antigravity_claude_gpt));
     OWNER.set(hwnd as usize);
@@ -214,6 +217,7 @@ pub fn stop(hwnd: HWND) {
     }
     crate::sys::stop();
     BAR.set(None);
+    sync_screen();
     AI.set(None);
 }
 
@@ -231,9 +235,9 @@ pub fn color(level: Level, light: bool) -> u32 {
 
 /// Telefon / `lowmon-ui` için (deck `TOPIC_AI`); veri yoksa None.
 pub fn usage_of(st: &State, cfg: &Config, now: i64) -> Option<AiUsage> {
-    let s = st.snapshot.as_ref()?;
+    let s = st.measured(now)?;
     // Ham seviye; "eski" ayrı alan (istemci soluk gösterir)
-    let (l1, l2) = usage::levels(s, now, &cfg.colors, false);
+    let (l1, l2) = usage::levels(&s, now, &cfg.colors, false);
     let win = |w: &Option<Window>, l: Level| {
         w.map(|w| AiWindow {
             pct: (w.utilization * 10.0).round().clamp(0.0, u16::MAX as f64) as u16,
@@ -346,16 +350,19 @@ pub fn drain_hooks() {
                     ));
                 }
             }
-        } else if matches!(
-            ev.hook,
-            lowmon_ai::activity::Hook::Stop
-                | lowmon_ai::activity::Hook::StopFailure
-                | lowmon_ai::activity::Hook::SessionEnd // alt ajan bitişi (ADR-0078)
-        ) {
-            lowmon_ai::antigravity::turn_ended(); // ADR-0077
-        } else if !ev.tool.is_empty() && AG_TOOLS.with_borrow_mut(|t| t.insert(ev.tool.clone())) {
-            // ADR-0067 Faz 2 için: yalnız araç adı ve argüman adları (değer yok)
-            log(&format!("antigravity araç: {} [{}]", ev.tool, ev.arg_keys));
+        } else if ev.source == lowmon_ai::activity::Source::Antigravity {
+            if matches!(
+                ev.hook,
+                lowmon_ai::activity::Hook::Stop
+                    | lowmon_ai::activity::Hook::StopFailure
+                    | lowmon_ai::activity::Hook::SessionEnd // alt ajan bitişi (ADR-0078)
+            ) {
+                lowmon_ai::antigravity::turn_ended(); // ADR-0077
+            } else if !ev.tool.is_empty() && AG_TOOLS.with_borrow_mut(|t| t.insert(ev.tool.clone()))
+            {
+                // ADR-0067 Faz 2 için: yalnız araç adı ve argüman adları (değer yok)
+                log(&format!("antigravity araç: {} [{}]", ev.tool, ev.arg_keys));
+            }
         }
         // Yalnız tur başı / sonu ve bekleme olaylarında dolu: kayıt araç başına okunmaz
         let title = (!ev.host.is_empty())
@@ -439,6 +446,12 @@ pub fn render() {
         activity_changed(|a| {
             a.prune(now);
         });
+    }
+    if VERBOSE.get()
+        && BUBBLE.get()
+        && ACTIVITY.with_borrow(|a| a.split(true).shown_tool_minutes(now)) != TOOL_MINUTES.get()
+    {
+        show_activity();
     }
     AI.with_borrow(|a| {
         let Some((cfg, run)) = a else { return };

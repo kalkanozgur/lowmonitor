@@ -44,7 +44,7 @@ pub(super) fn widget_possible() -> bool {
     reg_dword(adv, "TaskbarAl") == Some(0) && reg_dword(adv, "TaskbarDa") != Some(0)
 }
 
-fn class_is(hwnd: HWND, names: &[&str]) -> bool {
+pub(super) fn class_is(hwnd: HWND, names: &[&str]) -> bool {
     let mut buf = [0u16; 64];
     // SAFETY: buf 64 öğe.
     let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize;

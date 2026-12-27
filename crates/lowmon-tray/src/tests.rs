@@ -104,6 +104,7 @@ fn timer_ids_are_distinct() {
         ai::TIMER_ROT,
         ai::TIMER_HOVER,
         ai::TIMER_LINGER,
+        ai::TIMER_SCREEN,
         TIMER_UPDATE,
         TIMER_DISPLAY,
     ];
