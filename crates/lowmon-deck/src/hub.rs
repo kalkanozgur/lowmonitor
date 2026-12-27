@@ -18,11 +18,16 @@ pub struct Hub {
     pub power_off: std::sync::atomic::AtomicBool,
     /// LAN'dan bağlanıp henüz geçerli Hello göndermemiş adresler (`admit`).
     waiting: Mutex<Vec<IpAddr>>,
+    /// LAN'dan gelen hatalı anahtarlar, son `BAD_TOKEN_WINDOW` (`admit`).
+    bad_tokens: Mutex<Vec<(IpAddr, std::time::Instant)>>,
 }
 
 /// Her bekleyen bağlantı bir thread tutar; IP sınırı, tek cihazın telefonun yerini kapatmasını önler.
 const MAX_WAITING: usize = 16;
 const MAX_WAITING_PER_IP: usize = 4;
+/// Bir IP bu sürede bu kadar hatalı anahtar gönderirse süre dolana dek bağlanamaz (ADR-0102).
+const BAD_TOKEN_WINDOW: Duration = Duration::from_secs(60);
+pub(super) const MAX_BAD_TOKENS: usize = 5;
 
 /// Bekleyen bağlantının yeri; düşünce açılır.
 pub(super) struct Waiting<'a>(&'a Hub, IpAddr);
@@ -169,8 +174,20 @@ impl Hub {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// LAN bağlantısına Hello bekleme yeri; dolu → `None` (bağlantı kapatılır).
+    pub(super) fn bad_token(&self, ip: IpAddr) {
+        let mut g = self.bad_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        g.push((ip, std::time::Instant::now()));
+    }
+
+    /// LAN bağlantısına Hello bekleme yeri; dolu ya da çok hatalı anahtar → `None` (bağlantı kapatılır).
     pub(super) fn admit(&self, ip: IpAddr) -> Option<Waiting<'_>> {
+        {
+            let mut bad = self.bad_tokens.lock().unwrap_or_else(|e| e.into_inner());
+            bad.retain(|b| b.1.elapsed() < BAD_TOKEN_WINDOW);
+            if bad.iter().filter(|b| b.0 == ip).count() >= MAX_BAD_TOKENS {
+                return None;
+            }
+        }
         let mut g = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let same = g.iter().filter(|w| **w == ip).count();
         if g.len() >= MAX_WAITING || same >= MAX_WAITING_PER_IP {
@@ -473,6 +490,10 @@ impl Hub {
 
     /// Bağlı istemcileri düşürür (ayar yeniden yüklendi).
     pub(super) fn kick(&self) {
+        // Anahtar değişmiş olabilir: telefon beklemeden yeniden denesin
+        let mut bad = self.bad_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        bad.clear();
+        drop(bad);
         let old = std::mem::take(&mut self.lock().clients);
         for c in &old {
             let _ = c.w.get_ref().shutdown(Shutdown::Both);

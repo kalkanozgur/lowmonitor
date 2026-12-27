@@ -11,21 +11,27 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  # Derleme üçüncü taraf kod çalıştırır (build.rs, proc-macro): yazma yetkisi yalnız publish'te (ADR-0102).
+  build:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Tag ve sürüm denetimi
+        id: version
         shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
             if ($env:GITHUB_REF_NAME -ne 'main') { throw "Elle release yalnız main'den" }
-            $v = '${{ inputs.version }}'.Trim().TrimStart('v')
+            $v = $env:VERSION.Trim().TrimStart('v')
             if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Geçersiz sürüm: $v" }
             $tag = "v$v"
             # --exit-code: tag yoksa 2 döner; kalan çıkış kodu adımı sessizce düşürmesin diye sıfırlanır
@@ -38,26 +44,46 @@ jobs:
           }
           $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if ($cargo -ne $v) { throw "Cargo.toml sürümü $cargo, istenen $v" }
-          "TAG=$tag" >> $env:GITHUB_ENV
+          "tag=$tag" >> $env:GITHUB_OUTPUT
           "VER=$v" >> $env:GITHUB_ENV
           exit 0
       - uses: ./.github/actions/build-setup
         with:
           version: ${{ env.VER }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            target/release/*.exe
+            target/setup/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
       - name: GitHub Release
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $exes = (Get-ChildItem target/release/*.exe, target/setup/*.exe).FullName
+          $exes = (Get-ChildItem dist -Recurse -Filter *.exe).FullName
           # elle tetikte tag yok: --target ile bu commit'te oluşturulur (GITHUB_TOKEN tag'i başka iş tetiklemez)
           # notlar son kararlı sürümden başlar; yoksa GitHub "dev" tag'ini önceki sürüm sayabilir
           $prev = gh release view --json tagName -q .tagName
           gh release create $env:TAG $exes --generate-notes --notes-start-tag $prev --target $env:GITHUB_SHA
       - name: Release raporu (SHA-256 + boyut farkı, ADR-0063)
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $prev = gh release list --limit 10 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' |
             Where-Object { $_ -ne $env:TAG } | Select-Object -First 1
@@ -67,7 +93,7 @@ jobs:
               $old[($_.name -replace '\d+\.\d+\.\d+', 'X')] = $_.size
             }
           }
-          $rows = foreach ($f in Get-ChildItem target/release/*.exe, target/setup/*.exe | Sort-Object Name) {
+          $rows = foreach ($f in Get-ChildItem dist -Recurse -Filter *.exe | Sort-Object Name) {
             $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLower()
             $key = $f.Name -replace '\d+\.\d+\.\d+', 'X'
             $diff = if ($old.ContainsKey($key)) { '{0:+#,0;-#,0;0}' -f ($f.Length - $old[$key]) } else { 'yeni' }

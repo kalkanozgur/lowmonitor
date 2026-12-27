@@ -17,6 +17,8 @@ use std::{
 
 /// Özet segmentte bir blok = 1 saat.
 const MINUTES_PER_BLOCK: u64 = 60;
+/// Büyük bir tarih boşluğundan sonra yeni tarihe güvenmek için gereken günlük kayıt sayısı (ADR-0102).
+const TRUST_DAYS: usize = 7;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Report {
@@ -61,19 +63,24 @@ pub fn run(
         }
         found.push((path, day, name.ends_with(".lwm")));
     }
-    // Saat ileri kaçmış olabilir (BIOS pili, elle): bugünden önceki en yeni gün bile süresi dolmuşsa bu tur
-    // atlanır, yoksa bütün geçmiş silinir. Uzun süre kapalı kalan PC'de silme ertesi güne kalır.
-    let newest = found
+    // Saat ileri kaçmış olabilir (BIOS pili, elle). Büyük boşluktan sonra yeterli kayıt birikmeden yeni tarihe
+    // güvenilmez: yaş, boşluktan önceki son güne göre ölçülür, yoksa kaçan saatle ikinci gün bütün geçmiş silinir.
+    let mut days: Vec<u64> = found
         .iter()
         .filter(|f| f.2 && f.1 < today)
         .map(|f| f.1)
-        .max();
-    // En az 30 gün: kısa saklamalı, seyrek açılan PC'de her tur atlanıp geçmiş sınırsız birikmesin
-    if newest.is_some_and(|d| today - d > total_days.max(30) as u64) {
-        return Ok(report);
+        .collect();
+    days.sort_unstable_by(|a, b| b.cmp(a));
+    let (mut now, mut newer) = (today, today);
+    for (seen, &day) in days.iter().enumerate() {
+        // En az 30 gün: kısa saklamalı, seyrek açılan PC'de silme gecikip geçmiş birikmesin
+        if seen < TRUST_DAYS && newer - day > total_days.max(30) as u64 {
+            now = day;
+        }
+        newer = day;
     }
     for (path, day, segment) in found {
-        let age = today.saturating_sub(day);
+        let age = now.saturating_sub(day);
         let r = if age > total_days as u64 {
             fs::remove_file(&path).map(|()| report.deleted += 1)
         } else if age > raw_days as u64 && segment {
@@ -523,23 +530,32 @@ mod tests {
     #[test]
     fn clock_jump_does_not_wipe_history() {
         let r = root("jump");
-        for age in [1, 2, 40] {
+        for age in [1, 2, 31] {
             raw_segment(&r, TODAY - age, 1);
         }
         let count = || fs::read_dir(r.join("logs")).unwrap().count();
-        assert_eq!(
-            run(&r, &KEY, 7, 30, TODAY + 365).unwrap(),
-            Report::default()
-        );
+        assert_eq!(run(&r, &KEY, 7, 30, TODAY + 365).unwrap().deleted, 0);
         // Yanlış saatle açılmış dosya korumayı ikinci kaçışta devre dışı bırakmamalı
         raw_segment(&r, TODAY + 365, 1);
-        assert_eq!(
-            run(&r, &KEY, 7, 30, TODAY + 365).unwrap(),
-            Report::default()
-        );
+        assert_eq!(run(&r, &KEY, 7, 30, TODAY + 365).unwrap().deleted, 0);
         assert_eq!(count(), 4);
         assert_eq!(run(&r, &KEY, 7, 30, TODAY).unwrap().deleted, 1);
         assert_eq!(count(), 3);
+    }
+
+    /// Kaçan saatle günlerce kayıt yapılsa da geçmiş silinmez; 7 günlük kayıt birikince (PC gerçekten uzun süre
+    /// kapalıydı) saklama sürer.
+    #[test]
+    fn new_date_is_trusted_after_a_week_of_records() {
+        let r = root("trust");
+        for age in 1..=5 {
+            raw_segment(&r, TODAY - age, 1);
+        }
+        for n in 1..=7 {
+            raw_segment(&r, TODAY + 364 + n, 1);
+            let rep = run(&r, &KEY, 7, 30, TODAY + 365 + n).unwrap();
+            assert_eq!(rep.deleted, if n < 7 { 0 } else { 5 }, "{n}. gün");
+        }
     }
 
     /// Kilitli dosya turu kesmez: hata döner, diğerleri yine silinir.
@@ -547,16 +563,16 @@ mod tests {
     fn locked_file_does_not_stop_the_rest() {
         use std::os::windows::fs::OpenOptionsExt;
         let r = root("locked");
-        for age in [1, 40, 41] {
+        for age in [1, 30, 31, 32] {
             raw_segment(&r, TODAY - age, 1);
         }
         let path = |age| r.join("logs").join(segment_name(TODAY - age));
         let lock = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
-            .open(path(41)); // ilk sıradaki
+            .open(path(32)); // ilk sıradaki
         assert!(run(&r, &KEY, 7, 30, TODAY).is_err());
-        assert!(path(41).exists() && !path(40).exists());
+        assert!(path(32).exists() && !path(31).exists());
         drop(lock);
         assert_eq!(run(&r, &KEY, 7, 30, TODAY).unwrap().deleted, 1);
     }

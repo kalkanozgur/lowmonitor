@@ -44,6 +44,12 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- Saat aylarca ileri kaçıp bir gün öyle kalınca geçmiş silinmiyor; yeni tarihe 7 günlük kayıttan sonra güvenilir (ADR-0102)
+- Bozulan kayıt dosyası kırpılmıyor, `.lwm.bad-N` olarak saklanıyor (ADR-0102)
+- Servis ayarı kaydı: disk doluyken eski ayar korunur, boş `config.toml` üzerine kaydedilmez (saklama süresi ve alarm kuralları kaybolmuyor)
+- Alarm süresi, ölçüm gelmeyen zamanı saymıyor
+- Telefon sunucusu aşırı büyük geçmiş aralığında çökmüyor; art arda 5 hatalı anahtar gönderen adres bir dakika kabul edilmez (ADR-0102)
+- Servis kurulumu, yöneticiye ait olmayan veri klasörünü kabul etmiyor (ADR-0102)
 - AI balonu tam ekran video ve oyunun üstünde kalmaz (bekliyor / bitti / hata balonu da), kenarlıksız ve F11 tam ekran dahil
 - Gizlenmiş balon AI bloğuna tıkla kapanmaz; Codex / OpenCode araç olayları Antigravity sayılmaz; AI göstergesi kapalıyken OpenCode yanıp sönme zamanlayıcısı kalkar
 - Tepsi simgesine ya da göstergeye tık, tam ekran açık arayüz penceresini küçültmüyor

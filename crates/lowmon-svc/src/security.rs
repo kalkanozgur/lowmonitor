@@ -6,10 +6,11 @@ use windows_sys::Win32::{
         ACL,
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+            GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
         },
-        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, LookupAccountNameW,
-        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SID_NAME_USE,
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, IsWellKnownSid, LookupAccountNameW,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        SID_NAME_USE, WinBuiltinAdministratorsSid, WinLocalServiceSid, WinLocalSystemSid,
     },
 };
 
@@ -102,9 +103,59 @@ pub fn set_dacl(path: &Path, sddl: &str) -> io::Result<()> {
     }
 }
 
+/// Sahip SYSTEM / Administrators / LocalService değilse ya da yol bağlantıysa (junction, symlink) hata: dosyanın
+/// sahibi, uyguladığımız DACL'ı sonradan değiştirebilir.
+pub fn require_trusted(path: &Path) -> io::Result<()> {
+    let refuse = |why| Err(io::Error::other(format!("{}: {why}", path.display())));
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return refuse("bağlantı (junction / symlink) olamaz");
+    }
+    let w = wide(path);
+    let (mut owner, mut sd) = (ptr::null_mut(), ptr::null_mut());
+    // SAFETY: w NUL sonlu; owner sd içine işaret eder ve sd bırakılmadan önce kullanılır.
+    let trusted = unsafe {
+        let err = GetNamedSecurityInfoW(
+            w.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut sd,
+        );
+        if err != 0 {
+            return Err(io::Error::from_raw_os_error(err as i32));
+        }
+        let ok = [
+            WinLocalSystemSid,
+            WinBuiltinAdministratorsSid,
+            WinLocalServiceSid,
+        ]
+        .iter()
+        .any(|&kind| IsWellKnownSid(owner, kind) != 0);
+        LocalFree(sd as HLOCAL);
+        ok
+    };
+    if trusted {
+        Ok(())
+    } else {
+        refuse("sahibi yönetici değil; klasörü inceleyip taşıyın ya da silin, sonra yeniden kurun")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_system_owned_real_folders_are_trusted() {
+        let ok = |p: &str| require_trusted(Path::new(p)).is_ok();
+        assert!(ok(r"C:\ProgramData")); // SYSTEM
+        assert!(!ok(r"C:\Windows")); // TrustedInstaller
+        assert!(!ok(r"C:\Documents and Settings")); // SYSTEM'ın, ama junction
+        assert!(!ok(r"C:\lowmon-yok"));
+    }
 
     #[test]
     fn dacl_applies_to_temp_file() {
