@@ -664,6 +664,29 @@ fn unauthenticated_connections_are_capped() {
     assert!(hub.admit(ip(9)).is_some());
 }
 
+/// Aynı adresten 5 hatalı anahtar: bağlantı kabul edilmez; başka adres etkilenmez, ayar yenilenince açılır.
+#[test]
+fn repeated_bad_tokens_are_refused() {
+    let hub = Hub::default();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ip = l.local_addr().unwrap().ip();
+    for _ in 0..MAX_BAD_TOKENS {
+        assert!(hub.admit(ip).is_some());
+        let s = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let hello = C2S::Hello {
+            proto: PROTO_VERSION,
+            token: "x".into(),
+            name: "x".into(),
+        };
+        write_frame(&mut BufWriter::new(s), &hello).unwrap();
+        handle_in(l.accept().unwrap().0, SLOT_LAN, "t", &hub, &Null).unwrap();
+    }
+    assert!(hub.admit(ip).is_none());
+    assert!(hub.admit(IpAddr::from([192, 168, 1, 9])).is_some());
+    hub.kick();
+    assert!(hub.admit(ip).is_some());
+}
+
 /// Bayt damlatan bağlantı da `HELLO_TIMEOUT` sonunda düşer.
 #[test]
 fn trickled_hello_times_out() {

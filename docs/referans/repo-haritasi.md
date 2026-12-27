@@ -81,7 +81,7 @@ Ana iş parçacığı `collect_loop` (`main.rs`): ölçüm → alarm → kayıt 
 | `main.rs` | servis kurulumu, komut satırı, `collect_loop` |
 | `collect/` | CPU, bellek, disk, ağ, en çok CPU kullanan süreçler |
 | `writer.rs`, `retention.rs`, `query.rs`, `export.rs` | `.lwm` yazma + kurtarma, dakikaya indirme + silme, aralık sorgusu, CSV |
-| `pipe.rs`, `security.rs`, `keystore.rs` | abonelik + yetki, DACL, ana anahtar |
+| `pipe.rs`, `security.rs`, `keystore.rs` | abonelik + yetki, DACL ve klasör sahibi denetimi, ana anahtar |
 | `alarm.rs` | histerezisli alarm motoru |
 | `etw.rs`, `uac.rs`, `netmon.rs` | ETW oturumu: UAC istemi, süreç başına ağ (yalnız izleyen varken) |
 | `cputemp.rs`, `firewall.rs`, `ticker.rs` | PawnIO sıcaklığı, `netsh` kuralı, zamanlayıcı |

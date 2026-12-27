@@ -125,8 +125,30 @@ fn open(access: ServiceAccess) -> windows_service::Result<windows_service::servi
     manager(ServiceManagerAccess::empty())?.open_service(NAME, access)
 }
 
+/// Veri klasörleri; servis kaydından önce, reddedilirse servis hiç kurulmaz. Klasörü kurulumdan önce başka bir
+/// kullanıcı açmış olabilir (ADR-0102). Önce kök kilitlenir ki denetimden sonra içine bir şey eklenemesin.
+fn prepare_root(root: &Path) -> std::io::Result<()> {
+    if let Err(e) = fs::create_dir(root)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    security::require_trusted(root)?;
+    security::set_dacl(root, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")?;
+    for name in ["logs", "state", "config.toml"] {
+        match security::require_trusted(&root.join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            r => r?,
+        }
+    }
+    fs::create_dir_all(root.join("logs"))?;
+    fs::create_dir_all(root.join("state"))
+}
+
 /// `no_lan`: lowmon-net güvenlik duvarı kuralı eklenmez (varsa silinir); LAN kapalı kurulum (ADR-0041).
 fn install(no_lan: bool) -> Result<(), Box<dyn Error>> {
+    let root = service_root();
+    prepare_root(&root)?;
     let info = ServiceInfo {
         name: NAME.into(),
         display_name: "LowMonitor".into(),
@@ -175,10 +197,7 @@ fn install(no_lan: bool) -> Result<(), Box<dyn Error>> {
     // Başlatma hatası (ör. key.bin okunamadı) da yeniden deneme tetiklesin
     s.set_failure_actions_on_non_crash_failures(true)?;
 
-    // Klasörler + ACL (spek §11 adım 5). key.bin'i servis ilk açılışta kendisi üretir (ADR-0016).
-    let root = service_root();
-    fs::create_dir_all(root.join("logs"))?;
-    fs::create_dir_all(root.join("state"))?;
+    // ACL (spek §11 adım 5). key.bin'i servis ilk açılışta kendisi üretir (ADR-0016).
     let sid = security::service_sid(NAME)?;
     let config = root.join("config.toml");
     if !config.exists() {
@@ -655,6 +674,21 @@ fn print_sample(s: &Sample) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Yönetici olmayan kullanıcının açtığı klasöre dokunulmaz. Yükseltilmiş oturumda (CI) klasör
+    /// Administrators'ındır: kurulur ve üzerine kurulum (ikinci çağrı) da geçer.
+    #[test]
+    fn prepare_root_only_accepts_trusted_folder() {
+        let r = std::env::temp_dir().join(format!("lowmon-test-{}-root", std::process::id()));
+        let _ = fs::remove_dir_all(&r);
+        fs::create_dir(&r).unwrap();
+        let trusted = security::require_trusted(&r).is_ok();
+        for _ in 0..2 {
+            assert_eq!(prepare_root(&r).is_ok(), trusted);
+            assert_eq!(r.join("logs").exists() && r.join("state").exists(), trusted);
+        }
+        fs::remove_dir_all(&r).unwrap();
+    }
 
     #[test]
     fn sys_events_rate_limited_per_name() {

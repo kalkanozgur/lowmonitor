@@ -105,7 +105,10 @@ pub(super) fn handle_in(
             let err = if proto != PROTO_VERSION {
                 Some(ErrorCode::BadVersion)
             } else if t != token {
-                // shortcut: sabit zamanlı karşılaştırma ve hatalı deneme cezası yok; LAN + eşleştirme gelince (PROTOCOL §5).
+                // shortcut: sabit zamanlı karşılaştırma yok; LAN + eşleştirme gelince (PROTOCOL §5).
+                if let Some(p) = peer.filter(|_| slot == SLOT_LAN) {
+                    hub.bad_token(p.ip());
+                }
                 Some(ErrorCode::BadToken)
             } else {
                 None

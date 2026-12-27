@@ -286,17 +286,19 @@ pub fn svc_config_path() -> std::path::PathBuf {
         .join("config.toml")
 }
 
+fn svc_empty() -> String {
+    lowmon_ai::text::tr(
+        "config.toml boş: eski kayıtlar silinmiyor. Saklama süresini dosyaya yazın ya da dosyayı silin",
+        "config.toml is empty: old records are kept. Write the retention days or delete the file",
+    )
+    .into()
+}
+
 /// Dosya yoksa varsayılanlar; okunamaz / bozuk / boşsa hata (yazmaya izin verilmez). Boş dosyada varsayılanları
 /// göstermek yanlış: servis ayarı hatalı sayıp silmeyi durdurur, "Kaydet" ise uzun saklamayı 30 güne indirirdi.
 pub fn svc_load(path: &std::path::Path) -> Result<SvcForm, String> {
     let c = match std::fs::read_to_string(path) {
-        Ok(t) if t.trim().is_empty() => {
-            let m = lowmon_ai::text::tr(
-                "config.toml boş: eski kayıtlar silinmiyor. Saklama süresini dosyaya yazın ya da dosyayı silin",
-                "config.toml is empty: old records are kept. Write the retention days or delete the file",
-            );
-            return Err(m.into());
-        }
+        Ok(t) if t.trim().is_empty() => return Err(svc_empty()),
         Ok(t) => lowmon_core::config::Config::parse(&t)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(e.to_string()),
@@ -341,13 +343,24 @@ pub fn svc_save(path: &std::path::Path, old: &SvcForm, new: &SvcForm) -> Result<
         return Ok(false);
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("config.toml: {e}"))?;
+    // Form eski dosyadan yüklenmiş olabilir: boş dosyaya yalnız değişen alanı yazmak gerisini varsayılana döndürürdü.
+    if text.trim().is_empty() {
+        return Err(svc_empty());
+    }
     let out = apply(&text, &c, |s| {
         lowmon_core::config::Config::parse(s).map(|_| ())
     })?;
     // Yerinde yaz (tmp + rename değil): klasörde BA'nın dosya oluşturma hakkı yok ve
-    // config.toml'un korumalı DACL'ı (svc install) korunmalı. Doğrulama yazmadan önce.
-    std::fs::File::create(path)
-        .and_then(|mut f| f.write_all(out.as_bytes()).and_then(|()| f.sync_all()))
+    // config.toml'un korumalı DACL'ı (svc install) korunmalı. Doğrulama yazmadan önce. Yer önce ayrılır: disk
+    // doluysa eski içerik bozulmadan hata döner.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut f| {
+            f.set_len(out.len() as u64)?;
+            f.write_all(out.as_bytes())?;
+            f.sync_all()
+        })
         .map_err(|e| format!("config.toml: {e}"))?;
     Ok(true)
 }
@@ -523,6 +536,16 @@ interval_ms = 1000 # yorum
         bad.raw_days = "40".into();
         assert!(svc_save(&path, &new, &bad).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // Kısalan içerik: eski kuyruk kalmaz
+        let mut short = new.clone();
+        short.interval = "500".into();
+        assert!(svc_save(&path, &new, &short).unwrap());
+        let now = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(now, text.replace("2000", "500"));
+        // Form yüklendikten sonra boşalan dosyaya yazılmaz
+        std::fs::write(&path, "").unwrap();
+        assert!(svc_save(&path, &short, &new).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
         // Bozuk dosya → okuma hatası
         std::fs::write(
             &path,

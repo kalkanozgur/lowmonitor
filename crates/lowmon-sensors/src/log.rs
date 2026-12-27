@@ -200,10 +200,12 @@ pub fn buckets(recs: &[Rec], from_ms: u64, step_ms: u64, n: usize) -> Vec<Option
     };
     (0..n as u64)
         .map(|i| {
-            let start = ((from_ms + step_ms * i) / 60_000) as u32;
-            let end = (((from_ms + step_ms * (i + 1)).div_ceil(60_000)) as u32).max(start + 1);
-            let lo = recs.partition_point(|r| r.ts_min < start);
-            let hi = recs.partition_point(|r| r.ts_min < end);
+            // Aralık telefondan gelir: u32'ye kırpmak ya da taşmak başlangıcı bitişin önüne geçirirdi (panik)
+            let at = |i: u64| from_ms.saturating_add(step_ms.saturating_mul(i));
+            let start = at(i) / 60_000;
+            let end = at(i + 1).div_ceil(60_000).max(start + 1);
+            let lo = recs.partition_point(|r| u64::from(r.ts_min) < start);
+            let hi = recs.partition_point(|r| u64::from(r.ts_min) < end);
             let v = &recs[lo..hi];
             if v.is_empty() {
                 return None;
@@ -218,7 +220,7 @@ pub fn buckets(recs: &[Rec], from_ms: u64, step_ms: u64, n: usize) -> Vec<Option
                 }
             };
             Some(Rec {
-                ts_min: start,
+                ts_min: start as u32, // kayıt bulundu: start ≤ onun ts_min'i
                 cpu: avg(|r| r.cpu),
                 gpu_c: avg(|r| r.gpu_c),
                 disk: avg(|r| r.disk),
@@ -257,6 +259,15 @@ mod tests {
         // 30 s kova: aynı dakikanın iki kovası aynı kaydı görür
         let b = buckets(&recs, 600_000, 30_000, 2);
         assert_eq!(b[0], b[1]);
+        // Dakikası u32'ye ya da kendisi u64'e sığmayan aralık: panik yok, veri yok
+        let wrap = u64::from(u32::MAX) * 60_000;
+        for (from, step) in [(wrap, 60_000), (0, u64::MAX / 2), (u64::MAX, u64::MAX)] {
+            assert!(
+                buckets(&recs, from, step, 4)[1..]
+                    .iter()
+                    .all(Option::is_none)
+            );
+        }
     }
 
     use super::*;

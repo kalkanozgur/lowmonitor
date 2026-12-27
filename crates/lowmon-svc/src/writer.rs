@@ -132,6 +132,10 @@ fn walk(master: &MasterKey, bytes: &[u8], state: Option<&State>) -> Walk {
             Some(Err(_)) => return corrupt,
         }
     }
+    // `state.bin` daha çok blok doğrulamıştı: yarım yazma değil, bozulma. Kırpmak arkadaki sağlam blokları silerdi.
+    if torn && !verified && st.is_some() {
+        return corrupt;
+    }
     let torn_at = torn.then(|| opener.good_end());
     Walk::Ok(Resumed {
         header,
@@ -672,6 +676,24 @@ mod tests {
         let recs = records(&p);
         assert_eq!(gaps(&recs), [GapReason::Integrity]);
         assert_eq!(Header::parse(&fs::read(&p).unwrap()).unwrap().segment_id, 2);
+    }
+
+    /// Bozuk uzunluk alanı "yarım kuyruk" gibi görünür; daha önce doğrulanmış bloklar kırpılmaz.
+    #[test]
+    fn damaged_length_is_quarantined_not_trimmed() {
+        let r = root("length");
+        let p = seg_path(&r, T0);
+        let mut w = Writer::open(&r, KEY, 1000, T0, LONG_UP).unwrap();
+        let t = write_n(&mut w, T0, 121);
+        drop(w);
+        let mut bytes = fs::read(&p).unwrap();
+        bytes[HEADER_LEN + 2] ^= 8; // blok 0 uzunluğu + 512 KB: dosyanın sonunu aşar
+        fs::write(&p, &bytes).unwrap();
+        let mut w = Writer::open(&r, KEY, 1000, t, LONG_UP).unwrap();
+        assert!(w.integrity);
+        w.close().unwrap();
+        assert_eq!(fs::read(p.with_extension("lwm.bad-2")).unwrap(), bytes);
+        assert_eq!(gaps(&records(&p)), [GapReason::Integrity]);
     }
 
     #[test]

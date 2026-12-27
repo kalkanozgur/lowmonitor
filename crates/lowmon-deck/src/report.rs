@@ -13,10 +13,12 @@ use lowmon_sensors::log::{self, Rec};
 pub fn temp_points(from_ms: u64, to_ms: u64, n: u16) -> (u64, Vec<Option<TempPoint>>) {
     let n = n.max(1) as usize;
     let step = (to_ms.saturating_sub(from_ms) / n as u64).max(1);
+    let end = from_ms.saturating_add(step.saturating_mul(n as u64));
+    let min = |m: u64| u32::try_from(m).unwrap_or(u32::MAX);
     let recs = log::read(
         &log::path(),
-        (from_ms / 60_000) as u32,
-        (from_ms + step * n as u64).div_ceil(60_000) as u32,
+        min(from_ms / 60_000),
+        min(end.div_ceil(60_000)),
     )
     .unwrap_or_default();
     (step, to_points(&log::buckets(&recs, from_ms, step, n)))

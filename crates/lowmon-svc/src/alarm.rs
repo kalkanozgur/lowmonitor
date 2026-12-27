@@ -77,6 +77,8 @@ pub fn value(rule: &AlarmRule, s: &Sample, ctx: &Ctx) -> Option<f64> {
 pub struct Alarm {
     pub rule: AlarmRule,
     pub state: State,
+    /// Önceki örneğin ts'i.
+    last: u64,
 }
 
 impl Alarm {
@@ -84,12 +86,19 @@ impl Alarm {
         Self {
             rule,
             state: State::Normal,
+            last: 0,
         }
     }
 
-    /// Bir örnek ilerletir; `v = None` → durum donar.
+    /// Bir örnek ilerletir; `v = None` → durum ve süre donar (ölçümsüz geçen süre sayılmaz).
     pub fn step(&mut self, ts: u64, v: Option<f64>) -> Option<Transition> {
-        let v = v?;
+        let dt = ts.saturating_sub(std::mem::replace(&mut self.last, ts));
+        let Some(v) = v else {
+            if let State::Pending { since } | State::Clearing { since } = &mut self.state {
+                *since += dt;
+            }
+            return None;
+        };
         let (raise, clear) = (&self.rule.raise, &self.rule.clear);
         self.state = match self.state {
             State::Normal if raise.hit(v) => State::Pending { since: ts },
@@ -266,7 +275,13 @@ mod tests {
         let mut a = Alarm::new(rule("c", 90.0, 30, 80.0, 10));
         run(&mut a, &steady(0, 10, 95.0));
         assert!(run(&mut a, &[(50, None)]).is_empty()); // değer yok → donar, Raise yok
-        assert_eq!(a.state, State::Pending { since: 0 });
+        assert_eq!(a.state, State::Pending { since: 40_000 });
+        // 10 s ölçülmüştü: kalan 20 s ölçülmeden Raise yok
+        assert_eq!(
+            run(&mut a, &steady(51, 70, 95.0)),
+            [(70, Transition::Raise)]
+        );
+        a.state = State::Pending { since: 0 };
         a.gap();
         assert_eq!(a.state, State::Normal);
         a.state = State::Clearing { since: 0 };

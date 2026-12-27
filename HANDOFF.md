@@ -1,12 +1,13 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-27 · **Güncelleyen:** Claude Code (claude-sonnet-5-6) · **Kaynak:** `main` (`bc4c9a5`), son sürüm v1.7.0
+**Güncelleme:** 2026-12-27 · **Güncelleyen:** Claude Code (claude-opus-5-6) · **Kaynak:** `main` (`e11d5fe`) + dal `fix/data-safety`, son sürüm v1.7.0
 > En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da.
 
 ## Durum
-- `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0101); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
+- `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0102); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
 - Kurulu: #186 derlemesi `1.7.0-pr186` (ağaç `bc4c9a5` ile aynı, 2026-12-27 19:21). ADR-0100 ekranda doğrulandı; #183 elle denenmedi.
 - 24 saatlik soak `dev-2026-12-25-sayac`: 21 / 24 saat (18:51); bitince rapor commit edilir. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
 - ADR-0101 kurulu sürümde denendi: tam ekranda gizleme (test penceresi, iki monitör), arka plan satırı (gerçek `Stop` hook'u), Codex bloğu.
+- ADR-0102 (dal `fix/data-safety`): geçmiş, ayar, alarm, kurulum, telefon ve release düzeltmeleri; testler geçti, kurulu sürümde denenmedi.
 
 ## Repo haritası
 - `docs/referans/repo-haritasi.md`: süreçler, kanallar, dosyalar, crate başına modüller, "şunu değiştirmek istiyorum" tablosu. Önce onu oku; crate ya da kanal değişince güncelle.
@@ -26,14 +27,14 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
+- [ ] ADR-0102: üzerine kurulumdan sonra servis çalışıyor mu (klasör sahibi denetimi); ilk release'te iki işli akışı izle
 - [ ] ADR-0101 kalanlar: gerçek tam ekran video / F11 / oyun; gizli balonken AI bloğuna tık; `↻`, araç süresi, alt ajan satırı, izin bekleyen araç
 - [ ] Tam ekran pencerede göstergeye tıkla (#183: küçülmemeli); boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
 - [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
 - [ ] Gece değişikliklerini elle dene: sağ tık menüsü, sol tık ayarı, simgeler (başlık, görev çubuğu, kısayol), Süreçler sütunları ve toplamları, "Dosya konumunu aç", Geçmiş'te iki GPU
-- [ ] ADR-0077, 0079, 0080, 0081, 0085'in denenmemiş kalan yerlerini dene
-- [ ] `lowmon-net` `one_sample` boru okumasında zaman aşımı yok (`docs/referans/2026-12-22-kod-incelemesi.md` madde C; B, D, E kodda çözülmüş)
+- [ ] ADR-0077, 0079, 0080, 0081, 0085'in kalan yerlerini dene; `lowmon-net` `one_sample` boru okumasında zaman aşımı yok (`docs/referans/2026-12-22-kod-incelemesi.md` madde C; B, D, E kodda çözülmüş)
 - [ ] Servis: gece 03:00 bakımının sonucu, dakikalık özet boyutu, `run` modunda Ctrl+C, EcoQoS ve `opt-level` karşılaştırması
 - [ ] Süreçler: UAC ile sonlandırmayı SYSTEM sürecinde dene
 - [ ] Sıcaklık alarmları servis geçmişine yazılmıyor (yeni ADR gerekir)
