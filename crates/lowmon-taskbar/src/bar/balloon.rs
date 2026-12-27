@@ -5,7 +5,7 @@ use std::{cell::OnceCell, time::Duration};
 
 /// İmleç "çalışıyor" balonunun üstündeyken balonun tamamının opaklığı (~%20, ADR-0069)
 const HOVER_ALPHA: u8 = 51;
-/// Sahibin 125 ms'lik tikiyle birlikte balon tam ekranın üstünde en çok ~1 s kalır
+/// Çalışırken 125 ms'lik imleç tikleri de gelir; kabuğu her tikte sorgulama.
 const FULLSCREEN_POLL: Duration = Duration::from_millis(875);
 
 /// Bir konuşma balonu: içeriği ve kendi üst düzey penceresi (ilk gösterimde kurulur).
@@ -52,6 +52,11 @@ impl Balloon {
         }
     }
 
+    fn visible(&self) -> bool {
+        // SAFETY: kendi penceremiz; geçersiz tutamaçta IsWindowVisible 0 döner.
+        !self.hwnd.is_null() && unsafe { IsWindowVisible(self.hwnd) } != 0
+    }
+
     pub(super) fn hide(&mut self) {
         if !self.hwnd.is_null() {
             // SAFETY: kendi penceremiz.
@@ -61,19 +66,79 @@ impl Balloon {
     }
 }
 
-/// Tam ekran uygulama / sunum var mı (balon oyunun, videonun üstüne çıkmasın).
-pub(super) fn fullscreen() -> bool {
-    use windows_sys::Win32::UI::Shell::{
-        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
-        SHQueryUserNotificationState,
-    };
+/// Windows sunum ayarı açık mı. Tam ekran pencere `fullscreen_on`'da monitör başına ölçülür: kabuğun
+/// `QUNS_BUSY` / D3D durumu sistem genelidir, öteki monitördeki oyun buradaki balonu gizlerdi.
+pub(super) fn presentation() -> bool {
+    use windows_sys::Win32::UI::Shell::{QUNS_PRESENTATION_MODE, SHQueryUserNotificationState};
     let mut st = 0;
     // SAFETY: st yerel çıktı.
     let ok = unsafe { SHQueryUserNotificationState(&mut st) } == 0;
-    ok && matches!(
-        st,
-        QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
-    )
+    ok && st == QUNS_PRESENTATION_MODE
+}
+
+/// Monitörü kaplasa da tam ekran sayılmayan pencere: masaüstü, küçültülmüş, büyütülmüş (otomatik gizlenen görev
+/// çubuğu; F11 tam ekran başlığı ve kalın çerçeveyi kaldırır), tıklamayı geçiren örtü, gizli (cloaked).
+fn never_fullscreen(w: HWND) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    // SAFETY: yalnız sorgu; geçersiz tutamaçta başarısız / 0 döner; `cloaked` yerel, boyutu verilen kadar.
+    unsafe {
+        let style = GetWindowLongW(w, GWL_STYLE) as u32;
+        let framed = style & WS_CAPTION == WS_CAPTION || style & WS_THICKFRAME != 0;
+        let mut cloaked = 0u32;
+        IsIconic(w) != 0
+            || super::find::class_is(w, &["Progman", "WorkerW"])
+            || (IsZoomed(w) != 0 && framed)
+            || GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0
+            || (DwmGetWindowAttribute(
+                w,
+                DWMWA_CLOAKED as u32,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            ) == 0
+                && cloaked != 0)
+    }
+}
+
+/// Bloğun monitöründe tam ekran var mı: sunum ayarı, ya da ön plan penceresi / bloğun ortasını örten pencere
+/// (odağı başka monitöre geçmiş video) monitörün tümünü kaplıyorsa. Kenarlıksız oyun ve F11 de böyle yakalanır.
+/// Çağıran `Pmv2` içinde (fiziksel piksel).
+fn fullscreen_on(block: HWND, presenting: &OnceCell<bool>) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    if *presenting.get_or_init(presentation) {
+        return true;
+    }
+    // SAFETY: pencere tutamaçları yalnız sorgulanır; çıktılar yerel ve cbSize ayarlı.
+    unsafe {
+        let monitor = MonitorFromWindow(block, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let mut b: RECT = std::mem::zeroed();
+        if GetMonitorInfoW(monitor, &mut info) == 0 || GetWindowRect(block, &mut b) == 0 {
+            return false;
+        }
+        let centre = POINT {
+            x: (b.left + b.right) / 2,
+            y: (b.top + b.bottom) / 2,
+        };
+        let m = info.rcMonitor;
+        [
+            GetForegroundWindow(),
+            GetAncestor(WindowFromPoint(centre), GA_ROOT),
+        ]
+        .into_iter()
+        .any(|w| {
+            let mut r: RECT = std::mem::zeroed();
+            !w.is_null()
+                && GetWindowRect(w, &mut r) != 0
+                && r.left <= m.left
+                && r.top <= m.top
+                && r.right >= m.right
+                && r.bottom >= m.bottom
+                && !never_fullscreen(w)
+        })
+    }
 }
 
 impl Bar {
@@ -112,11 +177,11 @@ impl Bar {
     /// balon fareyi geçirir, fare olayı gelmez; sahip kendi tikinde çağırır.
     /// Tam ekran uygulama da burada, saniyede bir yoklanır (yanıp sönme karesi balona bakmaz).
     pub fn bubble_track(&mut self) -> bool {
-        if self.bubble_visible() && self.polled.elapsed() >= FULLSCREEN_POLL {
+        if self.bubble_needs_poll() && self.polled.elapsed() >= FULLSCREEN_POLL {
             self.place_bubbles();
         }
         let b = &mut self.bubbles[Bubble::Working as usize];
-        if b.content.is_none() {
+        if b.content.is_none() || b.alpha == 0 {
             return false;
         }
         let over = {
@@ -140,11 +205,20 @@ impl Bar {
         more
     }
 
-    /// Balonlardan biri görünür mü (içerik var, solmamış); AI bloğu tıklaması oturuma gider (ADR-0053).
-    pub fn bubble_visible(&self) -> bool {
+    /// Tam ekran nedeniyle gizlenen balon yeniden gösterilebilmek için yoklanır.
+    pub fn bubble_needs_poll(&self) -> bool {
         self.bubbles
             .iter()
             .any(|b| b.content.is_some() && b.alpha > 0)
+    }
+
+    /// AI bloğu tıklaması yalnız ekrandaki balona gider (ADR-0053).
+    pub fn bubble_visible(&self) -> bool {
+        self.bubbles.iter().any(Balloon::visible)
+    }
+
+    pub fn alert_visible(&self) -> bool {
+        self.bubbles[Bubble::Alert as usize].visible()
     }
 
     /// "Çalışıyor" balonunu bir adım soldurur; hâlâ görünürse `true`.
@@ -164,7 +238,7 @@ impl Bar {
     /// bloğunun üstünde, "çalışıyor"la çakışırsa onun da üstünde (ADR-0070).
     pub(super) fn place_bubbles(&mut self) {
         self.polled = Instant::now();
-        let full = OnceCell::new(); // ~0,1 ms: iki balon için en çok bir sorgu
+        let full = OnceCell::new(); // sunum ayarı sorgusu ~0,1 ms: iki balon için en çok bir kez
         self.place_bubble(Bubble::Working, (0, 0, 0), &full);
         let w = &self.bubbles[Bubble::Working as usize];
         let below = (w.anchor.0 - w.w, w.anchor.0, w.h);
@@ -180,14 +254,17 @@ impl Bar {
             // SAFETY: IsWindowVisible geçersiz tutamaçta 0 döner.
             let shown =
                 k.grid.is_some() && !k.hwnd.is_null() && unsafe { IsWindowVisible(k.hwnd) } != 0;
-            (shown && b.alpha > 0 && !full.get_or_init(fullscreen))
-                .then(|| (k.hwnd, k.dpi.max(96), line.clone(), *edge, *badge))
+            (shown && b.alpha > 0).then(|| (k.hwnd, k.dpi.max(96), line.clone(), *edge, *badge))
         });
         let Some((block, dpi, line, edge, badge)) = target else {
             b.hide();
             return;
         };
         let _dpi = Pmv2::enter();
+        if fullscreen_on(block, full) {
+            b.hide();
+            return;
+        }
         // SAFETY: blok penceresi yukarıda doğrulandı; balon penceresi bize ait, Drop'ta yok edilir.
         unsafe {
             let mut r: RECT = std::mem::zeroed();

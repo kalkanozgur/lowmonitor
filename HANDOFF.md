@@ -1,11 +1,12 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-26 · **Güncelleyen:** Claude Code (claude-opus-5-6) · **Kaynak:** `main`, son sürüm v1.7.0 (kurulu)
+**Güncelleme:** 2026-12-27 · **Güncelleyen:** Claude Code (claude-sonnet-5-6) · **Kaynak:** `main` + `feat/ai-bubble-drill` PR'ı, son sürüm v1.7.0 (kurulu)
 > En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da.
 
 ## Durum
-- `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0100); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
+- `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0101); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
 - Kurulu: lokal `1.7.0-local`, #183 dahil (`c6a42bf` ile aynı kod; exe özeti paketle aynı, 19:54). ADR-0100 ekranda doğrulandı; #183 kurulu sürümde elle denenmedi.
 - 24 saatlik soak `dev-2026-12-25-sayac`: 21 / 24 saat (18:51); bitince rapor commit edilir. Bu PC'deki derleme ve testler `lowmon-ui` satırlarını şişirdi.
+- ADR-0101 (balonda arka plan işi ve ayrıntı, tam ekranda gizleme, Codex `↻`): kurulu sürümde yok, ekranda denenmedi; `background_tasks` canlı yakalanmadı.
 
 ## Repo haritası
 - `docs/referans/repo-haritasi.md`: süreçler, kanallar, dosyalar, crate başına modüller, "şunu değiştirmek istiyorum" tablosu. Önce onu oku; crate ya da kanal değişince güncelle.
@@ -25,6 +26,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
+- [ ] Elle dene (ADR-0101): tam ekran video / F11 / oyunda ve ikinci monitörde balon; arka planda komut sürerken "Bitti · 1 arka planda"; Codex bloğu; gizli balonken AI bloğuna tık
 - [ ] Tam ekran pencerede göstergeye tıkla (#183: küçülmemeli); boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
 - [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları

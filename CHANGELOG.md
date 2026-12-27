@@ -3,6 +3,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- AI balonu, turu bitmiş ama arka planda işi süren Claude oturumunu "Bitti · N arka planda" ve ilk işin açıklamasıyla gösterir (ADR-0101)
+- Ayrıntılı balonda süren alt ajanlar, 30 sn'yi aşan aracın süresi ve izin bekleyen aracın adı (ADR-0101)
 - Taskbar göstergesinin en solunda çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı gösterir (tümleşik `GPU`, ayrık `dG`; sıcaklık ayrığın, uyuyorsa `uyku`) (Ayarlar ▸ Taskbar göstergeleri, ADR-0097–0099). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
 - Süreçler'de süreç başına anlık ağ hızı (servis gerekir, yalnız sekme açıkken dinler) ve başlangıçtan beri yazılan / okunan toplam G/Ç (ADR-0095)
 - Süreçler'de uygulama başına son 24 saatin ağ kullanımı (Windows kaydından, yönetici gerekmez) (ADR-0094)
@@ -22,6 +24,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 
 ### Değişti
+- Codex göstergesi en yeni kaydı satır zamanından seçer; süresi dolan pencere "—" yerine "↻"; kota değişmeden 6 dakikada solmaz (ADR-0101)
+- Açık aracı olan AI oturumu 10 dk yerine 60 dk sessizlikte düşer; araç hatası balonuna tık oturumu silmez (ADR-0101)
 - Taskbar'daki sistem göstergesine tık her zaman Canlı sekmesini açar (ADR-0100)
 - Taskbar göstergesi beş tonlu: boşta gri, sonra beyaz, sarı, turuncu, kırmızı (ADR-0097)
 - Taskbar ve simgedeki CPU % artık son ~5 sn'nin ortalaması: tek saniyelik sıçramalar "%100" yazdırmıyor (ADR-0096)
@@ -40,6 +44,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- AI balonu tam ekran video ve oyunun üstünde kalmaz (bekliyor / bitti / hata balonu da), kenarlıksız ve F11 tam ekran dahil
+- Gizlenmiş balon AI bloğuna tıkla kapanmaz; Codex / OpenCode araç olayları Antigravity sayılmaz; AI göstergesi kapalıyken OpenCode yanıp sönme zamanlayıcısı kalkar
 - Tepsi simgesine ya da göstergeye tık, tam ekran açık arayüz penceresini küçültmüyor
 - Tray, uyuyan ayrık GPU'yu 2 saniyede bir uyandırmıyor; uyurken kullanım %0, sıcaklık boş (ADR-0091)
 - Arayüz penceresi (başlık çubuğu, görev çubuğu, Alt+Tab) genel exe simgesi yerine LowMonitor simgesini gösteriyor

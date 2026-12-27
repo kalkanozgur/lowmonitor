@@ -11,8 +11,9 @@ use std::io::Read;
 
 /// Alanlar belgenin başındadır; gerisi (araç girdisi / çıktısı, MB'larca olabilir) okunup atılır.
 const HEAD: usize = 8 * 1024;
-/// Büyük Antigravity yüklerinde ortak alanlar (`hookEventName`, `conversationId`, `cwd`) sonda gelir.
-const TAIL: usize = 8 * 1024;
+/// Antigravity ortak alanları ve Claude Stop arka plan işleri sonda gelebilir.
+const TAIL: usize = 64 * 1024;
+const DETAIL_RAW_MAX: usize = 300;
 /// Tray'in kabul ettiği `COPYDATASTRUCT.dwData` ("LMH1"); `lowmon-tray` ile aynı olmalı.
 const MAGIC: usize = 0x4C4D_4831;
 const TRAY_CLASS: &str = "LowMonitorTray";
@@ -229,7 +230,6 @@ fn project(raw: &[u8]) -> &[u8] {
 /// Güvenli özet (ADR-0034 eki): Bash/Agent açıklaması, dosya araçlarında dosya adı, arama deseni.
 /// Komut metni ve tam yol hiç okunmaz. Uzun değer gönderilmez (tray kısaltır; kaçış yarıda kesilmesin).
 fn detail<'a>(doc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
-    const MAX_RAW: usize = 300;
     let v = match tool {
         b"Bash" | b"Agent" | b"Task" => field(doc, "description")?,
         b"Read" | b"Edit" | b"Write" | b"MultiEdit" | b"NotebookEdit" => {
@@ -238,7 +238,73 @@ fn detail<'a>(doc: &'a [u8], tool: &[u8]) -> Option<&'a [u8]> {
         b"Grep" | b"Glob" => field(doc, "pattern")?,
         _ => return None,
     };
-    (!v.is_empty() && v.len() <= MAX_RAW).then_some(v)
+    (!v.is_empty() && v.len() <= DETAIL_RAW_MAX).then_some(v)
+}
+
+/// Yalnız tamamı görülen diziyi özetle. Kuyruk ilk 8 KiB'yi içermez.
+fn background(head: &[u8], tail: &[u8], out: &mut Vec<u8>) {
+    let joined;
+    let doc = if !tail.is_empty() && tail.len() < TAIL {
+        joined = [head, tail].concat();
+        &joined[..]
+    } else {
+        head
+    };
+    let root = items(doc, skip_ws(doc, 0));
+    let array = root
+        .iter()
+        .find(|(key, _)| *key == b"background_tasks")
+        .map(|&(_, v)| v);
+    // shortcut: arada boşluk varsa yalnız kuyrukta kalan tam alan okunur.
+    let array = array.or_else(|| {
+        if tail.len() < TAIL {
+            return None;
+        }
+        let key = find(tail, br#""background_tasks""#)?;
+        if tail[..key]
+            .iter()
+            .rfind(|c| !c.is_ascii_whitespace())
+            .is_some_and(|&c| c != b',')
+        {
+            return None;
+        }
+        let at = value_at(&tail[key..], "background_tasks")? + key;
+        Some(&tail[at..value_end(tail, at)?])
+    });
+    let Some(array) = array.filter(|v| v.starts_with(b"[") && v.ends_with(b"]")) else {
+        return;
+    };
+    let running = items(array, 0).into_iter().filter_map(|(_, task)| {
+        if task.first() != Some(&b'{') {
+            return None;
+        }
+        let fields = items(task, 0);
+        let get = |key: &[u8]| fields.iter().find(|(k, _)| *k == key).map(|&(_, v)| v);
+        if get(b"status").is_some_and(|v| v != br#""running""#) {
+            return None;
+        }
+        // `detail` ile aynı sınır; dizgi içeriği kaçışlarıyla aynen geçer
+        let text = |key: &[u8]| get(key)?.strip_prefix(b"\"")?.strip_suffix(b"\"");
+        let command = text(b"command").unwrap_or_default();
+        // açıklama komutun kendisi ya da kesilmiş başıysa gönderilmez (komut metni hook'tan çıkmaz)
+        Some(text(b"description").filter(|d| {
+            let head = d.strip_suffix("…".as_bytes()).unwrap_or(d);
+            !d.is_empty() && d.len() <= DETAIL_RAW_MAX && !command.starts_with(head)
+        }))
+    });
+    let (mut count, mut first) = (0usize, None);
+    for label in running {
+        count += 1;
+        first = first.or(label);
+    }
+    out.pop();
+    out.extend_from_slice(format!(",\"bg\":{count}").as_bytes());
+    if let Some(label) = first {
+        out.extend_from_slice(b",\"bg_label\":\"");
+        out.extend_from_slice(label);
+        out.push(b'"');
+    }
+    out.push(b'}');
 }
 
 /// `"key": true` var mı (boolean alan; `field` yalnız dizgi okur).
@@ -507,8 +573,14 @@ fn parse_message(
     org: Option<&str>,
     child: bool,
 ) -> (Option<Vec<u8>>, Option<&'static [u8]>) {
-    if field(head, "hook_event_name").is_some() {
-        return (message(head, window, host, org), None);
+    if let Some(event) = field(head, "hook_event_name") {
+        let mut msg = message_as(event, head, window, host, org);
+        if event == b"Stop"
+            && let Some(out) = &mut msg
+        {
+            background(head, tail, out);
+        }
+        return (msg, None);
     }
     if let Some(ag_ev) = field_tail_first(head, tail, "hookEventName") {
         let reply: &'static [u8] = if ag_ev == b"PreToolUse" {
@@ -559,13 +631,14 @@ fn codex_message(
 /// Tray'e gidecek küçük JSON; olay türü ya da oturum yoksa `None` (hiçbir şey gönderilmez).
 /// `window`: `wants_window` olaylarında oturumun penceresi (balona tık onu öne getirir, issue #101).
 /// `host`: Claude masaüstü oturum kimliği (`host_session`), `org`: oturumun org'u; aynı olaylarda.
+#[cfg(test)]
 fn message(
     doc: &[u8],
     window: impl FnOnce() -> Option<usize>,
     host: Option<&str>,
     org: Option<&str>,
 ) -> Option<Vec<u8>> {
-    message_as(field(doc, "hook_event_name")?, doc, window, host, org)
+    parse_message(doc, &[], window, host, org, false).0
 }
 
 fn message_as(
@@ -974,6 +1047,42 @@ mod tests {
     }
 
     #[test]
+    fn stop_background_summary() {
+        let plain = r#"{"hook_event_name":"Stop","session_id":"s"}"#;
+        assert_eq!(msg(plain).as_deref(), Some(plain));
+        let tasks = r#"[{"status":"done"},{"status":"running","description":"scan api","command":"secret"},{"command":"secret"},{"status":null}]"#;
+        for size in [0, HEAD - 80, HEAD + TAIL + 1] {
+            let doc = format!(
+                r#"{{"session_id":"s","hook_event_name":"Stop","last_assistant_message":"{}","background_tasks":{tasks}}}"#,
+                "x".repeat(size)
+            );
+            let (head, tail) = read_stdin(&mut doc.as_bytes());
+            let (out, _) = parse_message(&head, &tail, || None, None, None, false);
+            assert_eq!(
+                out.unwrap().as_slice(),
+                br#"{"hook_event_name":"Stop","session_id":"s","bg":2,"bg_label":"scan api"}"#
+            );
+        }
+        let cut = r#"{"session_id":"s","hook_event_name":"Stop","background_tasks":[{"description":"scan"}"#;
+        assert_eq!(msg(cut).as_deref(), Some(plain));
+        let empty = r#"{"session_id":"s","hook_event_name":"Stop","background_tasks":[]}"#;
+        assert_eq!(
+            msg(empty).unwrap(),
+            r#"{"hook_event_name":"Stop","session_id":"s","bg":0}"#
+        );
+        // açıklama komutun aynısı ya da başıysa gönderilmez; sıradaki işin açıklaması alınır
+        for d in ["curl -H key", "curl -H…"] {
+            let doc = format!(
+                r#"{{"session_id":"s","hook_event_name":"Stop","background_tasks":[{{"description":"{d}","command":"curl -H key"}},{{"description":"later"}}]}}"#
+            );
+            assert_eq!(
+                msg(&doc).unwrap(),
+                r#"{"hook_event_name":"Stop","session_id":"s","bg":2,"bg_label":"later"}"#
+            );
+        }
+    }
+
+    #[test]
     fn truncated_or_incomplete() {
         // 8 KB'ta kesilmiş belge: baştaki alanlar yeter
         let doc = r#"{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Read","tool_response":"aaaa"#;
@@ -1216,7 +1325,7 @@ mod tests {
 
     #[test]
     fn antigravity_large_payload_reads_tail() {
-        let padding = "x".repeat(20 * 1024);
+        let padding = "x".repeat(HEAD + TAIL);
         let big = format!(
             r#"{{"toolCall":{{"id":"t1","name":"write_file","args":{{"Path":"E:\\src\\big.rs","Content":"{padding}"}}}},"conversationId":"c-big","cwd":"E:\\p\\lowmonitor","hookEventName":"PostToolUse"}}"#
         );

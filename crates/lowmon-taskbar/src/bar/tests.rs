@@ -64,8 +64,8 @@ fn cost() {
         GdipDeleteFont(font);
         GdipDeleteFontFamily(fam);
     });
-    t("fullscreen()", 500, || {
-        fullscreen();
+    t("presentation()", 500, || {
+        presentation();
     });
     t("light_theme()", 2000, || {
         light_theme();
@@ -131,8 +131,8 @@ fn cost() {
     bar.bubble(Bubble::Working, 1, Some(text.clone()), None, Some('w'));
     assert!(
         bar.bubbles[0].h > 0,
-        "balon çizilmedi (tam ekran uygulama: {}, blok: {:?})",
-        fullscreen(),
+        "balon çizilmedi (sunum ayarı: {}, blok: {:?})",
+        presentation(),
         (bar.blocks[1].w, bar.alive())
     );
     let h = bar.blocks[1].hwnd;

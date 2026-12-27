@@ -34,7 +34,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 ### Taskbar
 - Sistem ızgarası (CPU / GPU / MEM / ↑, °C / disk kullanım % / ↓; disk sıcaklığı sürükleyip geri alınabilir); hücreler ve boyut özelleştirilebilir (Ayarlar ▸ Taskbar göstergeleri, `taskbar.toml` `[sys]`)
 - Beş tonlu gösterge ve çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı izler
-- AI kullanım göstergesi (sağlayıcı başına iki kısa satır; isteğe bağlı Claude Code, Antigravity ve Codex etkinlik hook'ları; gösterilen sağlayıcılar için kendiliğinden kurulur; OpenCode çalışırken geçici simge): Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken (ve Antigravity `Stop` hook'undan sonra bir kez) `agy usage`'dan model havuzları; ikisi de kapalıyken son değer kalır, eskidikçe soluklaşır (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
+- AI kullanım göstergesi (sağlayıcı başına iki kısa satır; isteğe bağlı Claude Code, Antigravity ve Codex etkinlik hook'ları; gösterilen sağlayıcılar için kendiliğinden kurulur; OpenCode çalışırken geçici simge): Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken (ve Antigravity `Stop` hook'undan sonra bir kez) `agy usage`'dan model havuzları; ikisi de kapalıyken son değer kalır, eskidikçe soluklaşır (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); son yerel kayıttan sonra yenilenen Codex penceresi `↻` görünür; yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
 - Taskbar üzerinde fare tekerleği sistem sesini değiştirir ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; kapatılabilir)
 
@@ -49,8 +49,9 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 - Her AI simgesinin üstünde oturum sayaçları: süren (sarı), seni bekleyen (turuncu), bitip henüz tıklanmamış (yeşil)
 - Sistem göstergesi yerleşimi: Ayarlar ▸ Taskbar göstergeleri'nde hücreleri sürükleyip bırakın (ya da ikisine tıklayın)
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışan oturumun balonu ayrıdır ve tıkı alttaki pencereye geçirir
-- Tam ekran uygulama (oyun, sunum) açıkken balon gizlenir
-- **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa iki tur kayıp durur
+- Balonun taskbar bloğunun monitörünü tam ekran bir uygulama (oyun, sunum, tam ekran video) kaplarken balon gizlenir
+- Turu biten ama arka planda komutu ya da ajanı süren Claude bunu yazar (`Bitti · 1 arka planda` ve işin açıklaması)
+- **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa iki tur kayıp durur; ayrıca süren alt ajanlar, aracın kaç dakikadır sürdüğü ve izin bekleyen araç
 - PC başında 5 dakika kimse yoksa animasyonlar durur (ADR-0075)
 - **Balon şeffaflığı** (Ayarlar ▸ Taskbar göstergeleri): ayarlanabilir zemin; çalışırken balonun üzerine gelince balon saydamlaşır, altındaki yazı okunur. Bekliyor, hata ve bitti balonları saydamlaşmaz
 

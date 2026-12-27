@@ -34,7 +34,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 ### Taskbar
 - System grid (CPU / GPU / MEM / ↑, °C / disk busy % / ↓; disk temperature can be dragged back in); cells and size are customisable (Settings ▸ Taskbar meters, `taskbar.toml` `[sys]`)
 - Five-tone meter with per-core load bars; on hybrid laptops the GPU column follows the busy GPU
-- AI usage meter (two short lines per provider; optional Claude Code, Antigravity and Codex activity hooks, set up automatically for the shown providers; a temporary icon while OpenCode works): Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (and once after an Antigravity `Stop` hook); when both are closed the last value stays, dimmed as it ages (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
+- AI usage meter (two short lines per provider; optional Claude Code, Antigravity and Codex activity hooks, set up automatically for the shown providers; a temporary icon while OpenCode works): Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (and once after an Antigravity `Stop` hook); when both are closed the last value stays, dimmed as it ages (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); a Codex window that has reset since the last local record shows `↻`; side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
 - Mouse wheel over the taskbar changes the system volume ([lowvolume](https://github.com/kalkanozgur/lowvolume), ADR-0039; can be turned off)
 
@@ -49,8 +49,9 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 - Session counters above each AI icon: working (yellow), waiting for you (orange), finished and not yet clicked (green)
 - System meter layout: drag and drop (or click two) cells in Settings ▸ Taskbar meters
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); sessions still working have their own bubble, which lets clicks through
-- The bubble is hidden while a full-screen app runs (games, presentations)
-- **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in, and a long one scrolls twice and stops
+- The bubble is hidden while a full-screen app covers the monitor of its taskbar block (games, presentations, full-screen video)
+- A finished Claude turn that still has background commands or agents says so (`Done · 1 in background` plus the task description)
+- **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in, and a long one scrolls twice and stops; also running subagents, how long a tool has been running, and which tool waits for permission
 - Animations stop when nobody has used the PC for 5 minutes (ADR-0075)
 - **Bubble transparency** (Settings ▸ Taskbar meters): adjustable background; hovering the bubble while Claude works makes it see-through so you can read what is under it. Waiting, error and done bubbles stay solid
 
