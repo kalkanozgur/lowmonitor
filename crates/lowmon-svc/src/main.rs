@@ -260,6 +260,15 @@ fn service_main(_args: Vec<OsString>) {
     let _ = run_service();
 }
 
+/// 0 = normal durma. `ServiceSpecific(0)` da SCM için hatadır: durdurulan servisi yeniden başlatır.
+fn exit_code(code: u32) -> ServiceExitCode {
+    if code == 0 {
+        ServiceExitCode::NO_ERROR
+    } else {
+        ServiceExitCode::ServiceSpecific(code)
+    }
+}
+
 fn run_service() -> windows_service::Result<()> {
     let handle = service_control_handler::register(NAME, move |ctrl| match ctrl {
         ServiceControl::Stop | ServiceControl::Preshutdown => {
@@ -273,7 +282,7 @@ fn run_service() -> windows_service::Result<()> {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
         controls_accepted: accept,
-        exit_code: ServiceExitCode::ServiceSpecific(code),
+        exit_code: exit_code(code),
         checkpoint: 0,
         wait_hint: Duration::default(),
         process_id: None,
@@ -674,6 +683,12 @@ fn print_sample(s: &Sample) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_stop_is_not_a_failure() {
+        assert_eq!(exit_code(0), ServiceExitCode::Win32(0));
+        assert_eq!(exit_code(1), ServiceExitCode::ServiceSpecific(1));
+    }
 
     /// Yönetici olmayan kullanıcının açtığı klasöre dokunulmaz. Yükseltilmiş oturumda (CI) klasör
     /// Administrators'ındır: kurulur ve üzerine kurulum (ikinci çağrı) da geçer.
