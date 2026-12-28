@@ -3,9 +3,9 @@
 > En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da.
 
 ## Durum
-- v1.8.0 hazırlandı (ADR-0077–0103, `CHANGELOG.md`): PR birleşince main'den elle release (ADR-0062). Her merge `dev` ön sürümünü yeniler.
-- Kurulu: `dev` derlemesi (`dee960c`, 2026-12-28). ADR-0103 kurulu sürümde denendi: iskelet, tray kapanınca uyarı, "Başlat", 1 s'den kısa sürede yeniden bağlanma.
-- 24 saatlik soak bitti (`docs/olcumler/soak/dev-2026-12-25-sayac/report.md`): araya derlemeler girdiği için sürüm kanıtı sayılmaz.
+- v1.8.0 yayında (2026-12-28, main'den elle release, `975f8df`; ADR-0077–0103). Her merge `dev` ön sürümünü yeniler.
+- Kurulu: v1.8.0 (2026-12-28 11:42, uygulama içi güncellemeyle); dosyalar yayındaki SHA-256 ile aynı. ADR-0103 kurulu sürümde denendi.
+- Önceki 24 saatlik soak (`docs/olcumler/soak/dev-2026-12-25-sayac/report.md`): araya derlemeler girdiği için sürüm kanıtı sayılmaz.
 - ADR-0101 kurulu sürümde denendi: tam ekranda gizleme (test penceresi, iki monitör), arka plan satırı (gerçek `Stop` hook'u), Codex bloğu.
 - ADR-0102 kurulu: üzerine kurulum klasör denetiminden geçti, 31 günlük geçmiş duruyor. Saat, bozuk dosya ve dolu disk yolları yalnız testte. Durma kodu düzeltmesi (#189) gerçek kapanışta doğrulandı.
 
@@ -41,11 +41,11 @@
 - [ ] `lowmon-net` otomatik başlatma; LowDeck Claude etkinlik listesi (rafta)
 - [ ] `TaskCreate` / `TaskUpdate` plan araçlarını oku
 - [ ] widget-sync: telefonda widget, `lowmonitor-msix-fix` klasörü atlansın mı, exe'ye geçiş
-- [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
+- [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema
 
 ## Sıradaki 3 adım
-1. v1.8.0'ı main'den yayınla, iki işli akışı izle (ADR-0102), dosyayı SHA-256 ile doğrula, kur
-2. İlk iş 24 saatlik soak: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür; sürerken bu PC'de derleme yok)
+1. 24 saatlik soak sürüyor (`v1.8.0`, 11:45'te başladı): bitince `docs/olcumler/soak/v1.8.0/report.md` commit edilir
+2. Soak raporundan bellek ve CPU'yu spek §1 tablosuna işle: genel değer kullanımdaki yükü, "Boşta" sütunu bilgisayara dokunulmayan aralıkları gösterir
 3. Kalan elle denemeler (Yapılacaklar)
 
 ## Dokunma
