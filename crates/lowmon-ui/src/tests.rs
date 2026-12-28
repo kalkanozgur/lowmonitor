@@ -206,11 +206,200 @@ fn ai_skeleton_and_live_limits() {
     assert!(!ui.global::<Ai>().get_ready());
 }
 
+/// Uyarılar başlık satırında durur: çıkınca, uzayınca, ikisi birden gelince sayfanın tek pikseli kaymaz.
+#[cfg(windows)]
+#[test]
+fn notices_do_not_move_the_page() {
+    let (h, ui) = Headless::new();
+    LINK.with_borrow_mut(|l| (l.up, l.target) = (true, target())); // gerçek tray'e bağlanmasın
+    live_cards(&ui, 0);
+    for (w, ht, tab) in [(Headless::W, Headless::H, 0), (560, 360, 0), (560, 360, 4)] {
+        h.0.set_size(slint::PhysicalSize::new(w, ht));
+        ui.set_tab(tab);
+        ui.set_status("".into());
+        ui.set_alarms("".into());
+        // Menünün sağı (oradaki bağlantı noktası renk değiştirir): başlık satırı, zil, sayfa
+        let parts = |name: &str| {
+            let buf = h.draw(&format!("{name}-{w}-{tab}"));
+            let rows: Vec<_> = buf.as_slice().chunks(w as usize).collect();
+            let cut = |r: std::ops::Range<usize>, x: std::ops::Range<usize>| {
+                let rows = rows[r].iter();
+                rows.flat_map(|p| p[x.clone()].to_vec()).collect::<Vec<_>>()
+            };
+            let w = w as usize;
+            (
+                cut(0..58, 150..w - 60),
+                cut(0..58, w - 60..w),
+                cut(58..ht as usize, 150..w),
+            )
+        };
+        let before = parts("notice-none");
+        ui.set_status("LowMonitor arka planda çalışmıyor".into());
+        ui.set_can_start(true);
+        let link = parts("notice-link");
+        ui.set_can_start(false);
+        ui.set_alarms("CPU yüksek, Bellek yüksek, Temp.CPU, Disk C: dolu, Claude.Input".into());
+        let both = parts("notice-both");
+        for (name, p) in [("bağlantı", &link), ("ikisi", &both)] {
+            assert!(p.0 != before.0, "{w} {tab} {name}: uyarı çizilmedi");
+            assert!(p.1 == before.1, "{w} {tab} {name}: zil kaydı");
+            assert!(p.2 == before.2, "{w} {tab} {name}: sayfa kaydı");
+        }
+        assert!(link.0 != both.0, "{w} {tab}: alarm çizilmedi");
+    }
+    // AI satırı: bağlantı kopunca grafik boyu değişmez
+    h.0.set_size(slint::PhysicalSize::new(Headless::W, Headless::H));
+    ui.set_tab(0);
+    let quota = vec![QuotaCard::default()];
+    ui.global::<Ai>()
+        .set_quotas(ModelRc::new(VecModel::from(quota)));
+    ui.set_ai_state(1);
+    ui.set_ai_rate("Tüketim 12,3 K/dk".into());
+    let size = |name: &str| {
+        h.draw(name);
+        CHARTS.with_borrow(|(slots, _)| slots[0].size)
+    };
+    let before = size("notice-ai-on");
+    let reason = "x".into();
+    apply(&ui, Event::Disconnected { reason }, 0);
+    assert_eq!(size("notice-ai-off"), before);
+}
+
+/// Uygulama kapanıp açılınca ve port / anahtar değişince istemci hemen yeniden kurulur; başka zaman kurulmaz.
+#[test]
+fn link_restarts_only_when_something_changed() {
+    let t = Some((1, "a".to_string()));
+    let mut l = Link {
+        up: true,
+        target: t.clone(),
+        ..Default::default()
+    };
+    assert!(!l.step(true, &t));
+    assert!(!l.step(false, &t), "kapandı");
+    assert!(!l.step(false, &t));
+    assert!(l.step(true, &t), "yeniden açıldı");
+    assert!(!l.step(true, &t));
+    assert!(l.step(true, &Some((2, "a".into()))), "port değişti");
+}
+
+/// İskelet yalnız yanıt beklenirken durur: veri, boş yanıt, servis yok, kopma; hepsi bitirir. Eski grafik
+/// yeni yanıt gelene dek kendi ekseniyle kalır.
+#[cfg(windows)]
+#[test]
+fn loading_ends_on_every_path() {
+    let (h, ui) = Headless::new();
+    // Gerçek tray'e bağlanmasın: hedef değişmemiş görünür
+    LINK.with_borrow_mut(|l| (l.up, l.target) = (true, target()));
+    // Grafik ya da değer iskeleti duruyor mu
+    let live = || {
+        let g = ui.global::<Live>();
+        g.get_loading() || g.get_waiting()
+    };
+    let hist = || {
+        let g = ui.global::<Hist>();
+        (g.get_loading(), g.get_stale(), !g.get_status().is_empty())
+    };
+    let ask = |l: bool| HQ.with_borrow_mut(|h| h.pending.push_back(l));
+    let reply = |from_ms, points| {
+        let m = S2C::History {
+            from_ms,
+            step_ms: 60_000,
+            points,
+        };
+        apply(&ui, Event::Msg(m), 0);
+    };
+    let server = String::new;
+    live_cards(&ui, 0);
+    live_wait(&ui, 0);
+    h.draw("load-live");
+    assert!(live());
+    apply(&ui, Event::Connected { server: server() }, 0);
+    assert!(live(), "bağlandı, kayıt bekleniyor");
+    ask(true);
+    reply(0, vec![]);
+    assert!(!ui.global::<Live>().get_loading(), "boş kayıt");
+    assert!(live(), "ilk örnek bekleniyor");
+    apply(&ui, Event::Msg(S2C::Metrics(None)), 0);
+    assert!(!live(), "servis yok");
+    live_wait(&ui, 0);
+    let gone = || Event::Disconnected { reason: "x".into() };
+    apply(&ui, gone(), 0);
+    assert!(!live() && !ui.get_status().is_empty(), "koptu");
+    live_wait(&ui, 0);
+    assert!(!live(), "bağlantı yokken iskelet açılmaz");
+    ui.set_tab(1);
+    h.draw("load-hist-off");
+    assert_eq!(hist(), (false, false, true), "bağlantı yok");
+
+    apply(&ui, Event::Connected { server: server() }, 0);
+    assert_eq!(hist(), (true, false, false), "bağlanınca yeniden sorulur");
+    h.draw("load-hist");
+    ask(false);
+    reply(0, vec![]);
+    assert_eq!(hist(), (false, false, true), "iskelet açıkken boş yanıt");
+    // Yanıt hiç gelmezse süre bitirir
+    ui.global::<Hist>().invoke_now();
+    live_wait(&ui, 0);
+    assert!(hist().0 && live());
+    std::thread::sleep(WAIT_MAX + std::time::Duration::from_millis(50));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(
+        (hist(), live()),
+        ((false, false, true), false),
+        "süre doldu"
+    );
+    ui.global::<Hist>().invoke_now();
+    let now = now_ms();
+    let point = |i: u16| HistPoint {
+        cpu_avg: 2000 + 40 * i,
+        cpu_max: 6000,
+        ram_mb: 18_000,
+        disk_r_kbps: 900,
+        disk_w_kbps: 400,
+        net_rx_kbps: 300,
+        net_tx_kbps: 50,
+    };
+    // İki sorgu üst üste: ilkinin parçaları ve bitişi atılır
+    ask(false);
+    ask(false);
+    HQ.with_borrow_mut(|h| h.asked = HVIEW.get());
+    reply(0, vec![None; 3]);
+    reply(0, vec![]);
+    assert_eq!(hist(), (true, false, false), "ilk sorgunun yanıtı");
+    reply(now - 3_600_000, (0..60).map(|i| Some(point(i))).collect());
+    assert_eq!(hist(), (true, false, false), "son parça gelmedi");
+    reply(now - 3_600_000, vec![]);
+    assert_eq!(hist(), (false, false, false));
+    let axis = ui.global::<Hist>().get_axis_span();
+    h.draw("load-hist-done");
+    // Yeni aralık: eski grafik soluk, ekseni aynı; yanıt çıkmazsa öyle kalır ve nedeni yazar
+    ui.global::<Hist>().invoke_choose(2);
+    assert_eq!(hist(), (false, true, false));
+    assert_eq!(ui.global::<Hist>().get_axis_span(), axis);
+    ask(false);
+    h.draw("load-hist-stale-0");
+    h.draw("load-hist-stale");
+    reply(0, vec![]);
+    assert_eq!(hist(), (false, true, true), "servis yanıt vermedi");
+    assert_eq!(HQ.with_borrow(|h| h.pts.len()), 60);
+    apply(&ui, gone(), 0);
+    assert_eq!(hist(), (false, true, true));
+}
+
+/// Uyarı metni nedene göre; "Başlat" yalnız arka plan uygulaması kapalıyken.
+#[test]
+fn link_note_explains_the_reason() {
+    assert!(link_note("os error 10061", false).1);
+    let retry = link_note("os error 10061", true);
+    let version = link_note("sunucu reddetti: BadVersion", true);
+    assert!(!retry.1 && !version.1 && retry.0 != version.0);
+}
+
 /// Geçmiş'te ilk kartın başlığı.
-const HIST_TITLE: (f32, f32) = (250.0, 200.0);
+const HIST_TITLE: (f32, f32) = (250.0, 172.0);
 
 const TASKBAR_CAT: i32 = 1;
-const GRID: (f32, f32) = (480.0, 1002.0);
+const GRID: (f32, f32) = (480.0, 974.0);
 
 /// Bir grafikte gezerken tüm kartların kutucuğunda o anın değeri, sıcaklıklı kartta sıcaklık da yazar.
 #[cfg(windows)]
@@ -268,6 +457,7 @@ fn shared_cursor_tips() {
     HVIEW.set(Some(v));
     HQ.with_borrow_mut(|q| {
         (q.from_ms, q.step_ms, q.ram_total_mb) = (v.from_ms, 60_000, 32_768);
+        q.view = Some(v);
         q.pts = (0..500)
             .map(|i| {
                 Some(HistPoint {
@@ -327,7 +517,7 @@ fn missing_section_is_passive() {
     let mut st = tray_state(Some(&Default::default()));
     ui.set_settings_cat(3);
     ui.set_tab(4);
-    for (missing, y) in [(false, 187.0), (true, 235.0)] {
+    for (missing, y) in [(false, 159.0), (true, 207.0)] {
         (st.no_phone, st.no_ai) = (missing, missing);
         ui.set_tray(st.clone());
         h.mv(-1.0, -1.0);
@@ -363,7 +553,7 @@ fn group_end_by_mouse() {
     ui.set_tab(2);
     ui.invoke_tab_changed(2);
     h.draw("procs-0");
-    let (x, y) = (1046.0, 232.0); // toplam şeridinin altında ilk satır
+    let (x, y) = (1046.0, 204.0); // toplam şeridinin altında ilk satır
     h.mv(600.0, y);
     h.draw("procs-1-hover");
     h.mv(x, y);
@@ -553,7 +743,7 @@ fn totals_strip_does_not_move() {
         g.set_totals(ModelRc::new(VecModel::from_iter(rows)));
         let buf = h.draw(name);
         let w = Headless::W as usize;
-        buf.as_slice()[98 * w..116 * w].to_vec()
+        buf.as_slice()[70 * w..88 * w].to_vec()
     };
     let short = labels(["1 %", "—", "—", "—", "—", "—", "—"], "strip-1");
     let long = labels(

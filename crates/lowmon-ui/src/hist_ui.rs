@@ -4,13 +4,18 @@ use history::temp_buckets;
 use lowdeck_proto::HIST_POINTS_MAX;
 
 /// Geçmiş yanıt tamponu. `pending` = yanıtı bitmemiş sorgu sayısı: yalnız sonuncusunun parçaları tutulur
-/// (öncekilerin parçaları `pending > 1` iken gelir, atılır).
+/// (öncekilerin parçaları `pending > 1` iken gelir, atılır). Yanıt bitene dek ekranda önceki grafik (`pts`) kalır.
 #[derive(Default)]
 pub(super) struct HistRx {
     /// Yanıtı beklenen sorgular, gönderim sırasıyla: `true` = Canlı'nın açılış dolgusu, `false` = Geçmiş.
     pub(super) pending: std::collections::VecDeque<bool>,
     /// Canlı dolgusunun gelen kovaları.
     pub(super) fill: Vec<Sample>,
+    /// Gelen Geçmiş yanıtı: başlangıç, kova genişliği (ms), kovalar.
+    pub(super) rx: (u64, u64, Vec<Option<HistPoint>>),
+    /// Son sorgunun ve ekrandaki grafiğin aralığı.
+    pub(super) asked: Option<histview::View>,
+    pub(super) view: Option<histview::View>,
     pub(super) from_ms: u64,
     pub(super) step_ms: u64,
     pub(super) pts: Vec<Option<HistPoint>>,
@@ -24,12 +29,14 @@ thread_local! {
     pub(super) static HVIEW: std::cell::Cell<Option<histview::View>> = const { std::cell::Cell::new(None) };
     /// Tekerlek sonrası sorgu gecikmesi (art arda tekerlekte tek sorgu).
     static HTIMER: slint::Timer = slint::Timer::default();
+    static WAIT_TIMER: slint::Timer = slint::Timer::default();
 }
 
 pub(super) fn hist_init(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Hist>();
     g.set_cards(ModelRc::new(VecModel::from(vec![MetricData::default(); 5])));
     g.set_pos(ModelRc::new(VecModel::from((0..5).collect::<Vec<i32>>())));
+    hist_cards(ui, None, offset); // kart başlıkları baştan yerinde
     let w = ui.as_weak();
     g.on_move(move |card, to| {
         let Some(ui) = w.upgrade() else { return };
@@ -92,12 +99,57 @@ pub(super) fn hist_init(ui: &MainWindow, offset: i64) {
     });
 }
 
-/// Aralık etiketi + çip / Şimdi durumu.
+/// Yanıt hiç gelmezse iskelet sonsuza dek kalmasın: süre dolunca `end`.
+pub(super) fn wait_limit(
+    timer: &'static std::thread::LocalKey<slint::Timer>,
+    ui: &MainWindow,
+    end: impl Fn(&MainWindow) + 'static,
+) {
+    let w = ui.as_weak();
+    timer.with(|t| {
+        t.start(slint::TimerMode::SingleShot, WAIT_MAX, move || {
+            w.upgrade().inspect(&end);
+        })
+    });
+}
+
+pub(super) const WAIT_MAX: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+/// Süren sorgudan yanıt çıkmadı: iskelet biter, varsa eski grafik soluk ve kendi ekseniyle kalır.
+pub(super) fn hist_failed(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Hist>();
+    if g.get_loading() || g.get_stale() {
+        g.set_loading(false);
+        g.set_status(tr("Veri alınamadı", "Could not load data").into());
+    }
+    // "şimdi" artık doğru olmayabilir
+    if let Some(v) = HQ.with_borrow(|h| h.view) {
+        hist_axis(ui, v, offset);
+    }
+}
+
+/// Seçili aralığın metni + çip / Şimdi durumu.
 pub(super) fn hist_labels(ui: &MainWindow, v: histview::View, offset: i64) {
-    let now = now_ms();
     let g = ui.global::<Hist>();
     g.set_preset(v.preset);
-    g.set_at_now(v.at_now(now));
+    g.set_at_now(v.at_now(now_ms()));
+    let [from, span, end] = view_text(v, offset);
+    g.set_range(format!("{from} – {end}  ({span})").into());
+}
+
+/// Grafik altı: ekrandaki verinin aralığı (yeni sorgu sürerken seçilenden farklı olabilir).
+fn hist_axis(ui: &MainWindow, v: histview::View, offset: i64) {
+    let g = ui.global::<Hist>();
+    let [from, span, end] = view_text(v, offset);
+    g.set_axis_from(from.into());
+    g.set_axis_span(span.into());
+    g.set_axis_to(end.into());
+}
+
+/// Başlangıç, genişlik, bitiş.
+fn view_text(v: histview::View, offset: i64) -> [String; 3] {
+    let now = now_ms();
     let t = |ms: u64| fmt_time(ms, offset)[5..16].to_string();
     let end = if v.at_now(now) {
         tr("şimdi", "now").to_string()
@@ -106,11 +158,7 @@ pub(super) fn hist_labels(ui: &MainWindow, v: histview::View, offset: i64) {
     } else {
         t(v.to_ms)
     };
-    let span = histview::span_text(v.span());
-    g.set_range(format!("{} – {end}  ({span})", t(v.from_ms)).into());
-    g.set_axis_from(t(v.from_ms).into());
-    g.set_axis_span(span.into());
-    g.set_axis_to(end.into());
+    [t(v.from_ms), histview::span_text(v.span()), end]
 }
 
 /// Görünüm aralığını sorgular (geçmiş + olaylar; olaylar bant için).
@@ -127,30 +175,46 @@ pub(super) fn hist_query(ui: &MainWindow, offset: i64) {
     let g = ui.global::<Hist>();
     let sent = CLIENT.with_borrow(|c| {
         c.as_ref().is_some_and(|c| {
-            c.send(&C2S::QueryHistory {
+            let sent = c.send(&C2S::QueryHistory {
                 from_ms: v.from_ms,
                 to_ms: v.to_ms,
                 points: histview::points(v.from_ms, v.to_ms, now, HIST_POINTS_MAX),
-            }) && c.send(&C2S::QueryEvents {
+            });
+            c.send(&C2S::QueryEvents {
                 from_ms: v.from_ms,
                 to_ms: v.to_ms,
-            })
+            });
+            sent
         })
     });
-    if sent {
-        HQ.with_borrow_mut(|h| {
+    let blank = HQ.with_borrow_mut(|h| {
+        if sent {
             h.pending.push_back(false);
-            h.pts.clear();
-        });
-        g.set_status(tr("Yükleniyor…", "Loading…").into());
+            h.rx.2.clear();
+            h.asked = Some(v);
+        }
+        h.pts.iter().all(Option::is_none)
+    });
+    g.set_loading(blank);
+    g.set_stale(!blank);
+    g.set_status("".into());
+    // Gönderilemediyse: ilk bağlantı sürüyorsa (uyarı yok) bekle, bağlanınca yeniden sorulur
+    if sent || ui.get_status().is_empty() {
+        wait_limit(&WAIT_TIMER, ui, move |ui| hist_failed(ui, offset));
     } else {
-        g.set_status(tr("Tray'e bağlı değil", "Not connected to tray").into());
+        hist_failed(ui, offset);
     }
 }
 
 /// Yanıt tamam: sıcaklık kovaları (tray'in dakikalık dosyası, ADR-0035) + çizim.
 pub(super) fn hist_finish(ui: &MainWindow, offset: i64) {
+    // Tek kova bile yok: servis yanıt vermedi (kayıtsız aralıkta boş kovalar gelir)
+    if HQ.with_borrow(|h| h.rx.2.is_empty()) {
+        return hist_failed(ui, offset);
+    }
     HQ.with_borrow_mut(|h| {
+        (h.from_ms, h.step_ms, h.pts) = std::mem::take(&mut h.rx);
+        h.view = h.asked;
         let to_ms = h.from_ms + h.step_ms * h.pts.len() as u64;
         let recs = lowmon_sensors::log::read(
             &lowmon_sensors::log::path(),
@@ -161,7 +225,11 @@ pub(super) fn hist_finish(ui: &MainWindow, offset: i64) {
         h.temps = temp_buckets(&recs, h.from_ms, h.step_ms, h.pts.len());
     });
     let empty = HQ.with_borrow(|h| h.pts.iter().all(Option::is_none));
-    ui.global::<Hist>().set_status(
+    let g = ui.global::<Hist>();
+    g.set_loading(false);
+    // Yanıt beklenirken tekerlekle başka aralığa geçildiyse çizilen artık seçili aralık değil
+    g.set_stale(HQ.with_borrow(|h| h.view) != HVIEW.get());
+    g.set_status(
         if empty {
             tr("Bu aralıkta veri yok", "No data in this range")
         } else {
@@ -189,7 +257,11 @@ fn hist_scales(h: &HistRx) -> (f32, f32, f32) {
 
 /// 5 grafik (yuva 5–9) + alarm bantları + kart metinleri.
 pub(super) fn hist_draw(ui: &MainWindow, offset: i64) {
-    let bands = HVIEW.get().map(hist_bands).unwrap_or_default();
+    let view = HQ.with_borrow(|h| h.view);
+    if let Some(v) = view {
+        hist_axis(ui, v, offset);
+    }
+    let bands = view.map(hist_bands).unwrap_or_default();
     HQ.with_borrow(|h| {
         let n = h.pts.len();
         let (ram, disk, net) = hist_scales(h);
@@ -301,10 +373,7 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
     let g = ui.global::<Hist>();
     let cards = HQ.with_borrow(|h| {
         let n = h.pts.len();
-        if n == 0 {
-            return None;
-        }
-        let range = match cursor {
+        let range = match cursor.filter(|_| n > 0) {
             Some(f) => {
                 let i = ((f * n as f32) as usize).min(n - 1);
                 let from = h.from_ms + h.step_ms * i as u64;
@@ -350,7 +419,7 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
         let disk_c = avg(&mut recs().filter_map(|r| r.disk.avg));
         let (_, disk, net) = hist_scales(h);
         let gb = |v: Option<f32>| v.map(|v| format!("{v:.1} GB")).unwrap_or_default();
-        Some([
+        [
             MetricData {
                 label: "CPU".into(),
                 value: pct(cpu_avg).into(),
@@ -401,10 +470,10 @@ fn hist_cards(ui: &MainWindow, cursor: Option<f32>, offset: i64) {
                 scale: rate(net as u32).into(),
                 ..Default::default()
             },
-        ])
+        ]
     });
     let model = g.get_cards();
-    for (i, mut card) in cards.into_iter().flatten().enumerate() {
+    for (i, mut card) in cards.into_iter().enumerate() {
         if cursor.is_some() {
             let join = |v: &[&slint::SharedString], sep| {
                 let v: Vec<&str> = v

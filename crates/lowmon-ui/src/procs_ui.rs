@@ -166,11 +166,10 @@ pub(super) fn procs_init(ui: &MainWindow, offset: i64) {
         drop_hidden(&ui, t);
         if t == 0 {
             // Canlı gizliyken yalnız örnek biriktirilir
-            live_lines(now_ms() / 1000);
-            live_cards(&ui, offset);
-            render_range(&ui, 0..LIVE_SLOTS);
+            live_show(&ui, offset);
         }
         if t == 1 {
+            render_range(&ui, HIST_SLOT0..HIST_END); // önceki grafik, yanıt gelene kadar
             hist_query(&ui, offset); // her açılışta güncel veri (hazır aralıkta bitiş = şimdi)
         }
         if t == 3 {

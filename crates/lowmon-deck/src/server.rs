@@ -301,14 +301,16 @@ impl Running {
             .is_some_and(|l| bind_ip(&l.requested) != l.cfg.bind)
     }
 
-    /// Dinlemeyi (yeniden) aç. "Ayarı yeniden yükle": eskiyi durdur, istemcileri düşür, yeniyi aç; olmazsa eskiye dön.
+    /// Dinlemeyi (yeniden) aç. "Ayarı yeniden yükle": eskiyi durdur, telefonları düşür, yeniyi aç; olmazsa eskiye dön.
     pub fn reload(&mut self, new: Config) -> Result<(), String> {
         let old = self.listeners.take().map(|r| {
             let cfg = r.cfg.clone();
             r.stop();
             cfg
         });
-        self.hub.kick(); // telefon yeni adres/token ile yeniden bağlansın
+        // Telefon yeni adres/token ile yeniden bağlansın; arayüzün bağlantısı yalnız anahtar değiştiyse kopar
+        self.hub
+            .kick(old.as_ref().is_none_or(|o| o.token != new.token));
         match listen(new.clone(), &self.hub, &self.backend) {
             Ok(r) => {
                 self.listeners = Some(r);

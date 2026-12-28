@@ -7,7 +7,7 @@ impl Backend for Null {
     fn media(&self, _: MediaCmd) {}
 }
 
-/// Hello → tam durum; değişmeyen durum push edilmez; yeni bağlantı eskisini kapatır.
+/// Hello → tam durum; değişmeyen durum push edilmez; ikinci pencere ilkini düşürmez.
 #[test]
 fn hub_flow() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -73,9 +73,10 @@ fn hub_flow() {
         read_frame(&mut b, &mut buf).unwrap(),
         S2C::Welcome { .. }
     ));
+    hub.set_audio_level(60, true);
     assert!(matches!(
-        read_frame::<_, S2C>(&mut a, &mut buf),
-        Err(FrameError::Closed | FrameError::Io(_))
+        read_frame::<_, S2C>(&mut a, &mut buf).unwrap(),
+        S2C::Audio(s) if s.volume == 60
     ));
 }
 
@@ -165,7 +166,8 @@ fn client(addr: std::net::SocketAddr) -> (BufWriter<TcpStream>, BufReader<TcpStr
     (w, rd)
 }
 
-/// ADR-0003: telefon (LAN) ve PC arayüzü (loopback) birbirini düşürmez; yuva içinde yeni eskiyi kapatır.
+/// ADR-0003, ADR-0103: telefon (LAN) ve PC arayüzü birbirini düşürmez; ikinci pencere (yönetici kopyası) de
+/// ilkini düşürmez. Yuva doluysa yeni gelen reddedilir: en eskisi düşseydi hepsi sırayla kopup bağlanırdı.
 #[test]
 fn slots_are_independent() {
     let hub = Arc::new(Hub::default());
@@ -183,19 +185,25 @@ fn slots_are_independent() {
             S2C::Audio(_)
         ));
     }
-    let (_wc, _c) = client(local); // loopback yuvasında yeni istemci
-    assert!(matches!(
-        read_frame::<_, S2C>(&mut b, &mut buf),
-        Err(FrameError::Closed | FrameError::Io(_))
-    ));
-    hub.set_audio_level(20, false);
+    let _more: Vec<_> = (1..MAX_LOCAL).map(|_| client(local)).collect();
+    let extra = TcpStream::connect(local).unwrap();
+    let hello = C2S::Hello {
+        proto: PROTO_VERSION,
+        token: "t".into(),
+        name: "x".into(),
+    };
+    write_frame(&mut BufWriter::new(extra.try_clone().unwrap()), &hello).unwrap();
     assert!(
-        matches!(
-            read_frame::<_, S2C>(&mut a, &mut buf).unwrap(),
-            S2C::Audio(_)
-        ),
-        "LAN istemcisi düşmemeli"
+        read_frame::<_, S2C>(&mut BufReader::new(extra), &mut buf).is_err(),
+        "yuva dolu"
     );
+    hub.set_audio_level(15, false);
+    for rd in [&mut a, &mut b] {
+        assert!(matches!(
+            read_frame::<_, S2C>(rd, &mut buf).unwrap(),
+            S2C::Audio(_)
+        ));
+    }
 }
 
 /// ADR-0036: farklı IP'li telefonlar birlikte bağlı kalır, aynı IP eskisini düşürür, `MAX_PHONES` üstü ret.
@@ -683,8 +691,43 @@ fn repeated_bad_tokens_are_refused() {
     }
     assert!(hub.admit(ip).is_none());
     assert!(hub.admit(IpAddr::from([192, 168, 1, 9])).is_some());
-    hub.kick();
+    hub.kick(false);
     assert!(hub.admit(ip).is_some());
+}
+
+/// ADR-0103: ağ adresi değişince (yeniden yükleme) telefon düşer, arayüzün bağlantısı kopmaz; anahtar
+/// değişince ikisi de düşer.
+#[test]
+fn reload_keeps_the_interface_connected() {
+    let mut r = Running {
+        hub: Arc::new(Hub::default()),
+        backend: Arc::new(Null),
+        listeners: None,
+    };
+    let cfg = Config {
+        bind: "127.0.0.1".into(),
+        port: 0,
+        token: "t".into(),
+        power: true,
+    };
+    r.reload(cfg.clone()).unwrap();
+    let (_wa, mut phone) = client(serve(&r.hub, SLOT_LAN, Arc::new(Null)));
+    let (mut w, mut ui) = client(serve(&r.hub, SLOT_LOCAL, Arc::new(Null)));
+    let mut buf = [0u8; MAX_FRAME];
+    r.reload(cfg.clone()).unwrap();
+    assert!(read_frame::<_, S2C>(&mut phone, &mut buf).is_err());
+    write_frame(&mut w, &C2S::Ping(7)).unwrap();
+    assert_eq!(
+        read_frame::<_, S2C>(&mut ui, &mut buf).unwrap(),
+        S2C::Pong(7)
+    );
+    r.reload(Config {
+        token: "yeni".into(),
+        ..cfg
+    })
+    .unwrap();
+    assert!(read_frame::<_, S2C>(&mut ui, &mut buf).is_err());
+    r.stop();
 }
 
 /// Bayt damlatan bağlantı da `HELLO_TIMEOUT` sonunda düşer.

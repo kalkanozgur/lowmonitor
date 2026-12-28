@@ -77,6 +77,51 @@ export component IconButton inherits Rectangle {
     }
 }
 
+// Veri beklenirken yer tutucu. Durağan: beş kartta nabız animasyonu tek çekirdeğin %23'ünü kullanıyordu (ADR-0103)
+export component Placeholder inherits Rectangle {
+    border-radius: min(5px, self.height / 2);
+    background: Theme.stroke;
+    opacity: 0.8;
+}
+
+// Başlıktaki uyarı (zilin solunda, ADR-0103): yeri sabit, sayfayı kaydırmaz; uzun metin kısalır
+export component Notice inherits VerticalLayout {
+    in property <string> text;
+    in property <string> action; // "" = eylem yok
+    in property <string> close-tip; // "" = kapatılamaz
+    callback clicked();
+    callback closed();
+    alignment: center;
+    horizontal-stretch: 0;
+    Rectangle {
+        height: 32px;
+        max-width: 420px;
+        border-radius: 16px;
+        background: Theme.warn-bg;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.text;
+        TouchArea { clicked => { root.clicked(); } }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: root.close-tip != "" ? 0px : 12px;
+            spacing: 8px;
+            Text { text: "\u{E7BA}"; font-family: Theme.icon-font; font-size: 14px; color: Theme.warn; vertical-alignment: center; }
+            Text { min-width: min(80px, self.preferred-width); text: root.text; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
+            if root.action != "": Text {
+                text: root.action;
+                color: Theme.accent;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: root.action;
+                accessible-action-default => { root.clicked(); }
+            }
+            if root.close-tip != "": IconButton { icon: "\u{E711}"; tip: root.close-tip; clicked => { root.closed(); } }
+        }
+    }
+}
+
 // Win11 açma/kapama anahtarı: durum dışarıdan bağlı (kendi durumu yok), tıklama yalnız `toggled` çağırır
 export component Toggle inherits Rectangle {
     in property <bool> checked;

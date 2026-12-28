@@ -7,19 +7,24 @@ import { MetricCard, MetricData } from "../components/card.slint";
 export global Live {
     in property <[MetricData]> cards: [{}, {}, {}, {}, {}];
     in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
+    in property <bool> loading; // kayıt sorgusu bekleniyor, çizilecek örnek yok
+    in property <bool> waiting; // ilk örnek bekleniyor: değerler yok
+    in property <string> stale; // veri kesildi: "son veri 09:41"; "" = güncel
 }
 
 export component LivePage inherits GridLayout {
     in property <bool> live;
+    property <string> from: Live.stale != "" ? "" : Lang.t("5 dk önce", "5 min ago");
+    property <string> to: Live.stale != "" ? Live.stale : Lang.t("şimdi", "now");
     callback open(int); // karta tık → Geçmiş'te aynı metrik
     spacing: Theme.gap;
     Row {
-        MetricCard { colspan: 2; c: Live.cards[0]; slot: 0; track: true; cursor: Live.cursor; axis-from: Lang.t("5 dk önce", "5 min ago"); axis-to: Lang.t("şimdi", "now"); live: root.live; clicked => { root.open(0); } }
-        MetricCard { colspan: 2; c: Live.cards[1]; slot: 1; track: true; cursor: Live.cursor; axis-from: Lang.t("5 dk önce", "5 min ago"); axis-to: Lang.t("şimdi", "now"); live: root.live; clicked => { root.open(1); } }
-        MetricCard { colspan: 2; c: Live.cards[2]; slot: 2; track: true; cursor: Live.cursor; axis-from: Lang.t("5 dk önce", "5 min ago"); axis-to: Lang.t("şimdi", "now"); live: root.live; clicked => { root.open(2); } }
+        MetricCard { colspan: 2; c: Live.cards[0]; slot: 0; track: true; cursor: Live.cursor; axis-from: root.from; axis-to: root.to; live: root.live; pending: Live.loading || Live.waiting; loading: Live.loading; stale: Live.stale != ""; clicked => { root.open(0); } }
+        MetricCard { colspan: 2; c: Live.cards[1]; slot: 1; track: true; cursor: Live.cursor; axis-from: root.from; axis-to: root.to; live: root.live; pending: Live.loading || Live.waiting; loading: Live.loading; stale: Live.stale != ""; clicked => { root.open(1); } }
+        MetricCard { colspan: 2; c: Live.cards[2]; slot: 2; track: true; cursor: Live.cursor; axis-from: root.from; axis-to: root.to; live: root.live; pending: Live.loading || Live.waiting; loading: Live.loading; stale: Live.stale != ""; clicked => { root.open(2); } }
     }
     Row {
-        MetricCard { colspan: 3; c: Live.cards[3]; slot: 3; track: true; cursor: Live.cursor; axis-from: Lang.t("5 dk önce", "5 min ago"); axis-to: Lang.t("şimdi", "now"); live: root.live; clicked => { root.open(3); } }
-        MetricCard { colspan: 3; c: Live.cards[4]; slot: 4; track: true; cursor: Live.cursor; axis-from: Lang.t("5 dk önce", "5 min ago"); axis-to: Lang.t("şimdi", "now"); live: root.live; clicked => { root.open(4); } }
+        MetricCard { colspan: 3; c: Live.cards[3]; slot: 3; track: true; cursor: Live.cursor; axis-from: root.from; axis-to: root.to; live: root.live; pending: Live.loading || Live.waiting; loading: Live.loading; stale: Live.stale != ""; clicked => { root.open(3); } }
+        MetricCard { colspan: 3; c: Live.cards[4]; slot: 4; track: true; cursor: Live.cursor; axis-from: root.from; axis-to: root.to; live: root.live; pending: Live.loading || Live.waiting; loading: Live.loading; stale: Live.stale != ""; clicked => { root.open(4); } }
     }
 }

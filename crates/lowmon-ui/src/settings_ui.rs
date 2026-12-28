@@ -357,14 +357,10 @@ pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
                     )
                 };
                 settings_load(&ui, Some(note.into()));
-                // Tray yeni portta dinleyecek; arayüz eskisini sonsuza dek denemesin
-                if written[2]
-                    && old.port != new.port
-                    && let Some((port, token)) = target()
-                {
-                    let reason = tr("port değişti", "port changed").into();
+                // Tray yeni portta dinleyecek; `link_check` portun değiştiğini görüp istemciyi yeniden kurar
+                if written[2] && old.port != new.port {
+                    let reason = "port".into();
                     apply(&ui, Event::Disconnected { reason }, offset);
-                    start_client(&ui, port, token, offset);
                 }
                 tray_refresh(&ui, 500, false);
             }

@@ -1,6 +1,7 @@
 // Metrik kartı (ADR-0054): başlık, büyük değer, lejant, grafik. Canlı ve Geçmiş ortak.
 import { Theme } from "../theme.slint";
 import { Chart } from "chart.slint";
+import { Placeholder } from "controls.slint";
 
 // l0–l2: lejant (seri 0–2 renginde nokta + metin); "" = yok. scale: grafik ölçeği (disk / ağ).
 // temp: değerin yanında sıcaklık; "" = yok. tip: imleçteki anın kutucuğu.
@@ -24,6 +25,14 @@ export component MetricCard inherits Rectangle {
     in property <MetricData> c;
     in property <int> slot; // grafik yuvası
     in property <bool> live: true; // false → değer "—", gri
+    in property <bool> pending; // ilk değer bekleniyor: değer ve lejant yerine iskelet
+    in property <bool> loading; // grafik verisi bekleniyor
+    in property <bool> stale; // eski veri gösteriliyor: soluk
+    // Kısa bekleme (≤ 200 ms) kararmasın. Bağ değil atama: ilk değer canlandırılmaz, sekme açılırken kararırdı
+    property <float> fade: 1;
+    animate fade { delay: root.stale ? 200ms : 0ms; duration: 150ms; }
+    init => { root.fade = root.stale ? 0.35 : 1; }
+    changed stale => { root.fade = root.stale ? 0.35 : 1; }
     in property <bool> track; // ortak imleç (+ Geçmiş'te tekerlek)
     in property <float> cursor: -1;
     in property <string> axis-from; // grafiğin altında: sol uç, genişlik, sağ uç
@@ -52,8 +61,9 @@ export component MetricCard inherits Rectangle {
         Text { text: (root.draggable ? "⠿  " : "") + root.c.label; color: Theme.dim; font-size: Theme.font-body; font-weight: 600; overflow: elide; }
         HorizontalLayout {
             spacing: 10px;
+            opacity: root.fade;
             Text {
-                text: root.live && root.c.value != "" ? root.c.value : "—";
+                text: root.pending ? "" : root.live && root.c.value != "" ? root.c.value : "—";
                 color: root.live ? Theme.text : Theme.disabled;
                 font-size: 26px;
                 font-weight: 600;
@@ -73,6 +83,8 @@ export component MetricCard inherits Rectangle {
             spacing: 12px;
             alignment: start;
             height: 18px;
+            visible: !root.pending;
+            opacity: root.fade;
             if root.c.l0 != "": Legend { text: root.c.l0; color: Theme.series0; }
             if root.c.l1 != "": Legend { text: root.c.l1; color: Theme.series1; }
             if root.c.l2 != "": Legend { text: root.c.l2; color: Theme.series2; }
@@ -83,6 +95,8 @@ export component MetricCard inherits Rectangle {
             track: root.track;
             cursor: root.cursor;
             tip-text: root.c.tip;
+            loading: root.loading;
+            fade: root.fade;
             clicked => { root.clicked(); }
             vertical-stretch: 1;
             min-height: 60px;
@@ -94,6 +108,9 @@ export component MetricCard inherits Rectangle {
             Text { text: root.axis-to; color: Theme.dim; font-size: 11px; width: 33%; horizontal-alignment: right; overflow: elide; }
         }
     }
+    // Yerleşimin dışında: değer gelince hiçbir şey kaymaz
+    if root.pending: Placeholder { x: 16px; y: 46px; width: min(96px, root.width / 2); height: 22px; }
+    if root.pending: Placeholder { x: 16px; y: 82px; width: min(130px, root.width / 2); height: 10px; }
     // Başlık tutamacı: az kıpırdarsa tık, uzağa bırakılırsa taşıma
     if root.draggable: TouchArea {
         x: 0;
