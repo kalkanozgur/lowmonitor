@@ -3,7 +3,7 @@
 //! Telefon `Subscribe(TOPIC_METRICS)` dediğinde `\\.\pipe\LowMonitor`'a Viewer olarak
 //! bağlanır, `Sample` + `Top`'u kompakt `lowdeck_proto` tiplerine çevirip push eder.
 //! Abone yoksa pipe kapalı, thread `Want` koşul değişkeninde uyur (sıfır uyanma).
-//! Servis yoksa abonelik sürdükçe 10 s'de bir yeniden dener (LowMonitor tray gibi).
+//! Servis yoksa abonelik sürdükçe 2 s'de bir yeniden dener (ADR-0103).
 
 use crate::Hub;
 use lowdeck_proto::{EVENT_NAME_MAX, EventItem, HistPoint, Metrics, S2C, TopItem};
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 /// LowMonitor örnek aralığı 1 s; telefona 2 s yeterli (yarı trafik).
 const RATE_MS: u32 = 2000;
-const RETRY: Duration = Duration::from_secs(10);
+const RETRY: Duration = Duration::from_secs(2);
 const TOP_N: usize = 5;
 /// Ad kırpılır: çerçeve sınırı (4 KB) asla aşılmaz, telefonda zaten elide.
 const NAME_MAX: usize = 32;
@@ -195,13 +195,19 @@ fn open_pipe() -> std::io::Result<std::fs::File> {
 
 #[cfg(windows)]
 fn run(hub: &Hub) {
+    let mut last = String::new();
     loop {
         hub.want.wait_on();
+        let began = std::time::Instant::now();
         let r = open_pipe().and_then(|f| session(f, hub));
         // Abonelik bittiyse sessizce bekle; sürüyorsa servis yok/koptu.
         if hub.want.get() {
-            if let Err(e) = r {
+            // Süren aynı hata bir kez yazılır; çalışan oturumun kopması her seferinde
+            if let Err(e) = r.map_err(|e| e.to_string())
+                && (e != last || began.elapsed() > Duration::from_secs(60))
+            {
                 log!("lowmon: {e}");
+                last = e;
             }
             hub.push_metrics(S2C::Metrics(None));
             hub.set_alarms(Vec::new()); // bilinmiyor; yeniden bağlanınca pipe `Alarms` gönderir
@@ -342,7 +348,7 @@ pub fn query_history(
 
 /// Sample'da toplam yok; fiziksel RAM oturumda değişmez, bağlantı başına bir kez.
 #[cfg(windows)]
-fn ram_total_kb() -> u64 {
+pub fn ram_total_kb() -> u64 {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,

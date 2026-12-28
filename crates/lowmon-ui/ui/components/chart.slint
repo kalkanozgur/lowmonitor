@@ -1,6 +1,7 @@
 // Grafik (ADR-0054): görüntü Rust'ta tiny-skia ile çizilir (`src/chart.rs`), fiziksel piksel boyutunda.
 // Hover çizgisi + kutucuk burada; görüntü yeniden çizilmez.
 import { Theme } from "../theme.slint";
+import { Placeholder } from "controls.slint";
 
 // Grafik üstünde fare (spek §9): metin Rust'ta (`hover_text`); `rev` yeni veriyle artar,
 // fare durağanken de kutucuk güncellenir. Yeniden çizim yalnız fare hareketinde / yeni veride.
@@ -29,6 +30,8 @@ export component Chart inherits Rectangle {
     in property <bool> track; // ortak imleç + tekerlek (Geçmiş)
     in property <float> cursor: -1; // ortak imleç x oranı; -1 = yok
     in property <string> tip-text; // `track` kutucuğu (metin Rust'ta hazır)
+    in property <bool> loading; // çizilecek veri bekleniyor: görüntü yerine iskelet
+    in property <float> fade: 1; // görüntünün opaklığı (eski veri soluk)
     callback clicked();
     callback clicked-at(float); // tıklanan x oranı
     // Boyut yerleşimden; çizilen görüntünün boyutu geri beslenmesin (kartlar eşit kalsın)
@@ -42,8 +45,11 @@ export component Chart inherits Rectangle {
         height: 100%;
         source: Charts.img[root.slot];
         image-fit: fill;
+        visible: !root.loading;
+        opacity: root.fade;
     }
-    if root.scale != "": Text {
+    if root.loading: Placeholder { width: 100%; height: 100%; }
+    if root.scale != "" && !root.loading: Text {
         x: 0;
         y: 0;
         text: root.scale;
@@ -73,7 +79,7 @@ export component Chart inherits Rectangle {
             accept
         }
     }
-    if root.cursor >= 0: Rectangle {
+    if root.cursor >= 0 && !root.loading: Rectangle {
         x: clamp(root.cursor * root.width, 0, root.width - 1px);
         width: 1px;
         background: Theme.dim;
@@ -84,7 +90,7 @@ export component Chart inherits Rectangle {
         background: Theme.dim;
     }
     // Ortak imleçte kutucuk tüm kartlarda aynı anda
-    if (root.track && root.cursor >= 0) || (root.kind >= 0 && ta.has-hover): tip := Rectangle {
+    if (root.track && root.cursor >= 0 && !root.loading) || (root.kind >= 0 && ta.has-hover): tip := Rectangle {
         property <length> at: root.track ? root.cursor * root.width : ta.mouse-x;
         property <string> s: root.track ? root.tip-text : Hover.text(root.kind, ta.mouse-x / max(1px, root.width), Hover.rev);
         visible: self.s != "";

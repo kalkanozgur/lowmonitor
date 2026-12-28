@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { Lang, Keys } from "lang.slint";
 import { NavItem, WheelArea } from "components/nav.slint";
-import { Installable, IconButton } from "components/controls.slint";
+import { Installable, IconButton, Notice } from "components/controls.slint";
 import { Hover, Charts } from "components/chart.slint";
 import { MetricData } from "components/card.slint";
 import { LivePage, Live } from "pages/live.slint";
@@ -29,7 +29,9 @@ export component MainWindow inherits Window {
     min-width: 560px;
     min-height: 360px;
 
-    in property <string> status: Lang.t("Bağlanıyor…", "Connecting…");
+    in property <string> status; // bağlantı sorunu; "" = yok (ilk bağlantı sürerken de boş)
+    in property <bool> can-start; // arka plan uygulaması kapalı: uyarıda "Başlat"
+    callback start-app();
     in property <bool> connected: false;
     in property <int> lm-state: 0; // 0 = veri yok, 1 = canlı, 2 = LowMonitor servisi yok
     in property <string> alarms; // "" = aktif alarm yok
@@ -47,7 +49,8 @@ export component MainWindow inherits Window {
     property <brush> chart-accent: Theme.accent;
     changed chart-dark => { Charts.restyle(); }
     changed chart-accent => { Charts.restyle(); }
-    property <bool> link-ok: root.connected && root.lm-state != 2;
+    property <string> link-note: !root.connected ? root.status
+        : root.lm-state == 2 ? Lang.t("LowMonitor servisi çalışmıyor", "LowMonitor service is not running") : "";
 
     // Ayarlar (spek §9.6, ilk parti: kullanıcı dosyaları)
     in-out property <SettingsForm> st;
@@ -101,7 +104,7 @@ export component MainWindow inherits Window {
             NavItem { icon: "\u{E9F5}"; label: Lang.t("Süreçler", "Processes"); compact: !root.wide; active: root.tab == 2; clicked => { root.tab = 2; } }
             NavItem { icon: "\u{E99A}"; label: "AI"; compact: !root.wide; faded: root.tray.no-ai; active: root.tab == 3; clicked => { root.tab = 3; } }
             Rectangle { vertical-stretch: 1; }
-            // Bağlantı: yeşil nokta; sorunda turuncu + metin başlığın altında
+            // Bağlantı: yeşil nokta; sorunda turuncu + uyarı zilin solunda; ilk bağlantı sürerken gri
             Rectangle {
                 height: 32px;
                 dot := TouchArea { }
@@ -110,7 +113,7 @@ export component MainWindow inherits Window {
                     width: 10px;
                     height: 10px;
                     border-radius: 5px;
-                    background: root.link-ok ? Theme.ok : Theme.warn;
+                    background: root.link-note != "" ? Theme.warn : root.connected ? Theme.ok : Theme.disabled;
                 }
             }
             NavItem { icon: "\u{E713}"; label: Lang.t("Ayarlar", "Settings"); compact: !root.wide; active: root.tab == 4; clicked => { root.tab = 4; } }
@@ -123,13 +126,28 @@ export component MainWindow inherits Window {
         spacing: 12px;
 
         HorizontalLayout {
+            spacing: 8px;
             Text {
+                min-width: self.preferred-width; // yer darsa uyarı kısalır, başlık kısalmaz
                 text: root.page-title;
                 font-size: Theme.font-title;
                 font-weight: 600;
                 color: Theme.text;
                 horizontal-stretch: 1;
                 overflow: elide;
+            }
+            // Uyarılar (ADR-0103): başlık satırında, sayfa kaymaz. Alarm: tık Olaylar'ı açar (orada kartı var, burada gizli);
+            // kapatılınca yeniden oluşana dek gizlenir (ADR-0056)
+            if root.link-note != "": Notice {
+                text: root.link-note;
+                action: root.can-start && !root.connected ? Lang.t("Başlat", "Start") : "";
+                clicked => { if self.action != "" { root.start-app(); } }
+            }
+            if root.alarms != "" && root.tab != 5: Notice {
+                text: Lang.t("Aktif alarm: ", "Active alarm: ") + root.alarms;
+                close-tip: Lang.t("Alarmı kapat", "Dismiss alarm");
+                clicked => { root.tab = 5; }
+                closed => { root.tray-cmd(80); }
             }
             // Olaylar: zil + aktif alarm sayısı; açıkken tekrar tıklayınca Canlı'ya döner
             VerticalLayout {
@@ -170,48 +188,17 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        // Bağlantı sorunu
-        if !root.link-ok: Text {
-            text: !root.connected ? root.status : Lang.t("LowMonitor servisi yok", "LowMonitor service not running");
-            color: Theme.warn;
-            font-size: Theme.font-caption;
-            overflow: elide;
-        }
-
-        // Alarm bandı: tıklayınca Olaylar; Olaylar'da aktif alarm kartları var, band gizli
-        if root.alarms != "" && root.tab != 5: Rectangle {
-            background: Theme.warn-bg;
-            TouchArea { clicked => { root.tab = 5; } }
-            border-radius: Theme.radius-small;
-            height: 40px;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 10px;
-                Text { text: "\u{E7BA}"; font-family: Theme.icon-font; font-size: 16px; color: Theme.warn; vertical-alignment: center; }
-                Text {
-                    text: Lang.t("Aktif alarm: ", "Active alarm: ") + root.alarms;
-                    color: Theme.text;
-                    font-size: Theme.font-body;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                // Kapat: alarm yeniden oluşana dek gizlenir (ADR-0056)
-                VerticalLayout {
-                    alignment: center;
-                    IconButton { icon: "\u{E711}"; tip: Lang.t("Alarmı kapat", "Dismiss alarm"); clicked => { root.tray-cmd(80); } }
-                }
-            }
-        }
 
         // --- Canlı ---
         if root.tab == 0: VerticalLayout {
             spacing: 12px;
             // AI limitleri (ADR-0093): AI sekmesindeki kota kartları; altında tüketim hızı ve okuma notu
             if !root.tray.no-ai && Ai.quotas.length > 0: Quotas { clicked => { root.tab = 3; } }
-            if !root.tray.no-ai && root.connected && root.ai-state == 1 && (root.ai-rate != "" || root.ai-note != ""): HorizontalLayout {
+            // Kartlar varken yeri hep ayrılır: metin gelince ya da bağlantı kopunca grafikler kaymaz (ADR-0103)
+            if !root.tray.no-ai && Ai.quotas.length > 0: HorizontalLayout {
                 spacing: 12px;
+                height: 16px;
+                visible: root.ai-state != 2;
                 Text { text: root.ai-rate; color: Theme.dim; font-size: Theme.font-caption; }
                 Text { text: root.ai-note; color: Theme.dim; font-size: Theme.font-caption; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
             }

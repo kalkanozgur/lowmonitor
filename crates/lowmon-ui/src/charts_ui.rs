@@ -96,10 +96,3 @@ pub(super) fn hover_text(kind: i32, frac: f32, offset: i64) -> String {
         _ => String::new(),
     }
 }
-
-pub(super) fn clear_graphs(ui: &MainWindow) {
-    HIST.with(|h| h.borrow_mut().0.clear());
-    CHARTS
-        .with_borrow_mut(|(slots, _)| slots[..LIVE_SLOTS].iter_mut().for_each(|s| s.lines.clear()));
-    render_range(ui, 0..LIVE_SLOTS);
-}

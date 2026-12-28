@@ -85,7 +85,7 @@ export component EventsPage inherits VerticalLayout {
         border-width: 1px;
         border-color: Theme.stroke;
         if Events.rows.length == 0: Text {
-            text: !root.connected ? Lang.t("Tray'e bağlı değil", "Not connected to tray")
+            text: !root.connected ? Lang.t("Bağlantı yok", "Not connected")
                 : Events.query != "" || Events.filter != 0 ? Lang.t("Eşleşen olay yok", "No matching events")
                 : Lang.t("Son 24 saatte olay yok", "No events in the last 24 hours");
             color: Theme.dim;

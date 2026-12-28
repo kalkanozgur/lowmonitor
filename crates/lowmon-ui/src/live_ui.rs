@@ -1,6 +1,10 @@
 //! Canlı sekmesi: metrik kartları, grafikler, AI satırları.
 use super::*;
 
+thread_local! {
+    static WAIT_TIMER: slint::Timer = slint::Timer::default();
+}
+
 /// AI bandı (ADR-0032); `None` = tray'de veri yok → band gizli.
 pub(super) fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
     let Some(a) = a else {
@@ -25,24 +29,72 @@ pub(super) fn show_ai(ui: &MainWindow, a: Option<&AiUsage>, now: i64) {
 }
 
 pub(super) fn show_metrics(ui: &MainWindow, m: &Metrics, offset: i64) {
+    let back = ui.get_lm_state() == 2;
     ui.set_lm_state(1);
+    let g = ui.global::<Live>();
+    g.set_waiting(false);
+    g.set_stale("".into());
     HQ.with(|h| h.borrow_mut().ram_total_mb = m.ram_total_mb);
     LAST_M.set((m.cores.len(), m.ram_total_mb));
-    if FILL_DUE.replace(false) {
-        live_fill();
-        // Servis son ≤ 60 örneği henüz diske yazmamıştır: kalan boşluk bir dakika sonra dolar
-        FILL_TIMER.with(|t| {
-            t.start(
-                slint::TimerMode::SingleShot,
-                std::time::Duration::from_secs(65),
-                live_fill,
-            )
-        });
+    if back {
+        // Servis yeniden açıldı: durduğu sıradaki sorgular boş dönmüştü
+        live_refill(ui, offset);
+        if ui.get_tab() == 1 {
+            hist_query(ui, offset);
+        }
     }
     graphs(ui, m, now_ms() / 1000);
     if ui.get_tab() == 0 {
         live_cards(ui, offset);
     }
+}
+
+/// Çizilecek örnek yoksa kayıt yanıtına kadar iskelet; bağlantı sorunu varken gösterilmez.
+pub(super) fn live_wait(ui: &MainWindow, offset: i64) {
+    if !ui.get_status().is_empty() || ui.get_lm_state() == 2 {
+        return;
+    }
+    let old = now_ms() / 1000 - history::WINDOW_S;
+    let empty = HIST.with_borrow(|(h, _)| h.iter().last().is_none_or(|s| s.ts_s < old));
+    let g = ui.global::<Live>();
+    g.set_waiting(ui.get_lm_state() == 0);
+    g.set_loading(empty);
+    wait_limit(&WAIT_TIMER, ui, move |ui| live_waited(ui, offset));
+}
+
+/// Beklenen veri gelmedi: iskelet biter, varsa eski grafik kalır.
+fn live_waited(ui: &MainWindow, offset: i64) {
+    let g = ui.global::<Live>();
+    if g.get_waiting() || g.get_loading() {
+        live_stale(ui, offset);
+    }
+}
+
+/// Grafiği kayıttan doldurur: bağlanınca, küçültmeden dönünce, servis yeniden açılınca.
+pub(super) fn live_refill(ui: &MainWindow, offset: i64) {
+    live_wait(ui, offset);
+    live_fill();
+    // Servis son ≤ 60 örneği henüz diske yazmamıştır: kalan boşluk bir dakika sonra dolar
+    FILL_TIMER.with(|t| {
+        t.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_secs(65),
+            live_fill,
+        )
+    });
+}
+
+/// Canlı veri kesildi: çizgiler soluk kalır, sağ uçta "şimdi" yerine son örneğin saati yazar.
+pub(super) fn live_stale(ui: &MainWindow, offset: i64) {
+    let at = HIST.with_borrow(|(h, _)| h.iter().last().map(|s| s.ts_s * 1000));
+    let text = at.map(|at| {
+        let time = &fmt_time(at, offset)[11..16];
+        format!("{} {time}", tr("son veri", "last data"))
+    });
+    let g = ui.global::<Live>();
+    g.set_loading(false);
+    g.set_waiting(false);
+    g.set_stale(text.unwrap_or_default().into());
 }
 
 /// Canlı'nın 5 dakikasını servis kaydından ister (tek sorgu, 1 s'lik kovalar).
@@ -62,8 +114,9 @@ fn live_fill() {
     }
 }
 
-/// Dolgu yanıtı tamam: sıcaklık / GPU tray'in dakikalık dosyasından eklenir; çizim sonraki metrikte (≤ 1 s).
-pub(super) fn live_filled() {
+/// Dolgu yanıtı tamam: sıcaklık / GPU tray'in dakikalık dosyasından eklenir, grafik hemen çizilir.
+pub(super) fn live_filled(ui: &MainWindow, offset: i64) {
+    ui.global::<Live>().set_loading(false);
     let mut v = HQ.with_borrow_mut(|h| std::mem::take(&mut h.fill));
     v.retain(|s| s.ts_s != 0);
     let (Some(a), Some(b)) = (v.first(), v.last()) else {
@@ -86,6 +139,23 @@ pub(super) fn live_filled() {
         }
     }
     HIST.with(|h| h.borrow_mut().0.merge(v));
+    if ui.get_lm_state() == 2 {
+        live_stale(ui, offset); // servis durmuş, kayıt yine de okundu
+    } else {
+        ui.global::<Live>().set_stale("".into());
+    }
+    if ui.get_tab() == 0 {
+        live_show(ui, offset);
+    }
+}
+
+/// Canlı'yı eldeki örneklerle çizer; veri kesikse sağ uç "şimdi" değil son örnektir.
+pub(super) fn live_show(ui: &MainWindow, offset: i64) {
+    let last = HIST.with_borrow(|(h, _)| h.iter().last().map(|s| s.ts_s));
+    let stale = !ui.global::<Live>().get_stale().is_empty();
+    live_lines(last.filter(|_| stale).unwrap_or(now_ms() / 1000));
+    live_cards(ui, offset);
+    render_range(ui, 0..LIVE_SLOTS);
 }
 
 /// İkinci adaptörün kullanımı; tray gibi ≈ 4 s'de bir sorgulanır (~2 ms), arada son değer kalır.
@@ -225,7 +295,11 @@ pub(super) fn live_cards(ui: &MainWindow, offset: i64) {
         Some(s) => [
             MetricData {
                 temp: c(s.cpu_c).into(),
-                l0: format!("{cores} {}", tr("çekirdek", "cores")).into(),
+                l0: match cores {
+                    0 => String::new(), // ilk örnek gelmedi
+                    n => format!("{n} {}", tr("çekirdek", "cores")),
+                }
+                .into(),
                 ..card("CPU", pct(s.cpu as f32 / 10_000.0))
             },
             MetricData {

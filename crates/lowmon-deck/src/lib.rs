@@ -2,7 +2,7 @@
 //! Tray'den bağımsız: `start(cfg) -> Running`; menü/ikon tray'in işi (`Hub::on_client`).
 //!
 //! Thread modeli (async yok, polling yok):
-//! - accept: loopback'te yeni bağlantı eskisinin yerine geçer; LAN'da ≤ 4 telefon, aynı IP eskisinin yerine (ADR-0036).
+//! - accept: loopback'te ≤ 4 pencere (ADR-0103); LAN'da ≤ 4 telefon, aynı IP eskisinin yerine (ADR-0036).
 //! - client: telefondan okur, komutları audio/media thread'lerine kanalla iletir.
 //! - audio / media (`win.rs`): COM/WinRT nesnelerinin sahibi, `recv`'de bloklu;
 //!   Windows olayları (volume callback, SMTC event) kanala mesaj bırakır.
@@ -29,6 +29,8 @@ pub mod tomlw;
 pub use lowdeck_proto::{AI_TEXT_MAX, AiUsage, AiWindow, EventItem, Sensors};
 mod lowmon;
 pub use lowmon::MINUTE_ABOVE_MS;
+#[cfg(windows)]
+pub use lowmon::ram_total_kb;
 #[cfg(windows)]
 mod power;
 #[cfg(windows)]

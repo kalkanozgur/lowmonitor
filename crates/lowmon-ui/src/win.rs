@@ -135,6 +135,19 @@ pub fn tray_reload(bits: usize) -> bool {
     }
 }
 
+/// Arka plan uygulaması (tray) açık mı.
+pub fn tray_running() -> bool {
+    // SAFETY: saf sorgu, sınıf adı sabit.
+    unsafe { FindWindowW(w!("LowMonitorTray"), None) }.is_ok()
+}
+
+/// Yanımızdaki `lowmon-tray.exe`'yi başlatır; çalışan kopya varsa yenisi kendiliğinden çıkar.
+pub fn start_tray() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe.with_file_name("lowmon-tray.exe")).spawn();
+    }
+}
+
 /// Nokta bağlı bir monitörde mi (fiziksel koordinat).
 pub fn on_screen(x: i32, y: i32) -> bool {
     use windows::Win32::Foundation::POINT;

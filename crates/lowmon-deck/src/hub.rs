@@ -104,6 +104,8 @@ pub const SLOT_LAN: usize = 0;
 pub const SLOT_LOCAL: usize = 1;
 /// LAN yuvasında aynı anda en çok bu kadar telefon (ADR-0036; `lowmon-net` `max_clients` ile aynı).
 pub(super) const MAX_PHONES: usize = 4;
+/// Loopback yuvasında aynı anda en çok bu kadar pencere (arayüz, yükseltilmiş ayar kopyası; ADR-0103).
+pub(super) const MAX_LOCAL: usize = 4;
 
 #[derive(Default)]
 pub(super) struct HubInner {
@@ -205,9 +207,9 @@ impl Hub {
         let names: Vec<&str> = g.phones().map(|c| c.name.as_str()).collect();
         *self.phones.lock().unwrap_or_else(|e| e.into_inner()) =
             (!names.is_empty()).then(|| names.join(", "));
-        drop(g); // ad kilit altında yazılır: eşzamanlı iki `changed` eskisini bırakmasın
         self.want.set(want);
         self.want_procs.set(want_procs);
+        drop(g); // hepsi kilit altında yazılır: eşzamanlı iki `changed` eskisini bırakmasın
         if let Some(f) = self.on_client.get() {
             f();
         }
@@ -316,6 +318,10 @@ impl Hub {
         alarms.extend(g.alarms.iter().filter(|a| local(a)).cloned());
         g.dismissed.retain(|d| alarms.contains(d));
         alarms.retain(|a| !g.dismissed.contains(a));
+        // Servis yokken 2 s'de bir boş liste gelir: değişmediyse gönderilmez
+        if g.alarms == alarms {
+            return;
+        }
         g.alarms = alarms.clone();
         if !g.send_to(&S2C::Alarms(alarms), |c| c.events) {
             drop(g);
@@ -429,8 +435,8 @@ impl Hub {
     }
 
     /// Welcome + tam durumu kilit altında yazar: arada push kaçmaz/araya girmez.
-    /// Kapatılan önceki istemci: loopback'te yuvadaki, LAN'da aynı IP'li (ADR-0036).
-    /// LAN dolu (`MAX_PHONES`) → `None`, bağlantı kapanır. Dönen id ile `reply`/`detach` yapılır.
+    /// LAN'da aynı IP'li önceki istemci kapatılır (ADR-0036); loopback'te pencereler yan yana durur (ADR-0103).
+    /// Yuva dolu → `None`, yeni bağlantı kapanır. Dönen id ile `reply`/`detach` yapılır.
     pub(super) fn attach(
         &self,
         slot: usize,
@@ -439,9 +445,15 @@ impl Hub {
         mut w: BufWriter<TcpStream>,
     ) -> Option<u64> {
         let mut g = self.lock();
-        let same = |c: &Client| c.slot == slot && (slot != SLOT_LAN || c.ip == ip);
-        if slot == SLOT_LAN && g.phones().filter(|c| !same(c)).count() >= MAX_PHONES {
-            log!("- LAN dolu ({MAX_PHONES} telefon): {ip:?} reddedildi");
+        let same = |c: &Client| slot == SLOT_LAN && c.slot == SLOT_LAN && c.ip == ip;
+        let max = if slot == SLOT_LAN {
+            MAX_PHONES
+        } else {
+            MAX_LOCAL
+        };
+        let others = g.clients.iter().filter(|c| c.slot == slot && !same(c));
+        if others.count() >= max {
+            log!("- yuva {slot} dolu ({max}): {ip:?} reddedildi");
             return None;
         }
         let hello = [
@@ -488,17 +500,25 @@ impl Hub {
         }
     }
 
-    /// Bağlı istemcileri düşürür (ayar yeniden yüklendi).
-    pub(super) fn kick(&self) {
+    /// Telefonları düşürür (ayar yeniden yüklendi). `local`: PC arayüzü de; ağ adresi değişince gerekmez,
+    /// yalnız anahtar değişince (ADR-0103).
+    pub(super) fn kick(&self, local: bool) {
         // Anahtar değişmiş olabilir: telefon beklemeden yeniden denesin
         let mut bad = self.bad_tokens.lock().unwrap_or_else(|e| e.into_inner());
         bad.clear();
         drop(bad);
-        let old = std::mem::take(&mut self.lock().clients);
-        for c in &old {
-            let _ = c.w.get_ref().shutdown(Shutdown::Both);
-        }
-        if !old.is_empty() {
+        let mut g = self.lock();
+        let n = g.clients.len();
+        g.clients.retain(|c| {
+            let keep = c.slot == SLOT_LOCAL && !local;
+            if !keep {
+                let _ = c.w.get_ref().shutdown(Shutdown::Both);
+            }
+            keep
+        });
+        let dropped = g.clients.len() != n;
+        drop(g);
+        if dropped {
             self.changed();
         }
     }

@@ -3,6 +3,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
+- Canlı ve Geçmiş'te grafik verisi gelene kadar iskelet görünür; veri kesilince ya da yeni aralık yüklenirken son grafik silinmez, soluk kalır (ADR-0103)
+- Arka plan uygulaması kapalıysa arayüzdeki uyarıda "Başlat" (ADR-0103)
 - AI balonu, turu bitmiş ama arka planda işi süren Claude oturumunu "Bitti · N arka planda" ve ilk işin açıklamasıyla gösterir (ADR-0101)
 - Ayrıntılı balonda süren alt ajanlar, 30 sn'yi aşan aracın süresi ve izin bekleyen aracın adı (ADR-0101)
 - Taskbar göstergesinin en solunda çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı gösterir (tümleşik `GPU`, ayrık `dG`; sıcaklık ayrığın, uyuyorsa `uyku`) (Ayarlar ▸ Taskbar göstergeleri, ADR-0097–0099). Bu ayarlar değiştirildikten sonra eski sürüme dönülürse taskbar ayarları varsayılana döner
@@ -24,6 +26,8 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Canlı sekmesinde tüm sağlayıcıların AI kota kartları (ADR-0093)
 
 ### Değişti
+- Bağlantı ve alarm uyarıları başlık satırında, zilin solunda: sayfa artık kaymaz (ADR-0103)
+- Arayüz kopukken 2 s'de bir denetler; arka plan uygulaması açılınca 30 s'ye kadar beklemez (ADR-0103)
 - Codex göstergesi en yeni kaydı satır zamanından seçer; süresi dolan pencere "—" yerine "↻"; kota değişmeden 6 dakikada solmaz (ADR-0101)
 - Açık aracı olan AI oturumu 10 dk yerine 60 dk sessizlikte düşer; araç hatası balonuna tık oturumu silmez (ADR-0101)
 - Taskbar'daki sistem göstergesine tık her zaman Canlı sekmesini açar (ADR-0100)
@@ -44,6 +48,10 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
 
 ### Düzeltildi
+- PC'nin ağ adresi değişince arayüzün bağlantısı kopmuyor, 5 dakikalık grafik silinmiyor (ADR-0103)
+- Yönetici olarak açılan servis ayarı penceresi normal pencerenin bağlantısını koparmıyor (ADR-0103)
+- Geçmiş sorgusu sırasında kopma "Yükleniyor…" yazısını asılı bırakmıyor; bağlantı gelince sorgu yinelenir
+- Bir pencere kapanırken açılan diğerinin canlı verisi durabiliyordu (abonelik yarışı)
 - Saat aylarca ileri kaçıp bir gün öyle kalınca geçmiş silinmiyor; yeni tarihe 7 günlük kayıttan sonra güvenilir (ADR-0102)
 - Bozulan kayıt dosyası kırpılmıyor, `.lwm.bad-N` olarak saklanıyor (ADR-0102)
 - Servis ayarı kaydı: disk doluyken eski ayar korunur, boş `config.toml` üzerine kaydedilmez (saklama süresi ve alarm kuralları kaybolmuyor)
