@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+
+## [1.8.0] - 2026-12-28
 ### Eklendi
 - Canlı ve Geçmiş'te grafik verisi gelene kadar iskelet görünür; veri kesilince ya da yeni aralık yüklenirken son grafik silinmez, soluk kalır (ADR-0103)
 - Arka plan uygulaması kapalıysa arayüzdeki uyarıda "Başlat" (ADR-0103)
@@ -46,8 +48,14 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Kurulum / güncellemeden sonraki ilk açılışta seçili sağlayıcıların hook'ları kendiliğinden kurulur; menüde sağlayıcı başına tek kutu (ADR-0080)
 - Uzun satır görünümü (`S %8 · 2s14dk`) menü ve Ayarlar'dan seçilebilir
 - Codex (ChatGPT uygulaması) etkinliği: menüden hook kurulumu, ChatGPT simgesi, çalışırken Claude ile aynı sarı yanıp sönme (ADR-0079)
+- Taskbar AI satırları kısaldı: `S %8 · 4s16dk` yerine `%8 · 4s` (ADR-0079)
+- Claude Code'un alt ajan / konsey olarak çalıştırdığı `agy` bitince yeşil "Bitti" balonu kalmaz; hata balonu kalır (ADR-0078)
+- Üstteki balon alttaki "çalışıyor" balonu küçülünce ya da kapanınca geri iner; imleç üstündeyken yerinde kalır (ADR-0078)
+- Antigravity kapalıyken kota boş görünmez: son okunan değer kalır, eskiyince soluklaşır ve "N dk önce" yazar; sıfırlanan pencere düşer. `agy` alt ajanı bitince (Antigravity hook'u kuruluysa) kota bir kez daha okunur (ADR-0077)
 
 ### Düzeltildi
+- Canlı'da kayıttan doldurulan sıcaklık ve GPU çizgisi testere dişi görünmüyor; ilk açılışta boş kalan son dakikanın sıcaklığı sonradan tamamlanıyor
+- Süreçler, imleç listenin üstündeyken açılınca CPU, GPU ve ağ sütunları boş kalmıyor: liste ilk değerler geldikten sonra sabitlenir
 - PC'nin ağ adresi değişince arayüzün bağlantısı kopmuyor, 5 dakikalık grafik silinmiyor (ADR-0103)
 - Yönetici olarak açılan servis ayarı penceresi normal pencerenin bağlantısını koparmıyor (ADR-0103)
 - Geçmiş sorgusu sırasında kopma "Yükleniyor…" yazısını asılı bırakmıyor; bağlantı gelince sorgu yinelenir
@@ -73,11 +81,6 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Codex (ChatGPT uygulaması) ücretsiz planında iki günlük kota penceresinden biri gösterilmiyordu; artık ilki `S`, ikincisi `W`
 - Büyük monitörde açık kalan arayüz penceresi küçük ekranda ekrandan büyük açılmıyor; sığmıyorsa varsayılan boyutta ortalanır
 - Hücre yerleşimi: hücreye tıklamak açar / kapatır, ızgaraya sürüklenen kapalı hücre açılır (kapalı hücreler gri kalıyordu; ADR-0092)
-### Değişti
-- Taskbar AI satırları kısaldı: `S %8 · 4s16dk` yerine `%8 · 4s` (ADR-0079)
-- Claude Code'un alt ajan / konsey olarak çalıştırdığı `agy` bitince yeşil "Bitti" balonu kalmaz; hata balonu kalır (ADR-0078)
-- Üstteki balon alttaki "çalışıyor" balonu küçülünce ya da kapanınca geri iner; imleç üstündeyken yerinde kalır (ADR-0078)
-- Antigravity kapalıyken kota boş görünmez: son okunan değer kalır, eskiyince soluklaşır ve "N dk önce" yazar; sıfırlanan pencere düşer. `agy` alt ajanı bitince (Antigravity hook'u kuruluysa) kota bir kez daha okunur (ADR-0077)
 
 ## [1.7.0] - 2026-12-23
 ### Eklendi

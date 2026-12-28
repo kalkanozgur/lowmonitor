@@ -6,7 +6,7 @@ English: [README.md](README.md)
 
 | Alan | Değer |
 |---|---|
-| Durum | Yayında: **v1.7.0** (2026-12-23), günlük kullanımda. Bu sayfa `main`'i anlatır; henüz sürüme girmeyenler [CHANGELOG](CHANGELOG.md) > Unreleased'da ve dev build'de |
+| Durum | Yayında: **v1.8.0** (2026-12-28), günlük kullanımda. Bu sayfa `main`'i anlatır; henüz sürüme girmeyenler [CHANGELOG](CHANGELOG.md) > Unreleased'da ve dev build'de |
 | Modüller | yazılım (Rust workspace) + Inno Setup kurucusu |
 | Başlangıç | 2026-11-14 |
 | Bütçe | CPU < %0,05 toplam, Private WS / Bytes < 3 MB (24 saat) |
@@ -27,6 +27,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 - Tepsi simgesine sol tık Süreçler'i açar (ya da arayüzü, AI panosunu, menüyü, hiçbirini: Ayarlar > Genel); taskbar'daki sistem göstergesine tık Canlı'yı açar
 - Tepsi simgesi ilk açılışta saatin yanında görünür (siz gizlemediyseniz), sağ tık menüsü koyu / açık temayı izler (belgelenmemiş Windows davranışı)
 - Tepsi simgesi: CPU (solda) ve RAM (sağda, ortadan yarık) için dörder bölme; beyaz, %60’tan sarı, %75’ten turuncu, %90’dan kesintisiz kırmızı blok; AI ajanı çalışırken ortada mor çizgi; servise ulaşılamazsa boş çerçeveler ve kırmızı çarpı
+- Bağlantı sorunu ve aktif alarm zilin yanında kısa uyarı olarak çıkar, sayfa kaymaz; tray kapalıysa "Başlat" onu açar. Canlı ve Geçmiş veri gelene kadar yer tutucu gösterir, veri kesilince son grafik soluk kalır
 - `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri; pencere boyutu, son sekme ve Geçmiş kartlarının sırası (kartı başlığından sürükleyin) hatırlanır
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar); Canlı kartına tık Geçmiş'te büyük açar
 - Sağ tık menüsü kısa ve düz: arayüzü aç, Süreçler, AI panosu, iki taskbar göstergesi, alarm susturma / kapatma, varsa güncelleme, Ayarlar, çıkış. Diğer tüm ayarlar Ayarlar sayfasında

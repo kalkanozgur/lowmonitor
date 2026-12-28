@@ -57,11 +57,25 @@ impl History {
         self.len = 0;
     }
 
-    /// Kayıttan gelen eski örnekleri araya koyar; aynı saniyede canlı örnek varsa o kalır.
+    /// Kayıttan gelen eski örneklerle boşlukları doldurur; eldeki örnek kalır, yalnız eksik sensörü tamamlanır.
+    /// Eldekilerin arasına (`GAP_S`'ten yakın) örnek girmez: kayıttaki sıcaklık / GPU dakikalık ortalamadır,
+    /// 2 s'de bir gelen canlı değerlerle sırayla dizilince çizgi testere dişi oluyordu.
     pub fn merge(&mut self, old: impl IntoIterator<Item = Sample>) {
-        let mut m: std::collections::BTreeMap<u64, Sample> =
-            old.into_iter().map(|s| (s.ts_s, s)).collect();
-        m.extend(self.iter().map(|s| (s.ts_s, *s)));
+        let have: std::collections::BTreeMap<u64, Sample> =
+            self.iter().map(|s| (s.ts_s, *s)).collect();
+        let mut m = have.clone();
+        for o in old {
+            let near = o.ts_s.saturating_sub(GAP_S - 1)..o.ts_s + GAP_S;
+            if let Some(s) = m.get_mut(&o.ts_s) {
+                s.cpu_c = s.cpu_c.or(o.cpu_c);
+                s.gpu_pct = s.gpu_pct.or(o.gpu_pct);
+                s.gpu_c = s.gpu_c.or(o.gpu_c);
+                s.gpu2_pct = s.gpu2_pct.or(o.gpu2_pct);
+                s.disk_c = s.disk_c.or(o.disk_c);
+            } else if have.range(near).next().is_none() {
+                m.insert(o.ts_s, o);
+            }
+        }
         self.clear();
         m.into_values().for_each(|s| self.push(s));
     }
@@ -176,11 +190,36 @@ mod tests {
         h.push(s(1001, 7));
         h.merge((700..1001).map(|t| s(t, 1)));
         let v: Vec<(u64, u16)> = h.iter().map(|s| (s.ts_s, s.cpu)).collect();
-        assert_eq!(v.len(), 300); // en yeni 300
-        assert_eq!((v[0], v[297]), ((702, 1), (999, 1)));
-        assert_eq!((v[298], v[299]), ((1000, 7), (1001, 7)));
+        assert_eq!(v.len(), 298); // canlı örneğin 4 s yakınına konmaz
+        assert_eq!((v[0], v[295]), ((700, 1), (995, 1)));
+        assert_eq!((v[296], v[297]), ((1000, 7), (1001, 7)));
         h.push(s(1002, 9));
         assert_eq!(h.iter().last().map(|s| s.ts_s), Some(1002));
+    }
+
+    /// Canlı örnekler 2 s'de bir: dakikalık ortalama araya girmez, boşluk çizgi kopmadan dolar.
+    #[test]
+    fn merge_does_not_interleave_averages() {
+        let t = |ts_s, c| Sample {
+            cpu_c: c,
+            ..s(ts_s, 0)
+        };
+        let mut h = History::default();
+        for ts in (1000..1020).step_by(2).chain((1080..1100).step_by(2)) {
+            h.push(t(ts, Some(90)));
+        }
+        h.push(t(1100, None)); // sensör okuması henüz yoktu
+        h.merge((1000..=1100).map(|ts| t(ts, Some(70))));
+        let live = |v: &Sample| v.ts_s < 1020 || (1080..1100).contains(&v.ts_s);
+        assert!(h.iter().filter(|v| live(v)).all(|v| v.cpu_c == Some(90)));
+        assert_eq!(h.iter().last().and_then(|v| v.cpu_c), Some(70));
+        let mut out = Vec::new();
+        h.points(1100, |v| v.cpu_c.map(f32::from), &mut out);
+        assert!(out.iter().all(Option::is_some), "çizgi koptu");
+        // İkinci doldurma hiçbir şeyi değiştirmez
+        let n = h.iter().count();
+        h.merge((1000..=1100).map(|ts| t(ts, Some(70))));
+        assert_eq!(h.iter().count(), n);
     }
 
     #[test]

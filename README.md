@@ -6,7 +6,7 @@ Türkçe: [README.tr.md](README.tr.md)
 
 | Field | Value |
 |---|---|
-| Status | Released: **v1.7.0** (2026-12-23), in daily use. This page describes `main`; what is not in a release yet is under Unreleased in the [CHANGELOG](CHANGELOG.md) and in the dev build |
+| Status | Released: **v1.8.0** (2026-12-28), in daily use. This page describes `main`; what is not in a release yet is under Unreleased in the [CHANGELOG](CHANGELOG.md) and in the dev build |
 | Modules | software (Rust workspace) + Inno Setup installer |
 | Started | 2026-11-14 |
 | Budget | CPU < 0.05 % total, Private WS / Bytes < 3 MB (24 h) |
@@ -27,6 +27,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 - A left click on the tray icon opens Processes (or the window, the AI dashboard, the menu, or nothing: Settings > General); a click on the taskbar system meter opens Live
 - The tray icon is shown next to the clock on first run (unless you hid it) and its context menu follows the dark / light theme (undocumented Windows behaviour)
 - Tray icon: four cells each for CPU (left) and RAM (right, split down the middle); white, yellow from 60%, orange from 75%, one solid red block from 90%; violet centre line while an AI agent works; hollow frames with a red cross when the service is unreachable
+- Connection problems and active alarms show as short notices next to the bell, without moving the page; if the tray is closed, "Start" opens it. Live and History show placeholders until their data arrives, and keep the last graph dimmed when it stops
 - `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size, last tab and the order of the History cards (drag a card by its title) are remembered
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures); click a Live card to open it large in History
 - The right-click menu is short and flat: open window, Processes, AI dashboard, the two taskbar meters, mute / dismiss alarms, update when there is one, Settings, exit. Every other setting is on the Settings page

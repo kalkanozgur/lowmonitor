@@ -1,10 +1,10 @@
 # HANDOFF — LowMonitor
-**Güncelleme:** 2026-12-28 · **Güncelleyen:** Claude Code (claude-opus-5-6) · **Kaynak:** `main` (`4260196`) + PR #190 (ADR-0103), son sürüm v1.7.0
+**Güncelleme:** 2026-12-28 · **Güncelleyen:** Claude Code (claude-opus-5-6) · **Kaynak:** `main`, son sürüm v1.8.0
 > En çok 60 satır, üzerine yazılır. Geçmiş ve uzun ayrıntılar `docs/devlog/`'da.
 
 ## Durum
-- `main`, v1.7.0'dan ~40 commit ileride (`CHANGELOG.md` > Unreleased, ADR-0077–0103); sürüm çıkarılmadı, sıradaki v1.8.0 (onay ve tag kullanıcıda). Her merge `dev` ön sürümünü yeniler.
-- Kurulu: `dev` derlemesi (`4260196`, 2026-12-28 00:33). ADR-0103 henüz kurulu değil: ayrı portta deneme sunucusuyla denendi (devlog 2026-12-28).
+- v1.8.0 hazırlandı (ADR-0077–0103, `CHANGELOG.md`): PR birleşince main'den elle release (ADR-0062). Her merge `dev` ön sürümünü yeniler.
+- Kurulu: `dev` derlemesi (`dee960c`, 2026-12-28). ADR-0103 kurulu sürümde denendi: iskelet, tray kapanınca uyarı, "Başlat", 1 s'den kısa sürede yeniden bağlanma.
 - 24 saatlik soak bitti (`docs/olcumler/soak/dev-2026-12-25-sayac/report.md`): araya derlemeler girdiği için sürüm kanıtı sayılmaz.
 - ADR-0101 kurulu sürümde denendi: tam ekranda gizleme (test penceresi, iki monitör), arka plan satırı (gerçek `Stop` hook'u), Codex bloğu.
 - ADR-0102 kurulu: üzerine kurulum klasör denetiminden geçti, 31 günlük geçmiş duruyor. Saat, bozuk dosya ve dolu disk yolları yalnız testte. Durma kodu düzeltmesi (#189) gerçek kapanışta doğrulandı.
@@ -27,13 +27,13 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] ADR-0103'ü kurulu sürümde dene: tray'i kapat (uyarı + "Başlat"), Wi-Fi değiştir (grafik silinmemeli), yönetici servis penceresi açıkken normal pencere
+- [ ] ADR-0103 kalanlar: Wi-Fi değiştir (grafik silinmemeli), yönetici servis penceresi açıkken normal pencere
+- [ ] Tray kapanırken bitmemiş dakikanın sıcaklığı yazılmıyor: grafikte 1 dakikalık boşluk kalıyor
 - [ ] ADR-0101 kalanlar: gerçek tam ekran video / F11 / oyun; gizli balonken AI bloğuna tık; `↻`, araç süresi, alt ajan satırı, izin bekleyen araç
 - [ ] Tam ekran pencerede göstergeye tıkla (#183: küçülmemeli); boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
-- [ ] Elle dene: AI açılışı ve iskelet, Geçmiş'te başlıktan sürükle, Canlı kota kartları
-- [ ] Elle dene: Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
-- [ ] Gece değişikliklerini elle dene: sağ tık menüsü, sol tık ayarı, simgeler (başlık, görev çubuğu, kısayol), Süreçler sütunları ve toplamları, "Dosya konumunu aç", Geçmiş'te iki GPU
+- [ ] Elle dene: Geçmiş'te başlıktan sürükle; Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
+- [ ] Elle dene: tepsi sağ tık menüsü, sol tık ayarı, "Dosya konumunu aç"
 - [ ] ADR-0077, 0079, 0080, 0081, 0085'in kalan yerlerini dene; `lowmon-net` `one_sample` boru okumasında zaman aşımı yok (`docs/referans/2026-12-22-kod-incelemesi.md` madde C; B, D, E kodda çözülmüş)
 - [ ] Servis: gece 03:00 bakımının sonucu, dakikalık özet boyutu, `run` modunda Ctrl+C, EcoQoS ve `opt-level` karşılaştırması
 - [ ] Süreçler: UAC ile sonlandırmayı SYSTEM sürecinde dene
@@ -44,9 +44,9 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema, GitHub'dan güncelleme
 
 ## Sıradaki 3 adım
-1. ADR-0103'ü içeren `dev` derlemesini kur ve ekranda dene; boşta tray CPU ölçümü
-2. Kalan elle denemeler, sonra onayla v1.8.0 (CHANGELOG başlığı + Run workflow, iki işli akışı izle: ADR-0102), kur
-3. Kurulumdan sonra ilk iş: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür)
+1. v1.8.0'ı main'den yayınla, iki işli akışı izle (ADR-0102), dosyayı SHA-256 ile doğrula, kur
+2. İlk iş 24 saatlik soak: `pwsh -File scripts\soak.ps1 -Install -Name v1.8.0` (bellek ve CPU burada ölçülür; sürerken bu PC'de derleme yok)
+3. Kalan elle denemeler (Yapılacaklar)
 
 ## Dokunma
 - `docs/spesifikasyon.md` tek doğruluk kaynağı: sapma önce ADR. Kabul edilmiş ADR'nin karar metni değişmez

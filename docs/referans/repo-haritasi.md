@@ -1,5 +1,5 @@
 # Repo haritası
-**Güncelleme:** 2026-12-26 (`main`, v1.7.0 sonrası). Ne nerede, kim kiminle konuşuyor, neyi değiştirmek için nereye bakılır.
+**Güncelleme:** 2026-12-28 (v1.8.0). Ne nerede, kim kiminle konuşuyor, neyi değiştirmek için nereye bakılır.
 Davranışın kaynağı [spesifikasyon.md](../spesifikasyon.md), gerekçelerin kaynağı `docs/kararlar/`. Satır numarası bilerek yok (çabuk eskir): işlev adını aratın.
 
 ## 1. Bir bakışta
@@ -33,15 +33,15 @@ flowchart TB
 |---|---|---|---|
 | `lowmon-proto` | kitaplık | 0,3 bin | — |
 | `lowmon-core` | kitaplık | 2,1 bin | proto |
-| `lowmon-sensors` | kitaplık | 1,8 bin | core |
+| `lowmon-sensors` | kitaplık | 1,7 bin | core |
 | `lowmon-taskbar` | kitaplık | 2,9 bin | — |
-| `lowmon-ai` | kitaplık | 8,2 bin | core |
-| `lowmon-deck` | kitaplık | 4,4 bin | proto, core, ai, sensors |
-| `lowmon-svc` | exe (servis) | 5,8 bin | core |
+| `lowmon-ai` | kitaplık | 8,4 bin | core |
+| `lowmon-deck` | kitaplık | 4,5 bin | proto, core, ai, sensors |
+| `lowmon-svc` | exe (servis) | 5,9 bin | core |
 | `lowmon-tray` | exe | 6,7 bin | core, deck, ai, taskbar, sensors |
-| `lowmon-ui` | exe | 9,9 bin | core, deck, ai, taskbar, sensors |
+| `lowmon-ui` | exe | 10,5 bin | core, deck, ai, taskbar, sensors |
 | `lowmon-net` | exe | 1,5 bin | proto, core |
-| `tools/lowmon-hook` | exe | 1,3 bin | — |
+| `tools/lowmon-hook` | exe | 1,4 bin | — |
 | `tools/lowmon-launch` | exe (`LowMonitor.exe`) | 0,2 bin | — |
 | `tools/lwm-dump` | exe | 0,2 bin | core |
 
@@ -51,7 +51,7 @@ Satırlar testleri de sayar. Dış repolar (sürümü sabit): `lowdeck` (`lowdec
 | Kanal | Sunucu → istemci | Kod |
 |---|---|---|
 | Pipe `\\.\pipe\LowMonitor` (≤ 8 bağlantı; `u32` uzunluk + postcard) | svc → tray, deck, net, ui, lwm-dump | tipler `lowmon-proto/src/proto.rs`, sunucu `lowmon-svc/src/pipe.rs`. `Export` ve `Control` yalnız yönetici |
-| TCP 47810 (loopback, açıksa LAN), token | tray içindeki deck → ui, telefon | `lowmon-deck/src/server.rs`, `hub.rs`; mesaj tipleri dış `lowdeck-proto` |
+| TCP 47810 (loopback, açıksa LAN), token | tray içindeki deck → ui (≤ 4 pencere), telefon (≤ 4) | `lowmon-deck/src/server.rs`, `hub.rs`; mesaj tipleri dış `lowdeck-proto` |
 | UDP 47811 | deck → telefon (keşif, yalnız LAN açıkken) | `lowmon-deck/src/server.rs` |
 | HTTP / WebSocket 47800, token | net → LAN istemcisi (`/v1/pair`, `/v1/info`, `/v1/live`) | `lowmon-net/src/server.rs`, `http.rs`, `auth.rs` |
 | `WM_COPYDATA` → `LowMonitorTray` penceresi | hook → tray | `tools/lowmon-hook/src/main.rs`, `lowmon-tray/src/ai.rs` |
@@ -133,7 +133,7 @@ Tray içinde çalışır. `server.rs` dinleyici + oturum; `hub.rs` son durum + a
 | AI | `pages/ai.slint` | `aitab.rs` |
 | Ayarlar | `pages/settings.slint` | `settings_ui.rs`, `settings.rs` |
 | Olaylar (zil) | `pages/events.slint` | `events_ui.rs`, `events.rs` |
-| Ortak | `components/` | `main.rs` (bağlantı, kısayol), `win.rs` (tek örnek, servis), `chart.rs` + `charts_ui.rs`, `uistate.rs` |
+| Ortak | `components/` | `main.rs` (bağlantı, kopunca 2 s'lik denetim, kısayol), `win.rs` (tek örnek, servis), `chart.rs` + `charts_ui.rs`, `uistate.rs` |
 
 ### lowmon-net ve araçlar
 - `lowmon-net`: tek `WSAPoll` döngüsü (`server.rs` `serve`) + pipe iş parçacığı; istemci yokken pipe kapalı. `live.rs` JSON şeması.
