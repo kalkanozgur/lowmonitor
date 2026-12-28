@@ -23,6 +23,8 @@ pub(super) struct ProcUi {
     /// Yükseltilmiş kopya bekleniyor.
     busy: bool,
     pub(super) open: bool,
+    /// Sekme açılalı yapılan tarama.
+    pub(super) scans: u8,
     status: String,
     timer: slint::Timer,
     /// Açık gruplar (ad).
@@ -111,6 +113,7 @@ impl Default for ProcUi {
             ending: None,
             busy: false,
             open: false,
+            scans: 0,
             status: String::new(),
             timer: slint::Timer::default(),
             expanded: Default::default(),
@@ -302,6 +305,7 @@ pub(super) fn procs_sync(ui: &MainWindow) {
             let mut p = p.borrow_mut();
             p.timer.stop();
             p.tracker.reset();
+            p.scans = 0;
             p.gpu_worker = None;
             p.gpu = None;
             p.day_worker = None;
@@ -409,10 +413,15 @@ fn gpu_exchange(p: &mut ProcUi) {
     }
 }
 
+/// Sekme açılınca CPU, GPU ve ağ sütunlarının dolması için gereken tarama (≈ 4 s).
+const FIRST_SCANS: u8 = 3;
+
 pub(super) fn procs_refresh(ui: &MainWindow) {
     // Fare liste üzerindeyken ya da onay beklerken liste dondurulur: seçilecek satır kaymasın.
     // Tarama da atlanır; sonraki taramada CPU deltası daha uzun aralıktan hesaplanır (doğru).
-    if ui.global::<Procs>().get_hover() || PROCS.with(|p| p.borrow().ending.is_some()) {
+    // İlk taramalarda donmaz: CPU iki tarama ister, imleç listedeyken açılan sekme boş sütunlarla kalıyordu.
+    let hover = ui.global::<Procs>().get_hover();
+    if PROCS.with_borrow(|p| p.ending.is_some() || hover && p.scans >= FIRST_SCANS) {
         // Üst şerit donmaz
         PROCS.with_borrow_mut(gpu_exchange);
         procs_totals(ui);
@@ -421,6 +430,7 @@ pub(super) fn procs_refresh(ui: &MainWindow) {
     let ncpu = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     PROCS.with(|p| {
         let mut p = p.borrow_mut();
+        p.scans = p.scans.saturating_add(1);
         let raw = scan(&mut p.buf);
         let sort = p.sort;
         p.rows = p.tracker.update(now_ms(), ncpu, raw, sort);

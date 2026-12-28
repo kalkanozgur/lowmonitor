@@ -1,8 +1,8 @@
 # LowMonitor — Proje Spesifikasyonu
 
 > Windows için çok düşük tüketimli kaynak izleme, loglama ve müdahale aracı.
-> Dil: **Rust** · Hedef: `x86_64-pc-windows-msvc` · Durum: v1.7.0 yayında, geliştirme aktif
-> Tarih: 2026-12-23 (ilk tasarım: 2026-11-14) · Sahip: Ahmet Özgür Kalkan
+> Dil: **Rust** · Hedef: `x86_64-pc-windows-msvc` · Durum: v1.8.0 yayında, geliştirme aktif
+> Tarih: 2026-12-28 (ilk tasarım: 2026-11-14) · Sahip: Ahmet Özgür Kalkan
 
 ---
 
@@ -27,7 +27,7 @@
 | `lowmon-net` | ~20 µs/s (istemci varken) | 1.5–2.5 MB | İsteğe bağlı, sürekli |
 | `lowmon-ui` (ADR-0031, ADR-0054) | ~2,3 ms/s Canlı, ~0,4 ms/s Ayarlar (ölçüm `2026-12-13_lowmon-ui-yeniden-yapim`) | ~7 MB private yeni açılmış, ~12 MB uzun süre açık (v1.4.5); yön hedefi ~5 MB | Sadece açıkken |
 
-> **Ölçüm notu (v1.4.5, 2026-12-13):** `docs/olcumler/2026-12-13_v1.4.5-sistem-yuku.md` kaydında toplam yük 12 ms/s (%0,075) ve ~28 MB ölçüldü. Tray yükü sonra ADR-0072 ve ADR-0075 ile düştü; v1.7.0 için ayrı ölçüm dosyası henüz yok.
+> **Ölçüm notu (v1.4.5, 2026-12-13):** `docs/olcumler/2026-12-13_v1.4.5-sistem-yuku.md` kaydında toplam yük 12 ms/s (%0,075) ve ~28 MB ölçüldü. Tray yükü sonra ADR-0072 ve ADR-0075 ile düştü; v1.7.0 ve sonrası için ayrı ölçüm dosyası henüz yok; v1.8.0 soak'ı kurulumdan sonra başlar.
 
 - **svc CPU (tasarım tahmini ~0,4 ms/s; ölçülenle fark açık):** okuma ~50 µs + kodlama ~10 µs + Top-N ortalaması ~400 µs/s (maliyetin ~%85'i). Şifreleme ~1 µs/dk.
 - **svc RAM:** runtime + exe ~1 MB, `SystemProcessInformation` buffer'ı 0.5–1 MB, diğer < 100 KB.
@@ -328,7 +328,7 @@ clear    = { below = 85.0, for_s = 30 }
 > **ADR-0084:** menü sırası Canlı, Geçmiş, Süreçler, AI (altta Ayarlar); Olaylar sağ üstteki zilde. AI sayfası alt sekmesiz tek panodur (sağlayıcı ve aralık süzgeci, `lowmon-ai::ledger`). Aşağıdaki numaralar menü sırası değildir.
 
 **Ekranlar.** Menünün altında bağlantı noktası (yeşil / sorunda turuncu / ilk bağlantı sürerken gri). Uyarılar başlık satırında, zilin solunda; sayfayı kaydırmaz, uzun metin kısalır (ADR-0103): bağlantı sorunu (arka plan uygulaması kapalıysa "Başlat") ve aktif alarm (Olaylar hariç tüm sekmelerde; tıklayınca Olaylar, ✕ aktif alarmları listeden kaldırır, ADR-0056). Bağlantı kopukken arayüz 2 s'de bir denetler; arka plan uygulaması açılınca ya da port / anahtar değişince hemen yeniden bağlanır.
-1. **Canlı:** CPU toplam (+ çekirdek sayısı) + CPU °C, GPU % + °C, RAM (kullanılan / toplam), disk (+ en sıcak disk °C), ağ (son 5 dk). 5 kart: CPU / GPU / bellek / disk / ağ; sıcaklık ilgili kartta (değer + çizgi), ayrı sıcaklık kartı yok; ortak imleç tüm kartlarda o anın kutucuğunu (değer + sıcaklık) gösterir. Arayüz açılınca ve küçültmeden dönünce son 5 dk servis kaydından doldurulur (tek sorgu; diske henüz yazılmamış ≤ 60 örnek için 65 s sonra bir kez daha); o sırada kartlarda iskelet durur, veri kesilirse son grafik soluk kalır ve son örneğin saati yazar (ADR-0103); karta tık Geçmiş'te aynı metriği büyük açar. Sıcaklık/GPU tray sensörlerinden deck `TOPIC_SENSORS` ile (ADR-0033 Faz 4a). — ilk teslimat. Üstte AI kota kartları (AI sekmesindekiler; tıklayınca AI sekmesi), altında tüketim hızı ve okuma notu (ADR-0093; kota kartı varken yeri hep ayrılır, veri yoksa boş kalır, ADR-0103).
+1. **Canlı:** CPU toplam (+ çekirdek sayısı) + CPU °C, GPU % + °C, RAM (kullanılan / toplam), disk (+ en sıcak disk °C), ağ (son 5 dk). 5 kart: CPU / GPU / bellek / disk / ağ; sıcaklık ilgili kartta (değer + çizgi), ayrı sıcaklık kartı yok; ortak imleç tüm kartlarda o anın kutucuğunu (değer + sıcaklık) gösterir. Arayüz açılınca ve küçültmeden dönünce son 5 dk servis kaydından doldurulur (tek sorgu; diske henüz yazılmamış ≤ 60 örnek için 65 s sonra bir kez daha; kayıttaki sıcaklık / GPU dakikalık ortalama olduğundan yalnız boşluğa konur); o sırada kartlarda iskelet durur, veri kesilirse son grafik soluk kalır ve son örneğin saati yazar (ADR-0103); karta tık Geçmiş'te aynı metriği büyük açar. Sıcaklık/GPU tray sensörlerinden deck `TOPIC_SENSORS` ile (ADR-0033 Faz 4a). — ilk teslimat. Üstte AI kota kartları (AI sekmesindekiler; tıklayınca AI sekmesi), altında tüketim hızı ve okuma notu (ADR-0093; kota kartı varken yeri hep ayrılır, veri yoksa boş kalır, ADR-0103).
 2. **Olaylar:** `CH_EVENT` canlı + `QueryRange` `RangeItem::Event` geçmişi (son 24 sa); aktif alarm kartları, filtre + arama; her olayın altında okunur açıklama (sistem olayları adına göre, alarm metrik önekine göre).
 3. **Geçmiş:** zaman aralığı → `QueryRange`, otomatik çözünürlük (aralık > 6 saat → 1 dk; nokta aralığı 1 dk'nın altına inmez), en geniş 30 gün; aralık çipleri, kaydırma, tekerlekle yakınlaştırma, kartlarda ortak imleç (kutucuk: zaman, değerler, sıcaklık), karta tık = büyüt, başlıktan sürükle = sırala (ADR-0093). Sorgu sürerken önceki grafik soluk ve kendi ekseniyle kalır, ilk açılışta iskelet görünür (ADR-0103). CPU °C, GPU % + °C, disk en yüksek °C tray'in dakikalık dosyasından (`%LOCALAPPDATA%\LowMonitor\sensors.bin`, 7 g halka, ort + max; ADR-0035).
 4. **Süreçler:** `lowmon-ui` süreçleri kendisi tarar (2 s, yalnız sekme açıkken; Top-N kullanılmaz); ada göre gruplu tablo, satırda bilgi (ayrıntı paneli: yol, komut satırı) ve sonlandır düğmeleri, grup başlığında hepsini sonlandır (§10, ADR-0030, ADR-0057).
@@ -472,11 +472,6 @@ Tam kurulum/güncelleme `scripts\install.ps1` (yönetici, repo kökünden, relea
 | ADR-059/060 | Çoklu Claude hesabı (ayrı blok + rozet), çift profil ve kalıcı bitti balonu | Eş zamanlı hesap izleme |
 | ADR-061 | AMD Zen için PawnIO CPU °C (`Global\LowMonitorCpuTemp`) | HWiNFO'suz Tctl okuma (izin şimdilik elle) |
 | ADR-064/065 | Antigravity yerel `127.0.0.1` RPC + `agy usage` yedek kotası | Dış ağsız Gemini havuz takibi |
-| ADR-081 | OpenCode geçici etkinlik simgesi (eklenti) | Alt ajan çağrısı görünsün, boşken yer kaplamasın |
-| ADR-080 | Hook'lar kendiliğinden kurulur; uzun satır ayarı | Kurulum sonrası elle adım kalmasın |
-| ADR-079 | Codex etkinliği + ChatGPT simgesi; taskbar satırı etiketsiz, tek birimli sayım | Bar kısalsın |
-| ADR-078 | Alt ajan `agy` bitişinde balon yok; dikkat balonu alttakini izler | Kapatılacak balon birikmesin |
-| ADR-077 | Antigravity kotasında son değer; `Stop` hook'u sonrası tek sorgu | `agy` kapalıyken de kota görünsün |
 | ADR-066 | Antigravity simgesi (`antigravity.a8`), 4-renk dalga, hook + `PreToolUse` `decision` | Claude ile aynı 4 çizim/s bütçesinde etkinlik |
 | ADR-067 | Ayrıntılı AI balonu (`plan`, `step`, `last`, `bubble_verbose`) | Thinking sırasında plan adımı ve son araç görünümü |
 | ADR-068 | Etkileşimli AI balonu (alt ajanlar, oturum paneli, dönen nokta) | Faz 0–1 `main`'de (veri ve ayar); balonda görünüm Faz 2–3 ile |
@@ -488,6 +483,25 @@ Tam kurulum/güncelleme `scripts\install.ps1` (yönetici, repo kökünden, relea
 | ADR-074 | Claude hook'u kabuksuz; `Interrupt`; ek girişler; kaldırınca temizlik | Araç çağrısı başına ~70 ms CPU |
 | ADR-075 | Ağ değişince tray donmaz; boşta animasyon durur; izin / soru yalnız isteyenle kapanır | Günlükte 35 adres değişiminin 18'inde dinleyici geri gelmemiş |
 | ADR-076 | Tanılama raporu Cloudflare Worker üzerinden gizli depoya | GitHub hesabı olmayan da raporu iletebilsin |
+| ADR-077 | Antigravity kotasında son değer; `Stop` hook'u sonrası tek sorgu | `agy` kapalıyken de kota görünsün |
+| ADR-078 | Alt ajan `agy` bitişinde balon yok; dikkat balonu alttakini izler | Kapatılacak balon birikmesin |
+| ADR-079 | Codex etkinliği + ChatGPT simgesi; taskbar satırı etiketsiz, tek birimli sayım | Bar kısalsın |
+| ADR-080 | Hook'lar kendiliğinden kurulur; uzun satır ayarı | Kurulum sonrası elle adım kalmasın |
+| ADR-081 | OpenCode geçici etkinlik simgesi (eklenti) | Alt ajan çağrısı görünsün, boşken yer kaplamasın |
+| ADR-082 | AI simgesinin üstünde oturum sayaçları (süren, bekleyen, biten) | Kaç oturumun ne durumda olduğu bir bakışta |
+| ADR-083/092 | Hücreler sürükle-bırakla sıralanır, tıkla açılır / kapanır | Izgara kullanıcıya göre |
+| ADR-084 | Tek AI panosu, sağlayıcılar arası token defteri | Dört sağlayıcı yan yana |
+| ADR-085 | Disk kullanımı hücresi, sıcaklığın yerini alır | Disk darboğazı sıcaklıktan daha çok iş görür |
+| ADR-086/090 | Tepsi simgesi dörder bölme, saatin yanında; menü temayı izler | Küçük boyutta okunsun |
+| ADR-087/088/100 | Sol tık Süreçler, göstergeye tık Canlı; menüde alt menü yok | Sık işler tek tıkta, ayarlar arayüzde |
+| ADR-089/094/095 | Süreç başına G/Ç, GPU, 24 sa ağ ve anlık ağ hızı; geçmişte iki GPU | Yükü yapan süreç görünsün |
+| ADR-091 | Uyuyan ayrık GPU sorgulanmaz | Sorgu kartı uyandırıyordu (açık %38 → %0,7) |
+| ADR-093 | AI sekmesi önbellekli açılır, kart sırası, Canlı'da kota kartları | Açılış ~3,5–7 s → ~0,15 s |
+| ADR-096 | Taskbar CPU'su son 3 örneğin ortalaması | Tek saniyelik sıçrama "%100" yazmasın |
+| ADR-097/098/099 | Beş tonlu gösterge, çekirdek çubukları, GPU sütunu çalışan kartı izler; akıllı yuva denendi, kalktı | Boşta sakin, yükte belirgin |
+| ADR-101 | Balonda arka plan işi, tam ekranda gizleme, Codex sayacı satır zamanından | "Bitti" derken iş sürebiliyordu |
+| ADR-102 | Saklama boşluktan önceki güne göre, bozuk segment karantinaya, klasör sahibi denetimi | Geçmiş ve ayar kaybolmasın |
+| ADR-103 | Yükleme iskeleti, başlıkta uyarı, loopback'te 4 pencere | Sayfa kaymasın, arayüz sebepsiz kopmasın |
 
 ---
 

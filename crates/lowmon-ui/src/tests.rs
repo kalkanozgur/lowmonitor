@@ -530,6 +530,26 @@ fn missing_section_is_passive() {
     h.draw("ai-missing");
 }
 
+/// İmleç listedeyken açılan sekme önce dolar, sonra donar (CPU iki tarama ister).
+#[cfg(windows)]
+#[test]
+fn process_list_fills_before_it_freezes() {
+    let (_h, ui) = Headless::new();
+    ui.global::<Procs>().set_hover(true);
+    ui.set_tab(2);
+    ui.invoke_tab_changed(2);
+    let scans = || {
+        procs_refresh(&ui);
+        PROCS.with_borrow(|p| p.scans)
+    };
+    assert_eq!([scans(), scans(), scans()], [2, 3, 3]);
+    ui.global::<Procs>().set_hover(false);
+    assert_eq!(scans(), 4);
+    ui.set_tab(4);
+    ui.invoke_tab_changed(4);
+    assert_eq!(PROCS.with_borrow(|p| p.scans), 0);
+}
+
 /// Grup başlığındaki düğme fare üstündeyken kaybolmaz; iki tık gruptaki tüm süreçleri kapatır.
 #[cfg(windows)]
 #[test]
