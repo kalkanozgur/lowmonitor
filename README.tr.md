@@ -95,7 +95,7 @@ lowmonitor/
 ├─ installer/              # Inno Setup betiği (lowmonitor.iss)
 ├─ infra/diag-worker/      # tanılama raporlarını alan sunucu (Cloudflare Worker)
 ├─ assets/                 # uygulama simgesi
-├─ scripts/                # install.ps1 (geliştirici kurulumu), soak.ps1, make-icon.ps1, widget-sync
+├─ scripts/                # install.ps1 (geliştirici kurulumu), soak.ps1, make-icon.ps1
 ├─ .githooks/pre-push      # lokal kalite kapısı
 ├─ .github/workflows/      # ci ve dev (her PR), release, audit (haftalık)
 └─ docs/

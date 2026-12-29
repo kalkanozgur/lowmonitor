@@ -142,7 +142,7 @@ Tray içinde çalışır. `server.rs` dinleyici + oturum; `hub.rs` son durum + a
 - `lwm-dump`: `.lwm` çözer, CSV'ye döker.
 
 ### Kod dışı
-`installer/` kurucu · `scripts/` geliştirici kurulumu, soak, simge, widget-sync · `infra/diag-worker/` tanılama sunucusu · `.github/workflows/` `ci`, `dev`, `release`, `audit` · `docs/kararlar/` ADR'ler · `docs/olcumler/` ölçümler.
+`installer/` kurucu · `scripts/` geliştirici kurulumu, soak, simge · `infra/diag-worker/` tanılama sunucusu · `.github/workflows/` `ci`, `dev`, `release`, `audit` · `docs/kararlar/` ADR'ler · `docs/olcumler/` ölçümler.
 
 ## 5. Şunu değiştirmek istiyorum
 | İş | Dosyalar |

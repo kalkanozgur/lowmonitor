@@ -95,7 +95,7 @@ lowmonitor/
 ├─ installer/              # Inno Setup script (lowmonitor.iss)
 ├─ infra/diag-worker/      # receives diagnostics reports (Cloudflare Worker)
 ├─ assets/                 # app icon
-├─ scripts/                # install.ps1 (developer install), soak.ps1, make-icon.ps1, widget-sync
+├─ scripts/                # install.ps1 (developer install), soak.ps1, make-icon.ps1
 ├─ .githooks/pre-push      # local quality gate
 ├─ .github/workflows/      # ci and dev (every PR), release, audit (weekly)
 └─ docs/

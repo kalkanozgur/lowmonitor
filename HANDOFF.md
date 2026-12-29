@@ -40,7 +40,6 @@
 - [ ] Sıcaklık alarmları servis geçmişine yazılmıyor (yeni ADR gerekir)
 - [ ] `lowmon-net` otomatik başlatma; LowDeck Claude etkinlik listesi (rafta)
 - [ ] `TaskCreate` / `TaskUpdate` plan araçlarını oku
-- [ ] widget-sync: telefonda widget, `lowmonitor-msix-fix` klasörü atlansın mı, exe'ye geçiş
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema; `.claude` junction iken sonraki kurulumda tray Gezgin'den yeniden açılıyor mu (`deck.log`, 448), kaldırmada `--hooks off` aynı engele takılıyor mu
 
 ## Sıradaki 3 adım
