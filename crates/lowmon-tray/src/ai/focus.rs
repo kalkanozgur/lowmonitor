@@ -56,7 +56,7 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
 /// Claude masaüstü oturumuysa o oturumu açar: `claude://code/continue?session=local_…` (ADR-0051 eki).
 /// Kimlik `activity::parse_hook`'ta biçimce denetlendi (URL'ye ek parametre giremez).
 // shortcut: belgelenmemiş masaüstü derin bağlantısı; uygulama yolu değiştirirse yalnız pencere öne gelir.
-fn open_host_session(host: &str) {
+pub(super) fn open_host_session(host: &str) {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let url = format!("claude://code/continue?session={host}");
     // `claude://` hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`) oturumu
@@ -86,7 +86,9 @@ fn open_host_session(host: &str) {
             );
             (exe.to_string_lossy().into_owned(), Some(params))
         }
-        _ => (url, None),
+        // `explorer.exe` aracılığıyla: Windows, paketli uygulamanın bağlantısını doğrudan açan süreçte her
+        // çağrıda 13 tutamaç bırakıyor (tray günlerce açık). Aracı süreç 60 s sonra kendiliğinden kapanır.
+        _ => ("explorer.exe".into(), Some(format!("\"{url}\""))),
     };
     let params = params.map(|p| crate::wide(&p));
     // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.

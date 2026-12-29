@@ -2,6 +2,8 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Düzeltildi
+- AI balonundan ya da bloğundan Claude oturumu açılınca tray'de her tıkta 13 tutamaç kalmıyor
 
 ## [1.8.0] - 2026-12-28
 ### Eklendi
