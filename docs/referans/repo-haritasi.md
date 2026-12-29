@@ -94,7 +94,7 @@ Ana iş parçacığı pencere mesaj döngüsüdür (`main.rs`, `LowMonitorTray`)
 
 | Dosya | Görev |
 |---|---|
-| `main.rs`, `single.rs` | açılış, mesaj döngüsü; tek örnek (askıdaki tray'i sonlandırıp devralır) |
+| `main.rs`, `single.rs`, `guard.rs` | açılış, mesaj döngüsü; tek örnek (askıdaki tray'i sonlandırıp devralır); taşınmış ajan klasörüne erişemeyen tray'i Gezgin'den yeniden başlatma |
 | `menu.rs`, `status.rs`, `prefs.rs` | sağ tık menüsü, arayüze durum, `tray.toml` |
 | `sys.rs`, `sys/smart.rs` | sensör okuma, sistem ızgarasının içeriği, renk kademeleri |
 | `ai.rs`, `ai/` | AI göstergesi: `grid` hücreler, `bubble` balon + animasyon, `focus` tıkta oturumu öne getirme, `hooks` kur / kaldır, `gemini` Antigravity havuzları, `key` sessionKey |

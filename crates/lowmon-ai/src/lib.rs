@@ -113,6 +113,24 @@ pub fn credential_files() -> Vec<PathBuf> {
     in_claude_dirs(&home(), claude_dir().join(".credentials.json"))
 }
 
+/// Ajanların ayar klasörleri (var olmayanlar da): tray bunlara erişebiliyor mu diye bakar.
+pub fn agent_dirs() -> Vec<PathBuf> {
+    let up = |p: PathBuf| p.parent().map(PathBuf::from).unwrap_or_default();
+    let mut v = vec![
+        claude_dir(),
+        codex::home_dir(),
+        up(hooks::ag_config_path()),
+        up(hooks::oc_plugin_path()),
+    ];
+    let extra = std::fs::read_dir(home()).into_iter().flatten().flatten();
+    v.extend(
+        extra
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
+            .map(|e| e.path()),
+    );
+    v
+}
+
 fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").unwrap_or_default().into()
 }

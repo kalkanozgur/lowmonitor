@@ -4,6 +4,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 ## [Unreleased]
 ### Düzeltildi
 - AI balonundan ya da bloğundan Claude oturumu açılınca tray'de her tıkta 13 tutamaç kalmıyor
+- `.claude` gibi ajan klasörleri junction ile başka sürücüye taşınmışsa kurulumdan sonra açılan tray de onlara erişir (hook kurulumu `os error 448` veriyordu); klasörü taşınmamış kullanıcıda değişiklik yok
 
 ## [1.8.0] - 2026-12-28
 ### Eklendi
