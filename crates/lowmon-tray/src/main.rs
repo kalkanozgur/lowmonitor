@@ -9,6 +9,7 @@
 mod ai;
 mod autostart;
 mod diag;
+mod guard;
 mod prefs;
 mod shell;
 mod single;
@@ -486,6 +487,10 @@ fn main() {
         // panic = "abort": mesaj başka yerde kalmaz (0xc0000409); sonraki çöküşün nedeni log'da görünsün
         lowmon_deck::log::write(&format!("PANİK: {info}"));
     }));
+    // Tek kopya kilidinden önce: yeni kopya kilidi alabilsin
+    if guard::relaunch() {
+        return;
+    }
     let mutex = wide(r"Local\LowMonitorTray");
     // SAFETY: isimli mutex süreç ömrü boyunca açık kalır (tek örnek kilidi).
     unsafe {

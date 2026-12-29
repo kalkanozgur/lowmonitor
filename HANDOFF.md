@@ -41,7 +41,7 @@
 - [ ] `lowmon-net` otomatik başlatma; LowDeck Claude etkinlik listesi (rafta)
 - [ ] `TaskCreate` / `TaskUpdate` plan araçlarını oku
 - [ ] widget-sync: telefonda widget, `lowmonitor-msix-fix` klasörü atlansın mı, exe'ye geçiş
-- [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema
+- [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema; `.claude` junction iken sonraki kurulumda tray Gezgin'den yeniden açılıyor mu (`deck.log`, 448), kaldırmada `--hooks off` aynı engele takılıyor mu
 
 ## Sıradaki 3 adım
 1. 24 saatlik soak sürüyor (`v1.8.0`, 11:45'te başladı): bitince `docs/olcumler/soak/v1.8.0/report.md` commit edilir
