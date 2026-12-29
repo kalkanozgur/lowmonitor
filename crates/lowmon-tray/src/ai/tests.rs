@@ -186,6 +186,26 @@ fn session_in_msix_package_profile() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Elle, bir Claude masaüstü oturumunun içinden (o oturumu 4 kez öne getirir):
+/// `cargo test -p lowmon-tray -- --ignored claude_link`
+#[test]
+#[ignore = "Claude penceresini açar"]
+fn claude_link_leaves_no_handles() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    let host = std::env::var("CLAUDE_CODE_HOST_SESSION_ID").unwrap();
+    let open = || {
+        open_host_session(&host);
+        std::thread::sleep(std::time::Duration::from_millis(1800));
+        let mut n = 0;
+        // SAFETY: kendi sürecimizin sahte tutamacı ve yığındaki sayaç.
+        unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut n) };
+        n
+    };
+    let first = open(); // ilk çağrı kabuk kitaplıklarını yükler
+    let counts = [open(), open(), open()];
+    assert!(counts[2] <= first + 6, "{first} → {counts:?}");
+}
+
 #[test]
 fn every_account_block_blinks_together() {
     use lowmon_ai::activity::{Event, Hook};
