@@ -222,6 +222,16 @@ fn default_label() -> String {
     fetch::account_label(&claude_dir().join(".credentials.json"))
 }
 
+/// CSV adının org eki (ADR-0052). Varsayılan girişin hesabı başka bir girişten okunsa da eksiz dosyaya
+/// yazılır: rapor yalnız onu okur.
+fn csv_org<'a>(account: &'a str, extra_login: bool, default_org: Option<&String>) -> &'a str {
+    if extra_login && default_org.is_none_or(|o| o != account) {
+        account
+    } else {
+        ""
+    }
+}
+
 /// Oturum → org eşlemesi (ADR-0059): tray hook olaylarından yazar, arayüz okur.
 pub fn session_org_file() -> PathBuf {
     data_dir().join("session-org.txt")
@@ -538,13 +548,13 @@ mod worker {
                             "OAuth"
                         };
                         next.error.clear();
-                        let csv_org = if src == fetch::Source::Org {
-                            account.as_str()
-                        } else {
-                            ""
-                        };
+                        let org = crate::csv_org(
+                            &account,
+                            src == fetch::Source::Org,
+                            crate::label_orgs().get(&crate::default_label()),
+                        );
                         if cfg.csv_log
-                            && let Err(e) = usage::append_csv(&dir, now, &snap, csv_org)
+                            && let Err(e) = usage::append_csv(&dir, now, &snap, org)
                         {
                             log(&format!("ai: CSV yazılamadı: {e}"));
                         }
@@ -617,6 +627,15 @@ mod worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_org_keeps_default_account_in_main_file() {
+        let def = "a".to_string();
+        assert_eq!(csv_org("a", true, Some(&def)), "");
+        assert_eq!(csv_org("b", true, Some(&def)), "b");
+        assert_eq!(csv_org("b", true, None), "b");
+        assert_eq!(csv_org("b", false, Some(&def)), "");
+    }
 
     /// Yalnız `.claude-*` klasörlerinde gerçekten var olan dosya; giriş dosyası olmayan klasör (başka araç,
     /// ör. `.claude-mem`) kimlik listesine, dolayısıyla hook kurulumuna girmez.
