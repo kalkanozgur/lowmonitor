@@ -3,6 +3,7 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Düzeltildi
+- Claude masaüstünde Code oturumu açıkken varsayılan Claude girişinin süresi dolan token'ı yenilenir (uygulamanın kendi `claude.exe`'si artık CLI sayılmıyor)
 - AI balonundan ya da bloğundan Claude oturumu açılınca tray'de her tıkta 13 tutamaç kalmıyor
 - `.claude` gibi ajan klasörleri junction ile başka sürücüye taşınmışsa kurulumdan sonra açılan tray de onlara erişir (hook kurulumu `os error 448` veriyordu); klasörü taşınmamış kullanıcıda değişiklik yok
 

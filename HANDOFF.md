@@ -19,7 +19,7 @@
 - Ayrık GPU: tray uyandırıyordu (kapalı %0, açık %38). Düzeltildi (ADR-0091): %0,7. GPU yük altında gösterilen değer elle denenmedi.
 - ADR-0068 Faz 2 yok; "Alt ajan ayrıntısı" ayarı gizli (`[ai] bubble_agents` korunur)
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
-- CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`)
+- CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`). Masaüstünün kendi `claude.exe`'si artık CLI sayılmıyor (2026-12-30, sürüme girmedi, kurulu sürümde denenmedi)
 
 ## Açık sorular
 - "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
