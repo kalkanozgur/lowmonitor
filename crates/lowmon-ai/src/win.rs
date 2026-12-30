@@ -350,6 +350,10 @@ pub fn classify(path: &str, hint: &str) -> Kind {
     .iter()
     .any(|n| p.contains(n))
         || (!hint.is_empty() && p.contains(&hint))
+        // Masaüstünün kendi indirdiği Claude Code'u: girişi uygulama verir, `.credentials.json`'ı
+        // yenilemez. CLI sayılırsa Code sekmesi açıkken varsayılan token hiç yenilenmez.
+        || (p.contains("\\claude-data\\") && p.contains("\\claude-code\\"))
+        || p.contains("\\roaming\\claude\\claude-code\\")
     {
         Kind::Desktop
     } else {
@@ -458,6 +462,20 @@ mod tests {
                 ""
             ),
             Kind::Desktop
+        );
+        for bundled in [
+            r"C:\Users\me\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.358\30b9c0b19dc4\claude.exe",
+            r"C:\Users\me\AppData\Roaming\Claude\claude-code\2.1.358\claude.exe",
+        ] {
+            assert_eq!(classify(bundled, ""), Kind::Desktop);
+        }
+        // npm ile kurulan CLI de `claude-code` klasöründen çalışır
+        assert_eq!(
+            classify(
+                r"C:\Users\me\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe",
+                ""
+            ),
+            Kind::Cli
         );
         assert_eq!(
             classify(r"C:\Users\me\.local\bin\claude.exe", ""),
