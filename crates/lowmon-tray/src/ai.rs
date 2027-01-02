@@ -21,7 +21,8 @@ mod grid;
 mod hooks;
 mod key;
 mod menu;
-pub use {bubble::*, focus::*, hooks::*, key::*, menu::*};
+mod panel;
+pub use {bubble::*, focus::*, hooks::*, key::*, menu::*, panel::*};
 use {gemini::*, grid::*};
 
 pub const WM_AI: u32 = WM_APP + 3;

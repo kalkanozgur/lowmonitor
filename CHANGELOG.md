@@ -2,6 +2,9 @@
 Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
+### Eklendi
+- Oturum paneli: fare AI bloğunda kısa süre durunca balonların yerine bütün açık oturumlar (ve en yeni üç biten) durum, plan adımı, süre ve alt ajanlarıyla listelenir; satıra tık o oturumu açar, bitti / hata kaydını kapatır (ADR-0068 Faz 2)
+
 ### Düzeltildi
 - Varsayılan Claude hesabı başka bir girişten (`.claude-*`) okunurken arayüzdeki Claude geçmişi ve "dolar ~" tahmini güncellenmeye devam eder
 - Claude masaüstünde Code oturumu açıkken varsayılan Claude girişinin süresi dolan token'ı yenilenir (uygulamanın kendi `claude.exe`'si artık CLI sayılmıyor)

@@ -20,7 +20,7 @@ pub(super) fn is_away(last_input: u32, now: u32) -> bool {
     now.wrapping_sub(last_input) >= AWAY_AFTER_MS
 }
 
-fn user_away() -> bool {
+pub(super) fn user_away() -> bool {
     use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     let mut i = LASTINPUTINFO {
@@ -146,16 +146,20 @@ pub(super) fn icon_counts(p: Provider, i: usize, light: bool) -> [(u8, u32); 3] 
             p != Provider::Claude || !accounts || account_of(org).unwrap_or(0) == i
         })
     });
-    let yellow = if light { 0x8D6E00 } else { 0xFFE082 };
     [
-        (n[0], yellow),
+        (n[0], working_rgb(light)),
         (n[1], color(Level::Warn, light)),
         (n[2], done_rgb(light)),
     ]
 }
 
+/// "Çalışıyor" sarısı: simge sayacı ve panel (yanıp sönmez).
+pub(super) fn working_rgb(light: bool) -> u32 {
+    if light { 0x8D6E00 } else { 0xFFE082 }
+}
+
 /// "Bitti" yeşili: simge ve balon kenarı (ADR-0051).
-fn done_rgb(light: bool) -> u32 {
+pub(super) fn done_rgb(light: bool) -> u32 {
     if light { 0x2E7D32 } else { 0x66BB6A }
 }
 
@@ -519,7 +523,12 @@ fn bubble_letter(working: bool) -> Option<char> {
     if a.shown_source() != Some(lowmon_ai::activity::Source::Claude) {
         return None;
     }
-    let i = account_of(a.shown_org()?)?;
+    account_badge(a.shown_org()?)
+}
+
+/// Org'un hesap harfi; hesaplar gösterilmiyorsa ya da org bilinmiyorsa `None`.
+pub(super) fn account_badge(org: &str) -> Option<char> {
+    let i = account_of(org)?;
     let label = LABELS.with_borrow(|l| l.get(i).cloned())?;
     AI.with_borrow(|ai| ai.as_ref().map(|(cfg, _)| account_letter(cfg, &label)))
 }

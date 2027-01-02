@@ -102,7 +102,7 @@ fn never_fullscreen(w: HWND) -> bool {
 /// Bloğun monitöründe tam ekran var mı: sunum ayarı, ya da ön plan penceresi / bloğun ortasını örten pencere
 /// (odağı başka monitöre geçmiş video) monitörün tümünü kaplıyorsa. Kenarlıksız oyun ve F11 de böyle yakalanır.
 /// Çağıran `Pmv2` içinde (fiziksel piksel).
-fn fullscreen_on(block: HWND, presenting: &OnceCell<bool>) -> bool {
+pub(super) fn fullscreen_on(block: HWND, presenting: &OnceCell<bool>) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     };
@@ -212,13 +212,17 @@ impl Bar {
             .any(|b| b.content.is_some() && b.alpha > 0)
     }
 
-    /// AI bloğu tıklaması yalnız ekrandaki balona gider (ADR-0053).
+    /// AI bloğu tıklaması yalnız ekrandaki balona gider (ADR-0053). Panel açıkken: yerine geçtiği balon.
     pub fn bubble_visible(&self) -> bool {
-        self.bubbles.iter().any(Balloon::visible)
+        self.bubbles.iter().any(|b| self.shows(b))
     }
 
     pub fn alert_visible(&self) -> bool {
-        self.bubbles[Bubble::Alert as usize].visible()
+        self.shows(&self.bubbles[Bubble::Alert as usize])
+    }
+
+    fn shows(&self, b: &Balloon) -> bool {
+        b.visible() || (self.panel.visible() && b.content.is_some() && b.alpha > 0)
     }
 
     /// "Çalışıyor" balonunu bir adım soldurur; hâlâ görünürse `true`.
@@ -256,6 +260,7 @@ impl Bar {
                 k.grid.is_some() && !k.hwnd.is_null() && unsafe { IsWindowVisible(k.hwnd) } != 0;
             (shown && b.alpha > 0).then(|| (k.hwnd, k.dpi.max(96), line.clone(), *edge, *badge))
         });
+        let target = target.filter(|_| !self.panel.visible()); // panel balonların yerine geçer
         let Some((block, dpi, line, edge, badge)) = target else {
             b.hide();
             return;
@@ -358,7 +363,7 @@ impl Bar {
 }
 
 /// İmleç görünür pencerenin üstünde mi (çağıran `Pmv2` içinde).
-fn cursor_over(hwnd: HWND) -> bool {
+pub(super) fn cursor_over(hwnd: HWND) -> bool {
     // SAFETY: yerel çıktılar; geçersiz tutamaçta IsWindowVisible 0 döner.
     unsafe {
         let (mut p, mut r): (POINT, RECT) = std::mem::zeroed();

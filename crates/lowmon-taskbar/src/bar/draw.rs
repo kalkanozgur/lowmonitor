@@ -28,6 +28,31 @@ impl Drop for Image {
     }
 }
 
+/// `w`×`h` PARGB tampon ve bellek adresi; `dc`'nin sahipliğini alır (başarısızsa siler).
+unsafe fn dib(dc: HDC, w: i32, h: i32) -> Option<(Image, *mut core::ffi::c_void)> {
+    // SAFETY: çağıran geçerli bir bellek DC'si verir; yapılar yerel.
+    unsafe {
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h, // üstten aşağı
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..std::mem::zeroed()
+        };
+        let mut bits = null_mut();
+        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        Some((Image { dc, bmp, old, w, h }, bits))
+    }
+}
+
 /// GDI+ nesnelerini Drop'ta siler (Status hataları sessiz: çizim olmaz, gösterge boş kalır).
 struct Gp<T>(*mut T, unsafe extern "system" fn(*mut T) -> Status);
 
@@ -153,29 +178,7 @@ pub(super) fn draw(
             + bars_w;
         let h = h.max(1);
 
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h, // üstten aşağı
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..std::mem::zeroed()
-        };
-        let mut bits = null_mut();
-        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if bmp.is_null() || bits.is_null() {
-            DeleteDC(dc);
-            return None;
-        }
-        let img = Image {
-            dc,
-            bmp,
-            old: SelectObject(dc, bmp),
-            w,
-            h,
-        };
+        let (img, bits) = dib(dc, w, h)?;
 
         let mut bitmap: *mut GpBitmap = null_mut();
         GdipCreateBitmapFromScan0(w, h, w * 4, PARGB, bits.cast(), &mut bitmap);
@@ -425,29 +428,7 @@ pub(super) fn draw_bubble(
         let (w, body) = ((tw + 2 * pad_x + side).max(min_w), th + 2 * pad_y);
         let h = body + tail;
 
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h, // üstten aşağı
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..std::mem::zeroed()
-        };
-        let mut bits = null_mut();
-        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if bmp.is_null() || bits.is_null() {
-            DeleteDC(dc);
-            return None;
-        }
-        let img = Image {
-            dc,
-            bmp,
-            old: SelectObject(dc, bmp),
-            w,
-            h,
-        };
+        let (img, bits) = dib(dc, w, h)?;
         let mut bitmap: *mut GpBitmap = null_mut();
         GdipCreateBitmapFromScan0(w, h, w * 4, PARGB, bits.cast(), &mut bitmap);
         let bitmap = Gp(bitmap.cast::<GpImage>(), GdipDisposeImage);
@@ -478,11 +459,7 @@ pub(super) fn draw_bubble(
         GdipAddPathArc(path.0, 0.0, bt - d, d, d, 90.0, 90.0);
         GdipClosePathFigure(path.0);
         // yarı saydam (arkası görünsün); koyu temada koyu, açık temada açık zemin
-        let (bg, thin) = if light_theme() {
-            (0x00F3_F3F3, 0x4000_0000)
-        } else {
-            (0x002B_2B2B, 0x50FF_FFFF)
-        };
+        let (bg, thin) = body_colors();
         let mut fill: *mut GpSolidFill = null_mut();
         GdipCreateSolidFill(u32::from(bg_alpha) << 24 | bg, &mut fill);
         let fill = Gp(fill.cast::<GpBrush>(), GdipDeleteBrush);
@@ -550,8 +527,166 @@ pub(super) fn draw_bubble(
     }
 }
 
+/// Balon ve panelin temaya göre zemini (0xRRGGBB) ve ince kenarı (ARGB).
+fn body_colors() -> (u32, u32) {
+    if light_theme() {
+        (0x00F3_F3F3, 0x4000_0000)
+    } else {
+        (0x002B_2B2B, 0x50FF_FFFF)
+    }
+}
+
+/// Oturum paneli (ADR-0068): satırlar sütun hizalı; `hover` numaralı oturumun satırları vurgulu.
+pub(super) fn draw_rows(
+    rows: &[PanelRow],
+    hover: Option<usize>,
+    dpi: u32,
+    cfg: &Config,
+    fam: *mut GpFontFamily,
+    bg_alpha: u8,
+) -> Option<(Image, Hit)> {
+    let text: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            r.cells
+                .each_ref()
+                .map(|c| c.text.encode_utf16().collect::<Vec<u16>>())
+        })
+        .collect();
+    // SAFETY: tüm GDI+/GDI nesneleri bu fonksiyonda (Gp/Image ile) sahiplenilir; tampon DIB'in.
+    unsafe {
+        let mut font = null_mut();
+        let px = cfg.ai.bubble_pt.unwrap_or(cfg.font_pt) * dpi as f32 / 72.0;
+        GdipCreateFont(fam, px, FontStyleRegular, UnitPixel, &mut font);
+        let font = Gp(font, GdipDeleteFont);
+        let mut fmt = null_mut();
+        GdipCreateStringFormat(StringFormatFlagsNoWrap, 0, &mut fmt);
+        let fmt = Gp(fmt, GdipDeleteStringFormat);
+        if font.0.is_null() || fmt.0.is_null() {
+            return None;
+        }
+        let dc = CreateCompatibleDC(null_mut());
+        let mut g = null_mut();
+        GdipCreateFromHDC(dc, &mut g);
+        let g = Gp(g, GdipDeleteGraphics);
+        GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
+        let big = RectF {
+            X: 0.0,
+            Y: 0.0,
+            Width: 10_000.0,
+            Height: 1_000.0,
+        };
+        let (mut cols, mut lh) = ([0i32; 5], 0f32);
+        for row in &text {
+            for (t, col) in row.iter().zip(&mut cols).filter(|(t, _)| !t.is_empty()) {
+                let mut b = RectF::default();
+                GdipMeasureString(
+                    g.0,
+                    t.as_ptr(),
+                    t.len() as i32,
+                    font.0,
+                    &big,
+                    fmt.0,
+                    &mut b,
+                    null_mut(),
+                    null_mut(),
+                );
+                *col = (*col).max(b.Width.ceil() as i32);
+                lh = lh.max(b.Height);
+            }
+        }
+        drop(g);
+        let (pad, gap, d) = (scale(6, dpi), scale(6, dpi), scale(12, dpi) as f32);
+        let row_h = lh.ceil() as i32 + scale(4, dpi);
+        let used = cols.iter().filter(|&&c| c > 0).count() as i32;
+        let w = cols.iter().sum::<i32>() + gap * (used - 1).max(0) + 2 * pad;
+        let h = row_h * rows.len() as i32 + 2 * pad;
+        let (img, bits) = dib(dc, w, h)?;
+        let mut bitmap: *mut GpBitmap = null_mut();
+        GdipCreateBitmapFromScan0(w, h, w * 4, PARGB, bits.cast(), &mut bitmap);
+        let bitmap = Gp(bitmap.cast::<GpImage>(), GdipDisposeImage);
+        let mut g = null_mut();
+        GdipGetImageGraphicsContext(bitmap.0, &mut g);
+        let g = Gp(g, GdipDeleteGraphics);
+        GdipSetSmoothingMode(g.0, SmoothingModeAntiAlias);
+        GdipSetTextRenderingHint(g.0, TextRenderingHintAntiAliasGridFit);
+        GdipGraphicsClear(g.0, 0);
+
+        let mut path = null_mut();
+        GdipCreatePath(FillModeAlternate, &mut path);
+        let path = Gp(path, GdipDeletePath);
+        let (r, b) = (w as f32 - 1.0 - d, h as f32 - 1.0 - d);
+        GdipAddPathArc(path.0, 0.0, 0.0, d, d, 180.0, 90.0);
+        GdipAddPathArc(path.0, r, 0.0, d, d, 270.0, 90.0);
+        GdipAddPathArc(path.0, r, b, d, d, 0.0, 90.0);
+        GdipAddPathArc(path.0, 0.0, b, d, d, 90.0, 90.0);
+        GdipClosePathFigure(path.0);
+        let brush = |argb: u32| {
+            let mut b: *mut GpSolidFill = null_mut();
+            GdipCreateSolidFill(argb, &mut b);
+            Gp(b.cast::<GpBrush>(), GdipDeleteBrush)
+        };
+        let (bg, thin) = body_colors();
+        GdipFillPath(g.0, brush(u32::from(bg_alpha) << 24 | bg).0, path.0);
+        let mut pen = null_mut();
+        GdipCreatePen1(thin, 1.0, UnitPixel, &mut pen);
+        let pen = Gp(pen, GdipDeletePen);
+        GdipDrawPath(g.0, pen.0, path.0);
+
+        for (i, (row, cells)) in rows.iter().zip(&text).enumerate() {
+            let y = pad + i as i32 * row_h;
+            if hover == Some(row.key) {
+                let soft = thin & 0x00FF_FFFF | 0x2000_0000; // soluk yazı okunur kalsın
+                GdipFillRectangleI(g.0, brush(soft).0, 1, y, w - 3, row_h);
+            }
+            let mut x = pad;
+            for (k, (t, cell)) in cells.iter().zip(&row.cells).enumerate() {
+                if cols[k] == 0 {
+                    continue;
+                }
+                // süre sütunu sağa yaslı
+                let align = if k == 3 {
+                    StringAlignmentFar
+                } else {
+                    StringAlignmentNear
+                };
+                GdipSetStringFormatAlign(fmt.0, align);
+                let rect = RectF {
+                    X: x as f32,
+                    Y: (y + scale(2, dpi)) as f32,
+                    Width: cols[k] as f32,
+                    Height: lh,
+                };
+                GdipDrawString(
+                    g.0,
+                    t.as_ptr(),
+                    t.len() as i32,
+                    font.0,
+                    &rect,
+                    fmt.0,
+                    brush(0xFF00_0000 | cell.rgb).0,
+                );
+                x += cols[k] + gap;
+            }
+        }
+        drop(g); // flush → bits
+        drop(bitmap);
+        let hit = Hit {
+            top: pad,
+            row_h,
+            keys: rows.iter().map(|r| r.key).collect(),
+        };
+        Some((img, hit))
+    }
+}
+
 /// Resmi blok penceresine basar (konum değişmez).
 pub(super) fn blit(hwnd: HWND, img: &Image) -> bool {
+    blit_at(hwnd, img, None)
+}
+
+/// Resmi pencereye basar; `dst`: pencerenin yeni ekran konumu.
+pub(super) fn blit_at(hwnd: HWND, img: &Image, dst: Option<POINT>) -> bool {
     let size = SIZE {
         cx: img.w,
         cy: img.h,
@@ -568,7 +703,7 @@ pub(super) fn blit(hwnd: HWND, img: &Image) -> bool {
         UpdateLayeredWindow(
             hwnd,
             null_mut(),
-            null(),
+            dst.as_ref().map_or(null(), |p| p),
             &size,
             img.dc,
             &src,

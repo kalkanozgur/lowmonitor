@@ -27,6 +27,10 @@ pub const EV_RIGHT: usize = 2;
 pub const EV_MOVED: usize = 3;
 /// Dikkat balonuna sol tık (`Bubble::Alert`)
 pub const EV_BUBBLE: usize = 4;
+/// Fare blokta durdu → sahip oturum panelini açar (ADR-0068)
+pub const EV_HOVER: usize = 5;
+/// Oturum panelinde satıra sol tık; `lp` = `PanelRow::key`
+pub const EV_PANEL: usize = 6;
 
 /// Bir hücre: metin + renk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +38,14 @@ pub struct Line {
     pub text: String,
     /// 0xRRGGBB
     pub rgb: u32,
+}
+
+/// Oturum panelinin satırı (ADR-0068): simge, başlık, durum, süre (sağa yaslı), hesap harfi.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelRow {
+    /// Tıkta dönen oturum numarası; alt ajan satırında üst oturumunki
+    pub key: usize,
+    pub cells: [Line; 5],
 }
 
 /// AI sağlayıcısı (ADR-0046). Simge maskesi yoksa yerine baş harf çizilir.

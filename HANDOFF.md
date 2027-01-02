@@ -17,7 +17,7 @@
 - Servis belleği hedefin sınırında (<3 MB): önceki soak 3,6 / 5,0 MB, v1.8.0 ara sonuç 2,9 / 3,0 MB
 - Tray yükü ve belleği spek §1 değerlerinin üstünde (~3 ms/s, ~13,4 MB); nedeni aranmadı, soak bitince bakılır
 - Ayrık GPU: tray uyandırıyordu (kapalı %0, açık %38). Düzeltildi (ADR-0091): %0,7. GPU yük altında gösterilen değer elle denenmedi.
-- ADR-0068 Faz 2 yok; "Alt ajan ayrıntısı" ayarı gizli (`[ai] bubble_agents` korunur)
+- ADR-0068 Faz 3 (dönen nokta) yok; "Alt ajan ayrıntısı" ayarı gizli (`[ai] bubble_agents` korunur, panel de ona uyar)
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
 - CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`). Masaüstünün kendi `claude.exe`'si artık CLI sayılmıyor (2026-12-30, sürüme girmedi, kurulu sürümde denenmedi)
 
@@ -27,6 +27,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
+- [ ] Oturum panelini ekranda dene (soak bitince): açılma / kapanma, satıra tık, bloğa tık, iki monitör, açıkken tray CPU'su
 - [ ] Eski "LowMonitor soak" görevi kalmış mı, yönetici PowerShell ile bak; ADR-0103 kalanlar: Wi-Fi değiştir (grafik silinmemeli), yönetici servis penceresi açıkken normal pencere
 - [ ] Tray kapanırken bitmemiş dakikanın sıcaklığı yazılmıyor: grafikte 1 dakikalık boşluk kalıyor
 - [ ] ADR-0101 kalanlar: gerçek tam ekran video / F11 / oyun; gizli balonken AI bloğuna tık; `↻`, araç süresi, alt ajan satırı, izin bekleyen araç

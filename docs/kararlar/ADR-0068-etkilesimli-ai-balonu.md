@@ -1,6 +1,6 @@
 # ADR-0068 — Etkileşimli AI balonu: alt ajanlar, oturum paneli, hareket
 
-- **Durum:** Kabul (2026-12-20; taslak aynı gün, açık sorular kullanıcıyla kapandı). Faz 0–1 uygulandı (PR #130: alt ajan verisi ve ayar); balonda görünüm Faz 2–3'te, henüz yok
+- **Durum:** Kabul (2026-12-20; taslak aynı gün, açık sorular kullanıcıyla kapandı). Faz 0–1 uygulandı (PR #130: alt ajan verisi ve ayar); Faz 2 (oturum paneli) 2027-01-02'de eklendi, sondaki ek; Faz 3 (dönen nokta) yok
 - **Bağlam:**
   1. Kullanıcı fikri (2026-12-20): balon yalnız oturumları değil ajanları, alt ajanları da göstersin; kullanıcı arkada ne olduğunu görsün; balon etkileşimli olsun, hareket etsin. ADR-0067 Faz 1 elle denendi ("bilgiler çok güzel"); `proje · +1 oturum` satırı yerine daha etkileşimli bir görünüm istendi.
   2. Bugün balon tek oturumu gösterir (öncelik: bekliyor > hata > çalışıyor > bitti), diğerleri `+N oturum` sayısıdır (ADR-0051). ADR-0067 ayrıntılı görünümü plan adımı ve son aracı ekler.
@@ -31,3 +31,10 @@ Kaynak: `%APPDATA%\LowMonitor\deck.log` (`2026-12-20 13:30`, `feat/ai-bubble-age
 - **`SubagentStop`:** Log'da görülmedi; `crates/lowmon-ai/src/hooks.rs` `EVENTS` listesinde `SubagentStop` yok.
 - **Hâlâ doğrulanmadı:** Alt ajan içindeki normal araç çağrılarında (`Read`/`Grep`/`Bash`) `agent_id` / `agent_type` alanı var mı (mevcut prob yalnız `Agent`/`Task`/`SubagentStop` okuyor). Yoksa `bubble_agents = "steps"` Faz 1'de `list` gibi davranır.
 - **Ek gözlem (ADR-0067 Faz 2, Antigravity):** `deck.log`'da `update_focus` ve `update_steps` tetikleniyor, ancak tüm bilinmeyen Antigravity araçlarında `arg_keys` `[]` döndü (`lowmon-hook` sabit `toolCall.args` arıyor). Kesin şema için `toolCall` üst düzey anahtar adı probu gerekecek.
+
+## Faz 2 eki (2027-01-02): oturum paneli
+- **Açılma:** fare AI bloğunda 200 ms durunca (`TME_HOVER`); üstünden geçmek açmaz. "AI balonu" ayarı kapalıysa ya da tam ekran uygulama varsa açılmaz.
+- **Kapanma:** `WM_MOUSELEAVE` yerine 100 ms'lik imleç denetimi (yalnız panel açıkken): blokla panel arasındaki boşluk geçilebilsin diye 300 ms tanınır. 5 dk girdi yoksa da kapanır. Tıktan sonra fare bloktan çıkmadan yeniden açılmaz.
+- **Balonlar** panel açıkken gizlenir, içerik ve solma durumu korunur; bloğa tık panel yokmuş gibi davranır.
+- **Satır sırası** açılışta ADR-0051 önceliğidir, panel açıkken değişmez (tam tıklanırken satır kaymasın); yeni oturum üste eklenir. Tık, sıra değil oturum numarası taşır.
+- **Süre:** çalışırken turun başından, diğer durumlarda son durumdan beri. Oturum başına en çok 4 alt ajan satırı, kalanı `+N`. Claude dışı oturumda kaynak adı yazılır.

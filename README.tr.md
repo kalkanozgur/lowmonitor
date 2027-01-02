@@ -50,6 +50,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 - Her AI simgesinin üstünde oturum sayaçları: süren (sarı), seni bekleyen (turuncu), bitip henüz tıklanmamış (yeşil)
 - Sistem göstergesi yerleşimi: Ayarlar ▸ Taskbar göstergeleri'nde hücreleri sürükleyip bırakın (ya da ikisine tıklayın)
 - Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışan oturumun balonu ayrıdır ve tıkı alttaki pencereye geçirir
+- **Oturum paneli:** fareyi AI bloğunda kısa süre tut; bütün açık oturumlar ve en yeni üç biten durum, plan adımı, süre ve alt ajanlarıyla listelenir. Satıra tık o oturumu açar
 - Balonun taskbar bloğunun monitörünü tam ekran bir uygulama (oyun, sunum, tam ekran video) kaplarken balon gizlenir
 - Turu biten ama arka planda komutu ya da ajanı süren Claude bunu yazar (`Bitti · 1 arka planda` ve işin açıklaması)
 - **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa iki tur kayıp durur; ayrıca süren alt ajanlar, aracın kaç dakikadır sürdüğü ve izin bekleyen araç

@@ -361,3 +361,26 @@ fn hook_state_keeps_marker_and_opt_out() {
     assert_eq!(off, ["codex", "gemini"]);
     assert_eq!(super::hooks::parse_state(""), (String::new(), Vec::new()));
 }
+
+#[test]
+fn open_panel_keeps_rows_in_place() {
+    let row = |key| lowmon_ai::activity::PanelRow {
+        key,
+        source: lowmon_ai::activity::Source::Claude,
+        org: String::new(),
+        kind: lowmon_ai::activity::Kind::Working,
+        head: String::new(),
+        status: String::new(),
+        elapsed: String::new(),
+        agents: Vec::new(),
+    };
+    let mut order = Vec::new();
+    let mut run = |keys: &[usize]| {
+        let mut l: Vec<_> = keys.iter().map(|&k| row(k)).collect();
+        keep_order(&mut l, &mut order);
+        order.clone()
+    };
+    assert_eq!(run(&[3, 1, 2]), [3, 1, 2]); // açılış: öncelik sırası
+    assert_eq!(run(&[2, 3, 1]), [3, 1, 2]); // öncelik değişti, satırlar yerinde
+    assert_eq!(run(&[2, 9, 1]), [9, 1, 2]); // yeni oturum üste, kapanan düşer
+}
