@@ -64,7 +64,7 @@ fn cost() {
     };
     let text = "Bash… · Adım 3/7 · testleri yaz";
     t("draw_rows (3 satır)", 500, || {
-        assert!(draw_rows(&rows(text), None, 96, &cfg, fam).is_some());
+        assert!(draw_rows(&rows(text), None, false, 96, &cfg, fam).is_some());
     });
     t("font ailesi + font", 500, || unsafe {
         let (mut fam, mut font) = (null_mut(), null_mut());
@@ -333,7 +333,7 @@ fn panel_rows_are_drawn_and_hit() {
         row(0, "+2"),
     ];
     rows[1].agent = true;
-    let draw = |r: &[PanelRow], hover| draw::draw_rows(r, hover, 96, &cfg, fam).unwrap();
+    let draw = |r: &[PanelRow], hover| draw::draw_rows(r, hover, false, 96, &cfg, fam).unwrap();
     let (img, hit) = draw(&rows, None);
     let (lit, _) = draw(&rows, Some(9));
     let narrow = draw(&rows[..1], None).0.w;

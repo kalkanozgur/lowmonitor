@@ -82,34 +82,31 @@ pub(super) fn open_host_session(host: &str) {
     let url = format!("claude://code/continue?session={host}");
     // `claude://` hep varsayılan masaüstü profiline gider; ek profilin (`%APPDATA%\Claude-<ad>`) oturumu
     // orada yok, yeni oturum açılıyordu. Bağlantı o profilin çalışan örneğine argümanla verilir (kullanıcı
-    // elle doğruladı, 2026-12-13). shortcut: yalnız MSIX kurulumunun `claude-desktop.exe` takma adı.
+    // elle doğruladı, 2026-12-13). shortcut: yalnız MSIX kurulumunun `claude-desktop.exe` takma adı;
+    // başka klasördeki profil yalnız uygulaması açıkken bulunur.
     let appdata = env_path("APPDATA");
-    let found = appdata
-        .as_deref()
-        .and_then(|d| other_profile(d, host))
-        .or_else(|| msix_roots().find_map(|d| other_profile(&d, host)));
-    let (file, params) = match (appdata.as_deref(), found) {
-        (Some(appdata), Some(dir)) => {
+    // Yalnız klasör adı: çalışan Claude örneği `%APPDATA%\<ad>` ile başlatıldı;
+    // MSIX bu yolu LocalCache'e yönlendirir.
+    let in_appdata = || {
+        let a = appdata.as_deref()?;
+        let dir = other_profile(a, host)
+            .or_else(|| msix_roots().find_map(|d| other_profile(&d, host)))?;
+        Some(a.join(dir.file_name()?))
+    };
+    let (file, params) = match running_profile(host).or_else(in_appdata) {
+        Some(dir) => {
             let Some(exe) = env_path("LOCALAPPDATA")
                 .map(|d| d.join(r"Microsoft\WindowsApps\claude-desktop.exe"))
                 .filter(|p| p.is_file())
             else {
                 return; // yalnız pencere öne gelir
             };
-            // Yalnız klasör adı: çalışan Claude örneği `%APPDATA%\<ad>` ile başlatıldı;
-            // MSIX bu yolu LocalCache'e yönlendirir.
-            let Some(profile) = dir.file_name() else {
-                return;
-            };
-            let params = format!(
-                "--user-data-dir=\"{}\" {url}",
-                appdata.join(profile).display()
-            );
+            let params = format!("--user-data-dir=\"{}\" {url}", dir.display());
             (exe.to_string_lossy().into_owned(), Some(params))
         }
         // `explorer.exe` aracılığıyla: Windows, paketli uygulamanın bağlantısını doğrudan açan süreçte her
         // çağrıda 13 tutamaç bırakıyor (tray günlerce açık). Aracı süreç 60 s sonra kendiliğinden kapanır.
-        _ => ("explorer.exe".into(), Some(format!("\"{url}\""))),
+        None => ("explorer.exe".into(), Some(format!("\"{url}\""))),
     };
     let params = params.map(|p| crate::wide(&p));
     // SAFETY: NUL sonlu dizgeler; dönüş değeri yalnız günlük için.
@@ -164,6 +161,17 @@ fn session_record(profile: std::path::PathBuf, host: &str) -> Option<std::path::
         .find(|p| p.is_file())
 }
 
+/// Çalışan ek profillerin klasörleri, nerede olurlarsa olsunlar.
+fn running_profiles() -> impl Iterator<Item = std::path::PathBuf> {
+    lowmon_ai::win::desktop_profiles()
+        .into_iter()
+        .map(Into::into)
+}
+
+fn running_profile(host: &str) -> Option<std::path::PathBuf> {
+    running_profiles().find(|p| session_record(p.clone(), host).is_some())
+}
+
 /// Oturumun ek Claude masaüstü profili (`<appdata>\Claude-*`).
 pub(super) fn other_profile(appdata: &std::path::Path, host: &str) -> Option<std::path::PathBuf> {
     dirs(appdata.to_path_buf())
@@ -181,6 +189,7 @@ pub(super) fn session_title(host: &str) -> Option<String> {
         .flat_map(dirs)
         .filter(|p| named(p, |n| n == "Claude" || n.starts_with("Claude-")))
         .chain(data.into_iter().flat_map(dirs))
+        .chain(running_profiles())
         .find_map(|p| session_record(p, host))?;
     lowmon_ai::activity::record_title(&std::fs::read(file).ok()?)
 }

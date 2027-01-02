@@ -64,6 +64,8 @@ pub(super) fn pointer(rows: &[PanelRow], open: bool, over: bool, key: Option<usi
 struct Shown {
     rows: Vec<PanelRow>,
     pointer: Pointer,
+    /// Zemin yarı saydam: küçük liste, fare üstünde değil
+    glass: bool,
     /// Bloğun sağ üst köşesi
     anchor: (i32, i32),
     dpi: u32,
@@ -172,6 +174,7 @@ impl Bar {
             let new = Shown {
                 rows: self.list.rows.clone(),
                 pointer,
+                glass: !self.list.open && pointer.hover.is_none(),
                 anchor: (r.right, r.top),
                 dpi,
                 light: light_theme(),
@@ -179,7 +182,14 @@ impl Bar {
             if self.list.shown.as_ref() == Some(&new) {
                 return true;
             }
-            let drawn = draw_rows(&new.rows, pointer.hover, dpi, &self.cfg, self.fam);
+            let drawn = draw_rows(
+                &new.rows,
+                pointer.hover,
+                new.glass,
+                dpi,
+                &self.cfg,
+                self.fam,
+            );
             let Some((img, hit)) = drawn else {
                 return false;
             };

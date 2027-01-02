@@ -7,11 +7,13 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ### Değişti
 - AI balonu tek liste: iki ayrı balonun yerine en önemli 3 oturum hep görünür, en acili en altta. Plan adımı, son araç ve araç süresi her zaman yazar; çalışan satırlar tıkı alttaki pencereye geçirir (ADR-0104)
+- Oturum listesi dururken yarı saydam, arkası görünür; fareyle büyüyünce opak (ADR-0105)
 
 ### Kaldırıldı
 - "Ayrıntılı balon" ve "Balon şeffaflığı" ayarları, kayan yazı ve balonun solması (ADR-0104). `taskbar.toml`'daki eski anahtarlar yok sayılır
 
 ### Düzeltildi
+- AI balonunda satıra tık, veri klasörü `%APPDATA%` dışında olan ek Claude masaüstünün oturumunu o pencerede açar (varsayılan Claude'a gidiyordu); satırda klasör adı yerine oturum başlığı yazar
 - Varsayılan Claude hesabı başka bir girişten (`.claude-*`) okunurken arayüzdeki Claude geçmişi ve "dolar ~" tahmini güncellenmeye devam eder
 - Claude masaüstünde Code oturumu açıkken varsayılan Claude girişinin süresi dolan token'ı yenilenir (uygulamanın kendi `claude.exe`'si artık CLI sayılmıyor)
 - AI balonundan ya da bloğundan Claude oturumu açılınca tray'de her tıkta 13 tutamaç kalmıyor

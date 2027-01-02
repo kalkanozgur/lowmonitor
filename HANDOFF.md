@@ -4,8 +4,8 @@
 
 ## Durum
 - v1.8.0 yayında (2026-12-28, main'den elle release, `975f8df`; ADR-0077–0103). Her merge `dev` ön sürümünü yeniler.
-- Kurulu: dev sürüm `0e62fba` (oturum paneli dahil, tek liste yok). `dev-2027-01-02` soak'ı sürüyor (başladı 2027-01-02 15:56, 24 sa). Ekranda tray denemesi bu ölçümü böler.
-- Tek oturum listesi (ADR-0104) `feat/single-bubble` dalında: test edildi, ekranda denenmedi.
+- Kurulu: dev sürüm `6522a10` (tek oturum listesi, ADR-0104; #200). `dev-6522a10` soak'ı 2027-01-02 19:21'de başladı, tray ölçümü 19:39'dan sonra denemelerle bölündü.
+- `fix/list-session-profile` dalında: satıra tık doğru Claude profilini açar, liste dururken saydam (ADR-0105). Kurulu sürümde yok.
 - ADR-0101 kurulu sürümde denendi: tam ekranda gizleme (test penceresi, iki monitör), arka plan satırı (gerçek `Stop` hook'u), Codex bloğu.
 - ADR-0102 kurulu: üzerine kurulum klasör denetiminden geçti, 31 günlük geçmiş duruyor. Saat, bozuk dosya ve dolu disk yolları yalnız testte. Durma kodu düzeltmesi (#189) gerçek kapanışta doğrulandı.
 
@@ -19,7 +19,7 @@
 - Ayrık GPU: tray uyandırıyordu (kapalı %0, açık %38). Düzeltildi (ADR-0091): %0,7. GPU yük altında gösterilen değer elle denenmedi.
 - ADR-0068 Faz 3 (dönen nokta) yok; "Alt ajan ayrıntısı" ayarı gizli (`[ai] bubble_agents` korunur, liste de ona uyar)
 - PawnIO aygıt iznini kurucu vermiyor (ADR-0061 madde 3); son hâli kurulu serviste denenmedi
-- CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`). Masaüstünün kendi `claude.exe`'si artık CLI sayılmıyor (2026-12-30, sürüme girmedi, kurulu sürümde denenmedi)
+- CLI açıkken süresi dolan Claude girişi yenilenmiyor (`token expired`). Masaüstünün kendi `claude.exe`'si artık CLI sayılmıyor (2026-12-30), ama `%APPDATA%` dışındaki ek profilinki (`Claude-profile-work`) hâlâ sayılıyor
 
 ## Açık sorular
 - "Seçili süreç için EcoQoS" düğmesi (başka sürecin ayarını değiştirir): istenir mi?
@@ -27,7 +27,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] Tek liste (ADR-0104) ekranda: çalışan satırın fareyi geçirmesi ve soluklaşması, büyüme / küçülme, bloğa tık, gerçek Claude oturumunu açma, tray CPU'su; açık tema, %150 ölçek, ikinci monitör
+- [ ] Tek liste (ADR-0104, 0105): bloğa tık, iki Claude profilinde de satırdan doğru oturumu açma; açık tema, %150 ölçek, ikinci monitör
 - [ ] Eski "LowMonitor soak" görevi kalmış mı, yönetici PowerShell ile bak; ADR-0103 kalanlar: Wi-Fi değiştir (grafik silinmemeli), yönetici servis penceresi açıkken normal pencere
 - [ ] Tray kapanırken bitmemiş dakikanın sıcaklığı yazılmıyor: grafikte 1 dakikalık boşluk kalıyor
 - [ ] ADR-0101 kalanlar: gerçek tam ekran video / F11 / oyun; araç süresi, izin bekleyen araç
@@ -44,7 +44,7 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema; `.claude` junction iken sonraki kurulumda tray Gezgin'den yeniden açılıyor mu (`deck.log`, 448), kaldırmada `--hooks off` aynı engele takılıyor mu
 
 ## Sıradaki 3 adım
-1. Tek listeyi ekranda dene; 24 saatlik soak (`dev-2027-01-02`) bitince raporu commit edilir
+1. `fix/list-session-profile` birleşip kurulunca 24 saatlik soak baştan; bitince raporu commit edilir
 2. Soak raporundan bellek ve CPU'yu spek §1 tablosuna işle: genel değer kullanımdaki yükü, "Boşta" sütunu bilgisayara dokunulmayan aralıkları gösterir
 3. Kalan elle denemeler (Yapılacaklar)
 
