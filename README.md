@@ -50,6 +50,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 - Session counters above each AI icon: working (yellow), waiting for you (orange), finished and not yet clicked (green)
 - System meter layout: drag and drop (or click two) cells in Settings ▸ Taskbar meters
 - Click the bubble (or the meter while it shows) when Claude is waiting, done or failed to bring that session forward (Claude desktop: `claude://code/continue`); sessions still working have their own bubble, which lets clicks through
+- **Session panel:** rest the mouse on the AI block to list every open session and the three latest finished ones with state, plan step, elapsed time and subagents. Click a row to open that session
 - The bubble is hidden while a full-screen app covers the monitor of its taskbar block (games, presentations, full-screen video)
 - A finished Claude turn that still has background commands or agents says so (`Done · 1 in background` plus the task description)
 - **Detailed bubble** (optional, Settings ▸ Taskbar meters ▸ "Detailed bubble"): while Claude thinks it still shows the plan step (`Step 2/5 · …`) and the last tool; the step types in, and a long one scrolls twice and stops; also running subagents, how long a tool has been running, and which tool waits for permission

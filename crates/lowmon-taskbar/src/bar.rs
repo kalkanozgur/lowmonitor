@@ -1,7 +1,7 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Bubble, Config, EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT, Grid, Line, Monitor, anchor, columns,
-    scale, widget,
+    Bubble, Config, EV_BUBBLE, EV_HOVER, EV_LEFT, EV_MOVED, EV_PANEL, EV_RIGHT, Grid, Line,
+    Monitor, PanelRow, anchor, columns, scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -19,16 +19,23 @@ use windows_sys::Win32::{
             DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
             SetThreadDpiAwarenessContext,
         },
+        Input::KeyboardAndMouse::{TME_HOVER, TRACKMOUSEEVENT, TrackMouseEvent},
         WindowsAndMessaging::*,
     },
 };
 
+/// `WM_MOUSEHOVER` (winuser.h; windows-sys'te ayrı `Controls` özelliğinde)
+const WM_MOUSEHOVER: u32 = 0x02A1;
+/// Fare blokta bu kadar durunca `EV_HOVER`: üstünden geçerken panel açılmasın
+const HOVER_MS: u32 = 200;
+
 mod balloon;
 mod draw;
 mod find;
+mod panel;
 use draw::Image; // GdiPlus::Image ile karışmasın
 pub use find::*;
-use {balloon::*, draw::*};
+use {balloon::*, draw::*, panel::*};
 
 /// Sahip pencere + mesaj; pencere yordamı ve olay kancası buradan okur.
 // shortcut: süreç başına tek `Bar` (statik sahip / izleme listesi); ikinci `Bar` gerekirse pencere başına veri
@@ -60,6 +67,8 @@ fn post(ev: usize, block: isize) {
 
 /// Balon penceresinin `GWLP_USERDATA`'sı (bloklarda blok numarası, ≥ 0).
 const BUBBLE_DATA: isize = -1;
+/// Oturum panelinin `GWLP_USERDATA`'sı.
+const PANEL_DATA: isize = -2;
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // SAFETY: GWLP_USERDATA'ya `attach` blok numarasını, balon `BUBBLE_DATA` yazar.
@@ -71,7 +80,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             post(EV_BUBBLE, 0);
             0
         }
-        WM_RBUTTONUP if data() == BUBBLE_DATA => 0,
+        WM_LBUTTONUP if data() == PANEL_DATA => {
+            if let Some(key) = row_at((lp >> 16) as i16 as i32) {
+                post(EV_PANEL, key as isize);
+            }
+            0
+        }
+        WM_RBUTTONUP if data() < 0 => 0,
+        WM_MOUSEMOVE if data() >= 0 => {
+            let mut t = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_HOVER,
+                hwndTrack: hwnd,
+                dwHoverTime: HOVER_MS,
+            };
+            // SAFETY: yapı yerel, boyutu yazılı; pencere bizim.
+            unsafe { TrackMouseEvent(&mut t) };
+            0
+        }
+        WM_MOUSEHOVER if data() >= 0 => {
+            post(EV_HOVER, data());
+            0
+        }
         WM_LBUTTONUP => {
             post(EV_LEFT, data());
             0
@@ -174,6 +204,7 @@ pub struct Bar {
     blocks: Vec<Block>,
     /// Konuşma balonları, `Bubble` sırasıyla
     bubbles: [Balloon; 2],
+    panel: Panel,
     /// Son `place_bubbles` (tam ekran yoklaması, `bubble_track`)
     polled: Instant,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
@@ -213,6 +244,7 @@ impl Bar {
             gdip,
             hooks: Vec::new(),
             bubbles: [Balloon::new(), Balloon::new()],
+            panel: Panel::new(),
             polled: Instant::now(),
             paused: false,
             widget: None,
@@ -323,6 +355,7 @@ impl Bar {
     pub fn pause(&mut self) {
         self.paused = true;
         self.detach();
+        self.panel_hide();
         for b in &mut self.bubbles {
             b.hide();
         }
@@ -569,10 +602,10 @@ impl Bar {
 impl Drop for Bar {
     fn drop(&mut self) {
         self.detach();
-        for b in &self.bubbles {
-            if !b.hwnd.is_null() {
+        for h in self.bubbles.iter().map(|b| b.hwnd).chain([self.panel.hwnd]) {
+            if !h.is_null() {
                 // SAFETY: kendi penceremiz, bir kez.
-                unsafe { DestroyWindow(b.hwnd) };
+                unsafe { DestroyWindow(h) };
             }
         }
         if self.gdip != 0 {

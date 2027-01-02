@@ -15,6 +15,9 @@ const MAX_SESSIONS: usize = 16;
 const LABEL_MAX: usize = 24;
 /// Balonun ayrıntı satırı en fazla bu kadar karakter.
 const DETAIL_MAX: usize = 32;
+/// Oturum panelinde en çok bu kadar biten oturum ve oturum başına alt ajan satırı (ADR-0068 Faz 2)
+const PANEL_DONE: usize = 3;
+const PANEL_AGENTS: usize = 4;
 /// Plan (ADR-0067): en çok bu kadar adım, adım metni en çok `STEP_MAX` karakter saklanır.
 const STEPS_MAX: usize = 20;
 const STEP_MAX: usize = 80;
@@ -346,6 +349,8 @@ pub fn text(label: &Label, lang: Lang) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Session {
+    /// Süreç içinde tekrarlanmayan numara: panel tıkı oturumu bununla bulur (ADR-0068)
+    key: usize,
     source: Source,
     id: String,
     project: String,
@@ -364,6 +369,8 @@ struct Session {
     org: String,
     /// Son olayın zamanı (Unix s)
     at: i64,
+    /// Süren turun başlangıcı (Unix s)
+    started: i64,
     /// Plan adımları ve geçerli adım (ADR-0067); turlar arasında korunur
     plan: Vec<String>,
     step: Option<usize>,
@@ -392,6 +399,66 @@ impl Session {
             )
         } else {
             text(&self.label, lang)
+        }
+    }
+
+    fn row(&self, lang: Lang, now: i64, count_only: bool) -> PanelRow {
+        let step = match self.step.and_then(|i| Some((i, self.plan.get(i)?))) {
+            Some((i, t)) if self.kind != Kind::Done => {
+                let n = format!(
+                    "{} {}/{}",
+                    pick(lang, "Adım", "Step"),
+                    i + 1,
+                    self.plan.len()
+                );
+                join([n, cut(t, DETAIL_MAX)]).replace('\n', " · ")
+            }
+            _ => String::new(),
+        };
+        let tail = match self.label {
+            Label::Input => &self.last, // izin bekleyen araç
+            _ => &self.detail,
+        };
+        let parts = [self.status(lang), step, cut(tail, DETAIL_MAX)];
+        let names = pick(lang, "alt ajan", "subagent(s)");
+        let n = self.agents.len();
+        let mut agents: Vec<_> = self
+            .agents
+            .iter()
+            .take(if count_only { 0 } else { PANEL_AGENTS })
+            .map(|a| {
+                let label = if a.label.is_empty() {
+                    &a.kind
+                } else {
+                    &a.label
+                };
+                (label.clone(), elapsed(now - a.since, lang))
+            })
+            .collect();
+        if n > agents.len() {
+            let plus = if agents.is_empty() { "" } else { "+" };
+            agents.push((format!("{plus}{} {names}", n - agents.len()), String::new()));
+        }
+        let head = if self.title.is_empty() {
+            short_project(&self.project)
+        } else {
+            &self.title
+        };
+        let since = if self.kind == Kind::Working {
+            self.started
+        } else {
+            self.at
+        };
+        PanelRow {
+            key: self.key,
+            source: self.source,
+            org: self.org.clone(),
+            kind: self.kind,
+            head: cut(head, DETAIL_MAX),
+            status: join(parts).replace('\n', " · "),
+            elapsed: elapsed(now - since, lang),
+            agents,
+            openable: self.window != 0 || !self.host.is_empty(),
         }
     }
 
@@ -507,6 +574,33 @@ impl Session {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
     sessions: Vec<Session>,
+    /// Sıradaki `Session::key`
+    next_key: usize,
+}
+
+/// Oturum panelinin bir oturumu (ADR-0068 Faz 2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelRow {
+    pub key: usize,
+    pub source: Source,
+    pub org: String,
+    pub kind: Kind,
+    pub head: String,
+    pub status: String,
+    /// Çalışırken turun, diğerlerinde son durumun süresi
+    pub elapsed: String,
+    /// Alt ajanlar: (metin, süre)
+    pub agents: Vec<(String, String)>,
+    /// Penceresi ya da masaüstü kimliği biliniyor: tık oturumu açabilir
+    pub openable: bool,
+}
+
+fn elapsed(sec: i64, lang: Lang) -> String {
+    match sec.max(0) {
+        s @ ..60 => format!("{s} {}", pick(lang, "sn", "s")),
+        s @ ..3600 => format!("{} {}", s / 60, pick(lang, "dk", "min")),
+        s => format!("{} {}", s / 3600, pick(lang, "sa", "h")),
+    }
 }
 
 impl Activity {
@@ -576,6 +670,11 @@ impl Activity {
         match pos {
             Some(i) => {
                 let s = &mut self.sessions[i];
+                if ev.hook == Hook::UserPromptSubmit
+                    || matches!(s.label, Label::Done | Label::ApiError)
+                {
+                    s.started = now;
+                }
                 s.source = ev.source;
                 s.bg = bg;
                 (s.kind, s.label, s.at, s.detail) = (kind, label, now, detail);
@@ -599,7 +698,9 @@ impl Activity {
                         self.sessions.remove(i);
                     }
                 }
+                self.next_key += 1;
                 self.sessions.push(Session {
+                    key: self.next_key,
                     source: ev.source,
                     id: ev.session.clone(),
                     project: ev.project.clone(),
@@ -612,6 +713,7 @@ impl Activity {
                     host: ev.host.clone(),
                     org: ev.org.clone(),
                     at: now,
+                    started: now,
                     plan: Vec::new(),
                     step: None,
                     last: String::new(),
@@ -659,14 +761,30 @@ impl Activity {
     /// Yalnız çalışan (`true`) ya da yalnız dikkat isteyen (bekliyor / hata / bitti, `false`) oturumlar:
     /// iki balon ayrı içerik gösterir (ADR-0070).
     pub fn split(&self, working: bool) -> Self {
+        self.filter(|s| (s.kind == Kind::Working) == working)
+    }
+
+    /// Yalnız `key` numaralı oturum (panelde tıklanan satır).
+    pub fn only(&self, key: usize) -> Self {
+        self.filter(|s| s.key == key)
+    }
+
+    fn filter(&self, f: impl Fn(&Session) -> bool) -> Self {
         Self {
-            sessions: self
-                .sessions
-                .iter()
-                .filter(|s| (s.kind == Kind::Working) == working)
-                .cloned()
-                .collect(),
+            sessions: self.sessions.iter().filter(|s| f(s)).cloned().collect(),
+            next_key: self.next_key,
         }
+    }
+
+    /// Oturum paneli (ADR-0068 Faz 2): bütün açık oturumlar, `current` önceliğiyle; bitenlerin en yeni üçü.
+    pub fn panel(&self, lang: Lang, now: i64, count_only: bool) -> Vec<PanelRow> {
+        let mut list: Vec<&Session> = self.sessions.iter().collect();
+        list.sort_by_key(|s| (s.kind, std::cmp::Reverse(s.at)));
+        let open = list.iter().filter(|s| s.kind != Kind::Done).count();
+        list.truncate(open + PANEL_DONE); // `Done` sırada en sonda
+        list.into_iter()
+            .map(|s| s.row(lang, now, count_only))
+            .collect()
     }
 
     fn top(&self) -> Option<&Session> {
@@ -794,19 +912,25 @@ impl Activity {
 
     /// Balona tık: araç hatası kapanır, bitmiş tur silinir.
     pub fn dismiss_shown(&mut self, now: i64) -> bool {
-        let id = match self.split(false).top() {
-            Some(s) if matches!(s.kind, Kind::Done | Kind::Error) => s.id.clone(),
-            _ => return false,
+        let key = self.split(false).top().map(|s| s.key);
+        key.is_some_and(|k| self.dismiss(k, now))
+    }
+
+    /// `dismiss_shown`'ın `key` numaralı oturum için olanı; çalışan ve bekleyen oturuma dokunmaz.
+    pub fn dismiss(&mut self, key: usize, now: i64) -> bool {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.key == key) else {
+            return false;
         };
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id)
-            && matches!(s.label, Label::ToolFailed(_))
-        {
+        if !matches!(s.kind, Kind::Done | Kind::Error) {
+            return false;
+        }
+        if matches!(s.label, Label::ToolFailed(_)) {
             s.kind = Kind::Working;
             s.label = Label::Thinking;
             s.at = now;
             s.detail.clear();
         } else {
-            self.sessions.retain(|s| s.id != id);
+            self.sessions.retain(|s| s.key != key);
         }
         true
     }
@@ -979,6 +1103,54 @@ mod tests {
             a.verbose_lines(Lang::En, None, 10, false).unwrap().1,
             "Waiting for input\nBash"
         );
+    }
+
+    #[test]
+    fn panel_lists_sessions_by_priority() {
+        let mut a = Activity::default();
+        for (i, id) in ["d1", "d2", "d3", "d4"].into_iter().enumerate() {
+            a.apply(&ev(id, Hook::Stop, ""), i as i64);
+        }
+        let mut w = ev("w", Hook::UserPromptSubmit, "");
+        w.project = "low-mon-itor".into();
+        w.plan = Some(vec!["oku".into(), "yaz".into()]);
+        w.step = Some(Step::At(2));
+        a.apply(&w, 100);
+        let mut agent = ev("w", Hook::PreToolUse, "Agent");
+        (agent.tool_use_id, agent.detail) = ("t1".into(), "API taraması".into());
+        a.apply(&agent, 160);
+        a.apply(&ev("q", Hook::PreToolUse, "AskUserQuestion"), 170);
+
+        let p = a.panel(Lang::Tr, 225, false);
+        let kinds: Vec<_> = p.iter().map(|r| r.kind).collect();
+        use Kind::*;
+        assert_eq!(kinds, [Waiting, Working, Done, Done, Done]); // en eski biten (d1) yok
+        assert_eq!(p[1].head, "low-mon");
+        assert_eq!(p[1].status, "Agent… · Adım 2/2 · yaz · API taraması");
+        assert_eq!(p[1].elapsed, "2 dk"); // tur başından; son olaydan değil
+        assert_eq!(p[0].elapsed, "55 sn");
+        assert_eq!(p[1].agents, [("API taraması".into(), "1 dk".into())]);
+        let p = a.panel(Lang::Tr, 225, true);
+        assert_eq!(p[1].agents, [("1 alt ajan".into(), String::new())]);
+    }
+
+    #[test]
+    fn panel_click_finds_its_own_session() {
+        let mut a = Activity::default();
+        let mut stop = ev("a", Hook::Stop, "");
+        stop.window = 7;
+        a.apply(&stop, 1);
+        a.apply(&ev("b", Hook::Stop, ""), 2);
+        a.apply(&ev("c", Hook::UserPromptSubmit, ""), 3);
+        let key = |a: &Activity, id: &str| a.sessions.iter().find(|s| s.id == id).unwrap().key;
+        let (ka, kc) = (key(&a, "a"), key(&a, "c"));
+        assert_eq!(a.only(ka).shown_window(), Some(7)); // balonda "b" öndeydi
+        assert!(!a.dismiss(kc, 4) && a.dismiss(ka, 4));
+        assert!(!a.dismiss(ka, 4)); // kapanmış satıra ikinci tık
+        assert_eq!(a.sessions.len(), 2);
+        // kapanan oturumun numarası yeniden kullanılmaz
+        a.apply(&ev("d", Hook::Stop, ""), 5);
+        assert_ne!(key(&a, "d"), ka);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Gösterge / balon tıklaması: ilgili oturumu bulur ve öne getirir (ADR-0048, ADR-0053, ADR-0060).
 use super::*;
-use lowmon_taskbar::{EV_BUBBLE, EV_LEFT, EV_MOVED, EV_RIGHT};
+use lowmon_taskbar::{EV_BUBBLE, EV_HOVER, EV_LEFT, EV_MOVED, EV_PANEL, EV_RIGHT};
 
 /// Gösterge tıklamasında çağıranın yapacağı iş.
 #[derive(Debug, PartialEq, Eq)]
@@ -14,9 +14,37 @@ pub enum Click {
     Live,
 }
 
-/// Taskbar olayı; `block` = tıklanan blok (`EV_MOVED`'da anlamsız).
+/// Taskbar olayı; `block` = tıklanan blok (`EV_MOVED`'da anlamsız, `EV_PANEL`'de oturum numarası).
 pub fn on_bar(ev: usize, block: usize) -> Click {
+    let click = handle(ev, block);
+    if matches!(ev, EV_LEFT | EV_RIGHT | EV_PANEL) {
+        panel_close(block);
+    }
+    click
+}
+
+fn open_session(a: &lowmon_ai::activity::Activity) {
+    if let Some(w) = a.shown_window() {
+        focus_window(w);
+    }
+    if let Some(host) = a.shown_host() {
+        open_host_session(host);
+    }
+}
+
+fn handle(ev: usize, block: usize) -> Click {
     match ev {
+        EV_HOVER => {
+            panel_hover(block);
+            Click::None
+        }
+        EV_PANEL => {
+            open_session(&ACTIVITY.with_borrow(|a| a.only(block)));
+            activity_changed(|a| {
+                a.dismiss(block, now());
+            });
+            Click::None
+        }
         EV_MOVED => {
             BAR.with_borrow_mut(|b| b.as_mut().map(Bar::layout));
             Click::None
@@ -34,12 +62,7 @@ pub fn on_bar(ev: usize, block: usize) -> Click {
             if ev == EV_LEFT && a.shown_window().is_none() && a.shown_host().is_none() {
                 return Click::Report;
             }
-            if let Some(w) = a.shown_window() {
-                focus_window(w);
-            }
-            if let Some(host) = a.shown_host() {
-                open_host_session(host);
-            }
+            open_session(&a);
             if alert {
                 activity_changed(|a| {
                     a.dismiss_shown(now());
