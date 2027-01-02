@@ -1,7 +1,7 @@
 # ADR-0069: AI balonu şeffaflık ayarı ve üzerine gelince saydamlaşma
 - Tarih: 2026-12-22
 - Durum: Kabul (kullanıcı, 2026-12-22: "şeffaflık ayarı ekleyelim"; "üzerine gelince daha şeffaf olabilir"; "bitti ve cevap bekliyor gibi durumlardayken balon şeffaflaşmasın")
-- İlgili: ADR-0053 §8'in sabit "zemin ~%55 opak" kısmının yerini alır; ADR-0056 (tıklama), ADR-0067 (ayrıntılı balon)
+- İlgili: yerini ADR-0104 aldı; ADR-0053 §8'in sabit "zemin ~%55 opak" kısmının yerini alır; ADR-0056 (tıklama), ADR-0067 (ayrıntılı balon)
 
 ## Bağlam
 Sabit ~%55 opak zemin altındaki yazıyı okutmuyor; ayrıntılı balon çalışırken solmadığından alanı sürekli kapatıyor.

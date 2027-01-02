@@ -1,7 +1,7 @@
 # ADR-0056: Takılan güvenlik istemi alarmı, elle alarm kapatma, beklerken tıklanabilir balon
 - Tarih: 2026-12-13
 - Durum: Kabul (kullanıcı, 2026-12-13: "active alarm firewall hep kalıyor … nasıl resetlicez", "ai bubble waiting for answer ve done gibi actionlarda tıklanabilir olsun"); ADR-0053 karar 8'in "balon her zaman tıklama geçirgen" kısmının yerini alır
-- İlgili: ADR-0028 (alarm), ADR-0037 (ETW güvenlik istemi), ADR-0051 / ADR-0053 (balon), ADR-0055 (arayüz → tray komutu)
+- İlgili: balon tıklamasının yerini ADR-0104 aldı; ADR-0028 (alarm), ADR-0037 (ETW güvenlik istemi), ADR-0051 / ADR-0053 (balon), ADR-0055 (arayüz → tray komutu)
 
 ## Bağlam
 - `firewall` alarmı pencere kapandıktan sonra da aktif kaldı: 2026-12-13 00:48'de `PickerHost.exe` çalışmıyordu, alarm sürüyordu. Servis kapanışı yalnız ETW bitiş olayından öğreniyor; olay kaybolursa alarm, aynı türden yeni bir istem açılıp kapanana dek kalıyordu. Olayın neden kaybolduğu kanıtlanmadı; olası neden ETW tamponunun küçük olması (4 KB × 2–4) ve derleme gibi yoğun süreç açılışı.

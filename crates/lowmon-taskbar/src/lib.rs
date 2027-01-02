@@ -25,11 +25,11 @@ pub const EV_LEFT: usize = 1;
 pub const EV_RIGHT: usize = 2;
 /// Taskbar / bildirim alanı yer değiştirdi → `Bar::layout`
 pub const EV_MOVED: usize = 3;
-/// Dikkat balonuna sol tık (`Bubble::Alert`)
-pub const EV_BUBBLE: usize = 4;
-/// Fare blokta durdu → sahip oturum panelini açar (ADR-0068)
+/// Fare dururken oturum listesinde bekledi → sahip satır vurgusunu izler (ADR-0104)
+pub const EV_LIST: usize = 4;
+/// Fare blokta durdu → sahip oturum listesini büyütür (ADR-0104)
 pub const EV_HOVER: usize = 5;
-/// Oturum panelinde satıra sol tık; `lp` = `PanelRow::key`
+/// Listede satıra sol tık; `lp` = `PanelRow::key`
 pub const EV_PANEL: usize = 6;
 
 /// Bir hücre: metin + renk.
@@ -52,8 +52,8 @@ pub struct PanelRow {
     pub accent: Option<u32>,
     /// Alt ajan: alçak satır, başlık durum sütununa taşabilir
     pub agent: bool,
-    /// Üstünde ayırıcı çizgi
-    pub rule: bool,
+    /// Çalışan oturum: liste küçükken tık alttaki pencereye geçer
+    pub pass: bool,
 }
 
 /// AI sağlayıcısı (ADR-0046). Simge maskesi yoksa yerine baş harf çizilir.
@@ -226,38 +226,6 @@ impl BubbleAgents {
     }
 }
 
-/// İki konuşma balonu (ADR-0070).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bubble {
-    /// Altta: fareyi geçirir, üzerine gelince saydamlaşır
-    Working,
-    /// Üstte: bekliyor / hata / bitti; tıklanır (`EV_BUBBLE`)
-    Alert,
-}
-
-/// Dikkat balonunun yukarı kayması: alttaki balonla yatayda çakışıyorsa onun yüksekliği, yoksa 0; alttakini
-/// iki yönde izler. `hold` (imleç dikkat balonunda): aşağı inmez, tıklanırken kaçmasın (ADR-0078).
-pub fn lift(prev: i32, working_h: i32, overlap: bool, hold: bool) -> i32 {
-    let h = if overlap { working_h } else { 0 };
-    if hold { prev.max(h) } else { h }
-}
-
-/// `bubble_transparency` varsayılanı
-const BUBBLE_TRANSPARENCY: u8 = 45;
-
-/// Balon zemininin alfası. `working` değilse (bekliyor / hata / bitti) varsayılandan daha şeffaf olmaz (ADR-0069).
-pub fn bubble_bg_alpha(transparency: u8, working: bool) -> u8 {
-    let t = transparency.min(if working { 90 } else { BUBBLE_TRANSPARENCY });
-    (255 * (100 - u32::from(t)) / 100) as u8
-}
-
-/// Yumuşak geçişin bir karesi: kalan farkın dörtte biri (hızlı başlar, yavaşlar), en az 4.
-pub fn ease(cur: u8, target: u8) -> u8 {
-    let diff = cur.abs_diff(target);
-    let step = diff.div_ceil(4).max(4).min(diff);
-    if cur < target { cur + step } else { cur - step }
-}
-
 /// `[ai]`: AI kullanım bloğu.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -265,18 +233,19 @@ pub struct Ai {
     pub enabled: bool,
     /// Bloğun monitörü; yoksa ortak `monitor`
     pub monitor: Option<Monitor>,
-    /// Claude Code etkinlik balonu (ADR-0034)
+    /// Bloğun üstündeki oturum listesi (ADR-0034, ADR-0104)
     pub bubble: bool,
-    /// Balon yazı boyu (pt); yoksa ortak `font_pt` (issue #101: 32 px taskbar'da küçük kalıyordu)
+    /// Liste yazı boyu (pt); yoksa ortak `font_pt` (issue #101: 32 px taskbar'da küçük kalıyordu)
     pub bubble_pt: Option<f32>,
     /// Uzun satırlar: `S %8 · 2s14dk` (ADR-0080); varsayılan kısa `%8 · 2s`
     pub long_lines: bool,
-    /// Ayrıntılı balon: plan adımı + son araç, daktilo / kayan yazı (ADR-0067)
-    pub bubble_verbose: bool,
     /// Alt ajan ayrıntı düzeyi (ADR-0068 Faz 1): `list` / `steps` / `count`
     pub bubble_agents: BubbleAgents,
-    /// Balon zemininin şeffaflığı, % (0–90; ADR-0069)
-    pub bubble_transparency: u8,
+    /// Kalkan anahtarlar (ADR-0104): eski dosya `deny_unknown_fields`'e takılıp bütünüyle reddedilmesin
+    #[serde(rename = "bubble_verbose")]
+    _verbose: serde::de::IgnoredAny,
+    #[serde(rename = "bubble_transparency")]
+    _transparency: serde::de::IgnoredAny,
     /// Gösterilen sağlayıcılar, soldan sağa değil sağdan sola dizilir (ilki sistem ızgarasına yakın)
     pub providers: Vec<Provider>,
     /// `side`: yan yana bloklar; `rotate`: tek blok, `rotate_sec` aralıkla dönüşümlü
@@ -296,9 +265,9 @@ impl Default for Ai {
             bubble: true,
             bubble_pt: None,
             long_lines: false,
-            bubble_verbose: false,
             bubble_agents: BubbleAgents::List,
-            bubble_transparency: BUBBLE_TRANSPARENCY,
+            _verbose: serde::de::IgnoredAny,
+            _transparency: serde::de::IgnoredAny,
             providers: vec![Provider::Claude],
             mode: AiMode::Side,
             rotate_sec: 8,
@@ -623,42 +592,12 @@ pub fn anchor(
 
 #[cfg(test)]
 mod tests {
+    /// ADR-0104'te kalkan anahtarlar dosyanın geri kalanını geçersiz kılmaz.
     #[test]
-    fn bubble_transparency() {
-        let t = |s: &str| Config::parse(s).unwrap().ai.bubble_transparency;
-        assert_eq!(t(""), 45);
-        assert_eq!(t("[ai]\nbubble_transparency = 70"), 70);
-        assert_eq!(bubble_bg_alpha(45, true), 0x8C); // eski sabit zemin
-        assert_eq!(bubble_bg_alpha(0, true), 255);
-        assert_eq!(bubble_bg_alpha(255, true), bubble_bg_alpha(90, true));
-        // bekliyor / bitti: daha şeffaf olmaz, daha opak olabilir
-        assert_eq!(bubble_bg_alpha(80, false), 0x8C);
-        assert_eq!(bubble_bg_alpha(0, false), 255);
-    }
-
-    #[test]
-    fn alert_bubble_lift() {
-        assert_eq!(lift(0, 80, false, false), 0); // yan yana bloklar: kendi bloğunun hemen üstünde
-        assert_eq!(lift(0, 80, true, false), 80);
-        assert_eq!(lift(80, 60, true, false), 60); // alttaki alçalınca iner
-        assert_eq!(lift(80, 0, true, false), 0); // alttaki kapandı → bloğa iner
-        assert_eq!(lift(80, 60, false, false), 0);
-        assert_eq!(lift(80, 0, false, true), 80); // imleç üstünde: kıpırdamaz
-        assert_eq!(lift(80, 100, true, true), 100);
-    }
-
-    #[test]
-    fn ease_reaches_target() {
-        for (from, to) in [(255u8, 51u8), (51, 255)] {
-            let (mut a, mut n) = (from, 0);
-            while a != to {
-                let next = ease(a, to);
-                assert!(next.abs_diff(to) < a.abs_diff(to));
-                (a, n) = (next, n + 1);
-            }
-            assert!((8..=16).contains(&n), "{n} kare"); // ~16 ms kareyle 130–260 ms
-        }
-        assert_eq!(ease(51, 51), 51);
+    fn retired_bubble_keys_are_ignored() {
+        let c =
+            Config::parse("[ai]\nbubble_verbose = true\nbubble_transparency = 70\nrotate_sec = 5");
+        assert_eq!(c.unwrap().ai.rotate_sec, 5);
     }
 
     #[test]
@@ -671,14 +610,11 @@ providers = [\"claude\", \"gemini\"]
 mode = \"rotate\"
 rotate_sec = 5
 bubble_pt = 11.5
-bubble_verbose = true
 antigravity_claude_gpt = false",
         )
         .unwrap();
         assert_eq!(c.ai.bubble_pt, Some(11.5));
         assert_eq!(Config::default().ai.bubble_pt, None);
-        // ADR-0067: ayrıntılı balon isteğe bağlı, eski dosyalar bugünkü davranışta kalır
-        assert!(c.ai.bubble_verbose && c.ai.bubble && !Config::default().ai.bubble_verbose);
         assert_eq!(c.ai.providers, [Provider::Claude, Provider::Gemini]);
         assert_eq!(c.ai.mode, AiMode::Rotate);
         assert!(c.ai.antigravity_gemini && !c.ai.antigravity_claude_gpt);

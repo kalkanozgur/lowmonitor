@@ -1,11 +1,10 @@
 //! Win32 tarafı: taskbar bulma, alt pencere, olay kancası, GDI+ çizim.
 use crate::{
-    Bubble, Config, EV_BUBBLE, EV_HOVER, EV_LEFT, EV_MOVED, EV_PANEL, EV_RIGHT, Grid, Line,
-    Monitor, PanelRow, anchor, columns, scale, widget,
+    Config, EV_HOVER, EV_LEFT, EV_LIST, EV_MOVED, EV_PANEL, EV_RIGHT, Grid, Monitor, PanelRow,
+    anchor, columns, scale, widget,
 };
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::{
@@ -26,16 +25,16 @@ use windows_sys::Win32::{
 
 /// `WM_MOUSEHOVER` (winuser.h; windows-sys'te ayrı `Controls` özelliğinde)
 const WM_MOUSEHOVER: u32 = 0x02A1;
-/// Fare blokta bu kadar durunca `EV_HOVER`: üstünden geçerken panel açılmasın
+/// Fare blokta bu kadar durunca `EV_HOVER`: üstünden geçerken liste büyümesin
 const HOVER_MS: u32 = 200;
 
-mod balloon;
 mod draw;
 mod find;
-mod panel;
+mod fullscreen;
+mod list;
 use draw::Image; // GdiPlus::Image ile karışmasın
 pub use find::*;
-use {balloon::*, draw::*, panel::*};
+use {draw::*, fullscreen::*, list::*};
 
 /// Sahip pencere + mesaj; pencere yordamı ve olay kancası buradan okur.
 // shortcut: süreç başına tek `Bar` (statik sahip / izleme listesi); ikinci `Bar` gerekirse pencere başına veri
@@ -65,29 +64,23 @@ fn post(ev: usize, block: isize) {
     };
 }
 
-/// Balon penceresinin `GWLP_USERDATA`'sı (bloklarda blok numarası, ≥ 0).
-const BUBBLE_DATA: isize = -1;
-/// Oturum panelinin `GWLP_USERDATA`'sı.
-const PANEL_DATA: isize = -2;
+/// Oturum listesinin `GWLP_USERDATA`'sı (bloklarda blok numarası, ≥ 0).
+const LIST_DATA: isize = -1;
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // SAFETY: GWLP_USERDATA'ya `attach` blok numarasını, balon `BUBBLE_DATA` yazar.
+    // SAFETY: GWLP_USERDATA'ya `attach` blok numarasını, liste `LIST_DATA` yazar.
     let data = || unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
     match msg {
         // Tık taskbar'ı (explorer) öne almasın
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-        WM_LBUTTONUP if data() == BUBBLE_DATA => {
-            post(EV_BUBBLE, 0);
-            0
-        }
-        WM_LBUTTONUP if data() == PANEL_DATA => {
+        WM_LBUTTONUP if data() == LIST_DATA => {
             if let Some(key) = row_at((lp >> 16) as i16 as i32) {
                 post(EV_PANEL, key as isize);
             }
             0
         }
         WM_RBUTTONUP if data() < 0 => 0,
-        WM_MOUSEMOVE if data() >= 0 => {
+        WM_MOUSEMOVE => {
             let mut t = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_HOVER,
@@ -98,8 +91,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             unsafe { TrackMouseEvent(&mut t) };
             0
         }
-        WM_MOUSEHOVER if data() >= 0 => {
-            post(EV_HOVER, data());
+        WM_MOUSEHOVER => {
+            match data() {
+                LIST_DATA => post(EV_LIST, 0),
+                block => post(EV_HOVER, block),
+            }
             0
         }
         WM_LBUTTONUP => {
@@ -202,11 +198,7 @@ pub struct Bar {
     gdip: usize,
     hooks: Vec<HWINEVENTHOOK>,
     blocks: Vec<Block>,
-    /// Konuşma balonları, `Bubble` sırasıyla
-    bubbles: [Balloon; 2],
-    panel: Panel,
-    /// Son `place_bubbles` (tam ekran yoklaması, `bubble_track`)
-    polled: Instant,
+    list: List,
     /// Widget düğmesi konumu: UIA ayrı worker thread'de (ilk ihtiyaçta kurulur), burası yalnız önbelleğe bakar.
     // shortcut: düğme genişliği olaysız değişirse (hava durumu metni) kenar sonraki tam yerleşime (EV_MOVED / tema / DPI) kadar eski kalır
     widget: Option<widget::Finder>,
@@ -243,9 +235,7 @@ impl Bar {
             cfg,
             gdip,
             hooks: Vec::new(),
-            bubbles: [Balloon::new(), Balloon::new()],
-            panel: Panel::new(),
-            polled: Instant::now(),
+            list: List::new(),
             paused: false,
             widget: None,
             blocks: monitors
@@ -300,7 +290,7 @@ impl Bar {
         done
     }
 
-    /// Yalnız simge değiştiyse (yanıp sönme / dalga) hazır resmi basar: yerleşim, widget ve balon sorgusu
+    /// Yalnız simge değiştiyse (yanıp sönme / dalga) hazır resmi basar: yerleşim, widget ve liste sorgusu
     /// yok. Taskbar kayınca `EV_MOVED` → `layout`. `false`: tam `place` gerekir.
     fn swap_icon(&self, block: usize, grid: &Grid) -> bool {
         let b = &self.blocks[block];
@@ -349,16 +339,13 @@ impl Bar {
         self.layout();
     }
 
-    /// Uyku / ekran değişimi başladı: blok pencereleri explorer'ın taskbar'ından sökülür, balon gizlenir;
+    /// Uyku / ekran değişimi başladı: blok pencereleri explorer'ın taskbar'ından sökülür, liste gizlenir;
     /// `reset`'e kadar yeniden kurulmaz. Explorer taskbar'ı yeniden kurarken bizim alt pencerelerimizi
     /// beklemesin (`AppHangXProcB1`, P6 = lowmon-tray; ADR-0053).
     pub fn pause(&mut self) {
         self.paused = true;
         self.detach();
-        self.panel_hide();
-        for b in &mut self.bubbles {
-            b.hide();
-        }
+        self.list.hide();
     }
 
     /// `EV_MOVED`, tema, DPI: tüm blokları yeniden konumla + çiz.
@@ -374,7 +361,7 @@ impl Bar {
             return; // içerik saklandı; `reset` hepsini çizer
         }
         if self.blocks.iter().all(|b| b.grid.is_none()) {
-            self.place_bubbles(); // blok gizlendi → balon da
+            self.place_list(); // blok gizlendi → liste de
             return;
         }
         let _dpi = Pmv2::enter();
@@ -453,7 +440,7 @@ impl Bar {
                 dock.right -= b.w + dock.gap;
             }
         }
-        self.place_bubbles(); // blok yer değiştirdiyse / gizlendiyse balon izler
+        self.place_list(); // blok yer değiştirdiyse / gizlendiyse liste izler
     }
 
     /// Taskbar'daki widget düğmesinin sol kenarı (istemci x'i); bloklamaz, önbellekten gelir.
@@ -602,11 +589,9 @@ impl Bar {
 impl Drop for Bar {
     fn drop(&mut self) {
         self.detach();
-        for h in self.bubbles.iter().map(|b| b.hwnd).chain([self.panel.hwnd]) {
-            if !h.is_null() {
-                // SAFETY: kendi penceremiz, bir kez.
-                unsafe { DestroyWindow(h) };
-            }
+        if !self.list.hwnd.is_null() {
+            // SAFETY: kendi penceremiz, bir kez.
+            unsafe { DestroyWindow(self.list.hwnd) };
         }
         if self.gdip != 0 {
             // SAFETY: GdiplusStartup'tan alınan jeton; aile dışındaki GDI+ nesneleri çizim sonunda silindi.

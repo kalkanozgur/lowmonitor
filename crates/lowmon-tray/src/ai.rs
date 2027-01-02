@@ -4,7 +4,7 @@
 //! İşçi durum değişince `WM_AI` gönderir; kalan süre metni için 30 s'lik zamanlayıcı yeniden çizer.
 use lowmon_ai::{Config, Running, State, api::Window, text, text::tr, usage, usage::Level};
 use lowmon_deck::{AI_TEXT_MAX, AiUsage, AiWindow};
-use lowmon_taskbar::{AiMode, Bar, Bubble, Grid, Line, Provider};
+use lowmon_taskbar::{AiMode, Bar, Grid, Line, Provider};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -20,9 +20,9 @@ mod gemini;
 mod grid;
 mod hooks;
 mod key;
+mod list;
 mod menu;
-mod panel;
-pub use {bubble::*, focus::*, hooks::*, key::*, menu::*, panel::*};
+pub use {bubble::*, focus::*, hooks::*, key::*, list::*, menu::*};
 use {gemini::*, grid::*};
 
 pub const WM_AI: u32 = WM_APP + 3;
@@ -74,14 +74,7 @@ thread_local! {
     static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// `[ai] bubble`
     static BUBBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    /// `[ai] bubble_verbose` (ADR-0067)
-    static VERBOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static AGENT_COUNT_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static TOOL_MINUTES: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
-    /// Ayrıntılı balon animasyonu: (adım değişim anı ms, son çizilen kare, sürüyor mu)
-    static ANIM: std::cell::Cell<(i64, u32, bool)> = const { std::cell::Cell::new((0, 0, false)) };
-    /// Son gösterilen plan adımları ve animasyonlarının başlangıcı (ms); sondaki şu an balonda
-    static STEPS_SEEN: RefCell<Vec<(bubble::Step, i64)>> = const { RefCell::new(Vec::new()) };
     /// Log'a yazılmış Antigravity araç adları (veri toplama, ADR-0067; süreç başına bir kez)
     static AG_TOOLS: RefCell<std::collections::HashSet<String>> = RefCell::default();
     /// Log'a yazılmış Claude alt ajan olay türleri (veri toplama, ADR-0068 Faz 0; süreç başına bir kez)
@@ -105,7 +98,7 @@ thread_local! {
     static BLINK_LAST: std::cell::Cell<Option<BlinkKey>> = const { std::cell::Cell::new(None) };
     /// Taskbar satırları uzun biçimde mi (`[ai] long_lines`, ADR-0080)
     static LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Tray penceresi (balon zamanlayıcısı için)
+    /// Tray penceresi (zamanlayıcılar için)
     static OWNER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// ai.toml / taskbar.toml okuma hatası (varsayılanla devam edilir)
     static CFG_ERR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -172,7 +165,6 @@ pub fn start(hwnd: HWND) {
     }
     SHOW.set(tb.ai.enabled);
     BUBBLE.set(tb.ai.bubble);
-    VERBOSE.set(tb.ai.bubble_verbose);
     AGENT_COUNT_ONLY.set(tb.ai.bubble_agents == lowmon_taskbar::BubbleAgents::Count);
     LONG.set(tb.ai.long_lines);
     AG_POOLS.set((tb.ai.antigravity_gemini, tb.ai.antigravity_claude_gpt));
@@ -207,7 +199,7 @@ pub fn start(hwnd: HWND) {
     // SAFETY: kendi penceremiz; aynı kimlik yeniden kurulursa süre güncellenir.
     unsafe { SetTimer(hwnd, TIMER, TICK_MS, None) };
     render();
-    show_activity(); // ayar yeniden yüklendiyse balon yeni göstergeye taşınır
+    show_activity(); // ayar yeniden yüklendiyse liste yeni göstergeye taşınır
 }
 
 pub fn stop(hwnd: HWND) {
@@ -218,7 +210,7 @@ pub fn stop(hwnd: HWND) {
     }
     crate::sys::stop();
     BAR.set(None);
-    sync_screen();
+    list_stop();
     AI.set(None);
 }
 
@@ -381,12 +373,9 @@ pub fn drain_hooks() {
     }
 }
 
-/// Etkinlik durumunu değiştirir; gösterilecek durum değiştiyse balonu ve Claude simgesini günceller.
+/// Etkinlik durumunu değiştirir; listeyi, oturum durumu değiştiyse blok simgelerini de günceller.
 fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
     let (changed, wait) = ACTIVITY.with_borrow_mut(|a| {
-        let keys =
-            |a: &lowmon_ai::activity::Activity| [true, false].map(|w| bubble_key(&a.split(w)));
-        // Simge sayaçları ve OpenCode simgesi, balondaki öncelikli oturum değişmese de güncellenmeli
         let tally = |a: &lowmon_ai::activity::Activity| {
             use lowmon_ai::activity::Source;
             [
@@ -401,10 +390,10 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
                     .collect::<Vec<_>>()
             })
         };
-        let (before, waited, had) = (keys(a), a.any_waiting(), tally(a));
+        let (waited, had) = (a.any_waiting(), tally(a));
         f(a);
         let wait = (a.any_waiting() != waited).then_some(!waited);
-        (keys(a) != before || tally(a) != had, wait)
+        (tally(a) != had, wait)
     });
     if let Some(raise) = wait {
         input_alarm(raise); // kilit dışında: deck geri çağrısı ACTIVITY'ye dokunabilir
@@ -418,8 +407,8 @@ fn activity_changed(f: impl FnOnce(&mut lowmon_ai::activity::Activity)) {
         // SAFETY: kendi penceremiz.
         unsafe { SetTimer(OWNER.get() as HWND, TIMER_LINGER, ms, None) };
     }
+    show_activity(); // satır metni, simge durumu değişmeden de değişir
     if changed {
-        show_activity();
         render(); // simge rengi (render içindeki prune bir şey düşürmezse buraya dönmez)
     }
 }
@@ -436,7 +425,7 @@ fn recreate_bar(blocks: usize) {
     BAR.set(None);
     BAR.set(Some(Bar::new(hwnd, WM_BAR, tb, &monitors)));
     crate::sys::render();
-    show_activity(); // yeni göstergenin balonları boş: süren "çalışıyor / bekliyor" kaybolmasın
+    show_activity(); // yeni göstergenin listesi boş: süren "çalışıyor / bekliyor" kaybolmasın
 }
 
 /// Son durumla göstergeyi çizer (veri hiç yoksa gizler) ve deck'e yayınlar (değiştiyse gider).
@@ -447,12 +436,6 @@ pub fn render() {
         activity_changed(|a| {
             a.prune(now);
         });
-    }
-    if VERBOSE.get()
-        && BUBBLE.get()
-        && ACTIVITY.with_borrow(|a| a.split(true).shown_tool_minutes(now)) != TOOL_MINUTES.get()
-    {
-        show_activity();
     }
     AI.with_borrow(|a| {
         let Some((cfg, run)) = a else { return };
@@ -485,7 +468,7 @@ pub fn render() {
             }
             let light = lowmon_taskbar::light_theme();
             RENDERED.set((lowmon_ai::fetch::now_ms(), light));
-            // Her Claude bloğu kendi hesabının oturumlarıyla yanar (balon gösterilenin bloğundan, `bubble_block`)
+            // Her Claude bloğu kendi hesabının oturumlarıyla yanar
             let bare = |(p, i): (Provider, usize)| match p {
                 Provider::Claude if LABELS.with_borrow(|l| !l.is_empty()) => {
                     account_grid(&st, i, cfg, now, light, account_rgb(i, light))

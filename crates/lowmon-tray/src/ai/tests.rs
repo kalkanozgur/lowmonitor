@@ -24,45 +24,6 @@ fn blink_is_smooth_and_time_based() {
 }
 
 /// 5 dk girdi yoksa animasyon durur; tik sayacının dönmesi "yok" saydırmaz.
-/// İki oturum balonu sırayla alırken kayan yazı yine iki turda biter: 5 dakikada kare sayısı sınırlı.
-#[test]
-fn scroll_ends_while_two_sessions_alternate() {
-    use lowmon_ai::activity::{FRAME_MS, step_frame};
-    let step = |i: usize| {
-        Some((
-            i,
-            5,
-            format!("{i}. adım: kırk karakterden uzun bir plan adımı metni"),
-        ))
-    };
-    let mut seen = Vec::new();
-    let moving = (0..300_000 / FRAME_MS)
-        .map(|k| k * FRAME_MS)
-        .filter(|now| {
-            let s = step((now / 3000 % 2) as usize); // balon 3 s'de bir el değiştirir
-            let text = s.as_ref().unwrap().2.clone();
-            let (t0, _) = step_start(&mut seen, s, *now);
-            step_frame(&text, Some(((now - t0) / FRAME_MS) as u32)).1
-        })
-        .count();
-    assert!((1..=150).contains(&moving), "{moving} / 1200 kare");
-}
-
-#[test]
-fn step_animation_resumes_and_new_step_starts_over() {
-    let s = |i| Some((i, 9, "adım".to_string()));
-    let mut seen = Vec::new();
-    assert_eq!(step_start(&mut seen, s(0), 10), (10, true));
-    assert_eq!(step_start(&mut seen, s(0), 20), (10, false));
-    assert_eq!(step_start(&mut seen, s(1), 30), (30, true));
-    assert_eq!(step_start(&mut seen, s(0), 40), (10, true));
-    for i in 2..20 {
-        step_start(&mut seen, s(i), 50);
-    }
-    assert!(seen.len() <= 8);
-    assert_eq!(step_start(&mut seen, s(0), 60), (60, true)); // çoktan unutuldu
-}
-
 #[test]
 fn away_after_five_minutes_without_input() {
     assert!(!is_away(1000, 1000 + 299_999));
@@ -387,20 +348,20 @@ fn open_panel_keeps_rows_in_place() {
     };
     assert_eq!(run(&[3, 1, 2]), [3, 1, 2]); // açılış: öncelik sırası
     assert_eq!(run(&[2, 3, 1]), [3, 1, 2]); // öncelik değişti, satırlar yerinde
-    assert_eq!(run(&[2, 9, 1]), [9, 1, 2]); // yeni oturum üste, kapanan düşer
+    assert_eq!(run(&[2, 9, 1]), [1, 2, 9]); // yeni oturum sona (ekranda üste), kapanan düşer
 }
 
 #[test]
-fn panel_rows_mark_state_and_groups() {
+fn rows_put_the_most_important_session_next_to_the_block() {
     use lowmon_ai::activity::Kind::*;
-    let mut list = [(1, Waiting), (2, Working), (3, Done), (4, Done)].map(|(k, s)| panel_row(k, s));
-    list[1].agents = vec![("tarama".into(), "1 dk".into())];
+    let mut list = [(1, Waiting), (2, Done), (3, Working)].map(|(k, s)| panel_row(k, s));
+    list[2].agents = vec![("tarama".into(), "1 dk".into())];
     let rows = rows_of(&list, 2, false);
     let keys: Vec<_> = rows.iter().map(|r| r.key).collect();
-    assert_eq!(keys, [1, 2, 2, 3, 4, 0]); // alt ajan üst oturumu açar, "+2" tıklanmaz
-    let rules: Vec<_> = rows.iter().filter(|r| r.rule).map(|r| r.key).collect();
-    assert_eq!(rules, [3]); // tek çizgi, bitenlerin başında
-    assert!(rows[0].accent.is_some() && rows[1].accent.is_none());
+    assert_eq!(keys, [0, 3, 3, 2, 1]); // "+2" üstte ve tıklanmaz; alt ajan üst oturumu açar
+    let pass: Vec<_> = rows.iter().map(|r| r.pass).collect();
+    assert_eq!(pass, [false, true, false, false, false]); // yalnız çalışan tıkı geçirir
+    assert!(rows[4].accent.is_some() && rows[1].accent.is_none());
     let mut marks: Vec<_> = [Waiting, Error, Working, Done]
         .map(|k| {
             rows_of(&[panel_row(1, k)], 0, false)[0].cells[0]
@@ -408,13 +369,9 @@ fn panel_rows_mark_state_and_groups() {
                 .clone()
         })
         .into();
+    marks.sort();
     marks.dedup();
     assert_eq!(marks.len(), 4); // durum renksiz de ayrılır
-    // yalnız bitenler, ya da açıkken sıraya karışmış biten: çizgi yok
-    assert!(rows_of(&list[2..], 0, false).iter().all(|r| !r.rule));
-    list.swap(1, 3);
-    list.swap(2, 3);
-    assert!(rows_of(&list[..3], 0, false).iter().all(|r| !r.rule));
 }
 
 /// WCAG AA: panel yazısı düz ve vurgulu zeminde en az 4,5:1.

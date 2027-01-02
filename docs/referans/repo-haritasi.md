@@ -97,12 +97,12 @@ Ana iş parçacığı pencere mesaj döngüsüdür (`main.rs`, `LowMonitorTray`)
 | `main.rs`, `single.rs`, `guard.rs` | açılış, mesaj döngüsü; tek örnek (askıdaki tray'i sonlandırıp devralır); taşınmış ajan klasörüne erişemeyen tray'i Gezgin'den yeniden başlatma |
 | `menu.rs`, `status.rs`, `prefs.rs` | sağ tık menüsü, arayüze durum, `tray.toml` |
 | `sys.rs`, `sys/smart.rs` | sensör okuma, sistem ızgarasının içeriği, renk kademeleri |
-| `ai.rs`, `ai/` | AI göstergesi: `grid` hücreler, `bubble` balon + animasyon, `panel` oturum paneli (açma, izleme, satırlar), `focus` tıkta oturumu öne getirme, `hooks` kur / kaldır, `gemini` Antigravity havuzları, `key` sessionKey |
+| `ai.rs`, `ai/` | AI göstergesi: `grid` hücreler, `bubble` simge renkleri + animasyon, `list` oturum listesi (büyüme, izleme, satırlar), `focus` tıkta oturumu öne getirme, `hooks` kur / kaldır, `gemini` Antigravity havuzları, `key` sessionKey |
 | `icon.rs`, `shell.rs` | simge çizimi; simgeyi saatin yanına alma, menü teması |
 | `update.rs`, `update_ui.rs`, `diag.rs`, `volume.rs`, `autostart.rs`, `pipe.rs` | güncelleme, tanılama raporu, ses tekerleği, otomatik başlatma, servis verisi |
 
 ### lowmon-taskbar: göstergeyi çizer
-İçeriği bilmez, tray verir (`Grid`, `Icon`, `Line`). `lib.rs` model + `taskbar.toml`; `bar.rs` pencereler ve olaylar; `bar/draw.rs` GDI+; `bar/balloon.rs` AI balonu; `bar/panel.rs` oturum paneli; `bar/find.rs` taskbar'ı bulma; `widget.rs` Pencere Öğeleri düğmesinin yeri.
+İçeriği bilmez, tray verir (`Grid`, `Icon`, `Line`). `lib.rs` model + `taskbar.toml`; `bar.rs` pencereler ve olaylar; `bar/draw.rs` GDI+; `bar/list.rs` AI oturum listesi; `bar/fullscreen.rs` tam ekran denetimi; `bar/find.rs` taskbar'ı bulma; `widget.rs` Pencere Öğeleri düğmesinin yeri.
 
 ### lowmon-ai: kota, token, etkinlik
 `worker::start` (`lib.rs`) tek işçi iş parçacığı açar.

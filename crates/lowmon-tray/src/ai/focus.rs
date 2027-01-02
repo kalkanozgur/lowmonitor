@@ -1,6 +1,6 @@
-//! Gösterge / balon tıklaması: ilgili oturumu bulur ve öne getirir (ADR-0048, ADR-0053, ADR-0060).
+//! Gösterge / liste tıklaması: ilgili oturumu bulur ve öne getirir (ADR-0048, ADR-0053, ADR-0060).
 use super::*;
-use lowmon_taskbar::{EV_BUBBLE, EV_HOVER, EV_LEFT, EV_MOVED, EV_PANEL, EV_RIGHT};
+use lowmon_taskbar::{EV_HOVER, EV_LEFT, EV_LIST, EV_MOVED, EV_PANEL, EV_RIGHT};
 
 /// Gösterge tıklamasında çağıranın yapacağı iş.
 #[derive(Debug, PartialEq, Eq)]
@@ -18,31 +18,44 @@ pub enum Click {
 pub fn on_bar(ev: usize, block: usize) -> Click {
     let click = handle(ev, block);
     if matches!(ev, EV_LEFT | EV_RIGHT | EV_PANEL) {
-        panel_close(block);
+        list_close(block);
     }
     click
 }
 
-fn open_session(a: &lowmon_ai::activity::Activity) {
+/// Oturumun penceresini öne getirir / masaüstünde açar; biten ya da hatalı kaydı listeden düşürür.
+/// Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
+fn open_session(key: usize) {
+    let a = ACTIVITY.with_borrow(|a| a.only(key));
     if let Some(w) = a.shown_window() {
         focus_window(w);
     }
     if let Some(host) = a.shown_host() {
         open_host_session(host);
     }
+    activity_changed(|a| {
+        a.dismiss(key, now());
+    });
+}
+
+fn front_session() -> Option<usize> {
+    let key = BAR.with_borrow(|b| b.as_ref()?.list_front())?;
+    let a = ACTIVITY.with_borrow(|a| a.only(key));
+    (a.shown_window().is_some() || a.shown_host().is_some()).then_some(key)
 }
 
 fn handle(ev: usize, block: usize) -> Click {
     match ev {
         EV_HOVER => {
-            panel_hover(block);
+            list_hover(block);
+            Click::None
+        }
+        EV_LIST => {
+            list_watch();
             Click::None
         }
         EV_PANEL => {
-            open_session(&ACTIVITY.with_borrow(|a| a.only(block)));
-            activity_changed(|a| {
-                a.dismiss(block, now());
-            });
+            open_session(block);
             Click::None
         }
         EV_MOVED => {
@@ -50,24 +63,9 @@ fn handle(ev: usize, block: usize) -> Click {
             Click::None
         }
         EV_LEFT if block == crate::sys::BLOCK => Click::Live,
-        // Balona ya da balon görünürken AI bloğuna tık o oturumun penceresini öne getirir (ADR-0053);
-        // yalnız ekrandaki dikkat balonu kapanır: "bitti" / API hatası silinir, araç hatası çalışmaya döner.
-        // Tık bu sürece girdi olarak geldiğinden `SetForegroundWindow` ön plan kilidine takılmaz.
-        EV_BUBBLE | EV_LEFT if BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::bubble_visible)) => {
-            let alert = BAR.with_borrow(|b| b.as_ref().is_some_and(Bar::alert_visible));
-            if ev == EV_BUBBLE && !alert {
-                return Click::None;
-            }
-            let a = ACTIVITY.with_borrow(|a| a.split(!alert));
-            if ev == EV_LEFT && a.shown_window().is_none() && a.shown_host().is_none() {
-                return Click::Report;
-            }
-            open_session(&a);
-            if alert {
-                activity_changed(|a| {
-                    a.dismiss_shown(now());
-                });
-            }
+        // Liste ekrandayken bloğa tık en önemli (en alttaki) oturumu açar; açılacak yeri yoksa rapor
+        EV_LEFT if let Some(key) = front_session() => {
+            open_session(key);
             Click::None
         }
         EV_LEFT => Click::Report,
@@ -173,8 +171,8 @@ pub(super) fn other_profile(appdata: &std::path::Path, host: &str) -> Option<std
         .find(|p| session_record(p.clone(), host).is_some())
 }
 
-/// Masaüstü oturumunun balon başlığı (ADR-0071); kayıt varsayılan ya da ek profilde aranır.
-// shortcut: belgelenmemiş kayıt biçimi; değişirse balon klasör adına döner.
+/// Masaüstü oturumunun satır başlığı (ADR-0071); kayıt varsayılan ya da ek profilde aranır.
+// shortcut: belgelenmemiş kayıt biçimi; değişirse satır klasör adına döner.
 pub(super) fn session_title(host: &str) -> Option<String> {
     let data = env_path("LOCALAPPDATA").map(|d| d.join("Claude-Data"));
     let file = env_path("APPDATA")
@@ -195,7 +193,7 @@ fn focus_window(w: usize) {
     // SAFETY: tutamaç dışarıdan geldi; IsWindow ile doğrulanır, yalnız pencere durumu çağrıları.
     unsafe {
         if IsWindow(w) == 0 || IsWindowVisible(w) == 0 {
-            log("balon tıklaması: oturum penceresi yok");
+            log("liste tıklaması: oturum penceresi yok");
             return;
         }
         if IsIconic(w) != 0 {
