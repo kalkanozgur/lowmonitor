@@ -372,11 +372,15 @@ fn body_colors() -> (u32, u32) {
     }
 }
 
-/// Oturum listesi (ADR-0104): satırlar sütun hizalı; `hover` numaralı oturumun satırları vurgulu. Zemin opak:
-/// yarı saydam zeminde arkadaki yazı satırlara karışıyordu.
+/// Yarı saydam zeminin opaklığı (%70): arkası görünür; %60'ta arkadaki yazı satırları okunmaz yapıyordu
+const GLASS: u32 = 0xB300_0000;
+
+/// Oturum listesi (ADR-0104): satırlar sütun hizalı; `hover` numaralı oturumun satırları vurgulu.
+/// `glass`: zemin yarı saydam (ADR-0105).
 pub(super) fn draw_rows(
     rows: &[PanelRow],
     hover: Option<usize>,
+    glass: bool,
     dpi: u32,
     cfg: &Config,
     fam: *mut GpFontFamily,
@@ -491,7 +495,11 @@ pub(super) fn draw_rows(
         let (bg, thin) = body_colors();
         let soft = thin & 0x00FF_FFFF | 0x1800_0000;
         let body = rounded(0, 0, w, h, px(16));
-        GdipFillPath(g.0, brush(0xFF00_0000 | bg).0, body.0);
+        GdipFillPath(
+            g.0,
+            brush(if glass { GLASS } else { 0xFF00_0000 } | bg).0,
+            body.0,
+        );
         let mut pen = null_mut();
         GdipCreatePen1(thin, 1.0, UnitPixel, &mut pen);
         let pen = Gp(pen, GdipDeletePen);

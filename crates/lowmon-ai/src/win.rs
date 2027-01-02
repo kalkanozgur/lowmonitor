@@ -416,6 +416,64 @@ pub fn running(hint: &str) -> Running {
     r
 }
 
+/// Çalışan ek Claude masaüstlerinin veri klasörleri (`--user-data-dir`): profil her yerde olabilir.
+/// Varsayılan profil bu argümanı almaz, listede yoktur.
+pub fn desktop_profiles() -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for_each_process(|name, pid| {
+        if name == "claude.exe" || name == "claude-desktop.exe" {
+            v.extend(user_data_dir(&command_line(pid)).filter(|d| !v.contains(d)));
+        }
+    });
+    v
+}
+
+/// Ana sürecin `--user-data-dir` değeri; yardımcı süreçler (`--type=`) varsayılan profilde de taşır, sayılmaz.
+fn user_data_dir(cmd: &str) -> Option<String> {
+    const KEY: &str = "--user-data-dir=";
+    if cmd.contains("--type=") {
+        return None;
+    }
+    let at = cmd.find(KEY)?;
+    let rest = &cmd[at + KEY.len()..];
+    let dir = match rest.strip_prefix('"') {
+        Some(r) => r.split('"').next(),
+        None if cmd[..at].ends_with('"') => rest.split('"').next(), // "--user-data-dir=C:\a b"
+        None => rest.split_whitespace().next(),
+    };
+    dir.filter(|d| !d.is_empty()).map(Into::into)
+}
+
+/// Sürecin komut satırı; okunamazsa boş.
+fn command_line(pid: u32) -> String {
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
+    // Yanıt: UNICODE_STRING başlığı + hemen ardından metin (aynı tamponda); u64 → hizalı
+    let mut out = vec![0u64; 8194]; // en uzun komut satırı 64 KB
+    // SAFETY: tutamaç kapatılır; tampon boyutu bayt olarak verilir, başarıda Buffer tamponun içini gösterir.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return String::new();
+        }
+        let st = NtQueryInformationProcess(
+            h,
+            ProcessCommandLineInformation,
+            out.as_mut_ptr().cast(),
+            (out.len() * 8) as u32,
+            ptr::null_mut(),
+        );
+        CloseHandle(h);
+        let u = &*out.as_ptr().cast::<UNICODE_STRING>();
+        if st < 0 || u.Buffer.is_null() {
+            return String::new();
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(u.Buffer, u.Length as usize / 2))
+    }
+}
+
 /// Verilen adda (küçük harf, ör. "agy.exe") süreç var mı?
 pub fn process_running(exe: &str) -> bool {
     let mut found = false;
@@ -451,6 +509,37 @@ fn for_each_process(mut f: impl FnMut(&str, u32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_data_dir_of_main_process() {
+        let d = |c| user_data_dir(c);
+        let want = Some(r"E:\dev\Claude work".to_string());
+        assert_eq!(
+            d(r#""claude.exe" --user-data-dir="E:\dev\Claude work""#),
+            want
+        );
+        assert_eq!(
+            d(r#"claude.exe "--user-data-dir=E:\dev\Claude work" x"#),
+            want
+        );
+        assert_eq!(
+            d(r"claude.exe --user-data-dir=E:\w x"),
+            Some(r"E:\w".into())
+        );
+        assert_eq!(
+            d(r#"claude.exe --type=gpu-process --user-data-dir="E:\w""#),
+            None
+        );
+        assert_eq!(d(r#""claude.exe""#), None);
+        assert_eq!(d("claude.exe --user-data-dir="), None);
+    }
+
+    #[test]
+    fn reads_own_command_line() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy();
+        assert!(command_line(std::process::id()).contains(&*name));
+    }
 
     #[test]
     fn classifies() {

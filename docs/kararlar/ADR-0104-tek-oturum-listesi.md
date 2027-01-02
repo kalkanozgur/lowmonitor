@@ -3,6 +3,7 @@
 - Tarih: 2027-01-02
 - Durum: Kabul (kullanıcı, 2027-01-02: "tek bi bubble mekanizmamız olsun ya. böyle çok karmaşık oldu"; konsey önerisinden "Her zaman 3 satır" seçildi)
 - Yerine geçtikleri: ADR-0070 (iki balon), ADR-0069 (şeffaflık ayarı), ADR-0067'nin görünümü (4 satır, daktilo, kayan yazı; plan verisi kalır), ADR-0068 Faz 2 eki (balonların yerine açılan panel), ADR-0056'nın balon tıklaması, ADR-0075 ve ADR-0078'in balon kısımları
+- Değişen kısım: zeminin opaklığı → ADR-0105
 - İlgili: ADR-0051 (durum renkleri), ADR-0059 (hesap bloğu), ADR-0101 (arka plan işi, tam ekran)
 
 ## Bağlam
