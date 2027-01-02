@@ -179,9 +179,11 @@ pub(super) fn procs_init(ui: &MainWindow, offset: i64) {
             tray_refresh(&ui, 0, false); // kurulu değil bilgisi (ADR-0058)
             aitab::refresh(&ui, offset);
         }
+        // Yazılırken sekmeden çıkılan sayı; geri çağrıyla: bağlı olmadığı testler gerçek dosyaya yazmaz
+        ui.invoke_settings_save();
         if t == 4 {
             if settings_clean(&ui) {
-                settings_load(&ui, None); // kaydedilmemiş değişiklik sekme değişince kaybolmaz
+                settings_load(&ui);
             }
             tray_refresh(&ui, 0, false);
         }

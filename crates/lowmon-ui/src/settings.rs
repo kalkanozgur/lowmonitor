@@ -7,11 +7,12 @@ pub use lowmon_deck::tomlw::{Val, apply, write};
 // ---------------- Form ↔ dosyalar ----------------
 
 use crate::SettingsForm;
-use lowmon_ai::{Auth, text::Lang};
-use lowmon_taskbar::{BubbleAgents, Monitor};
+use lowmon_ai::{
+    Auth,
+    text::{Lang, tr},
+};
+use lowmon_taskbar::Monitor;
 use std::io::Write;
-
-const AGENTS: [BubbleAgents; 3] = [BubbleAgents::List, BubbleAgents::Steps, BubbleAgents::Count];
 
 const MONS: [Monitor; 4] = [
     Monitor::Primary,
@@ -29,7 +30,7 @@ fn mon_name(m: Monitor) -> &'static str {
     }
 }
 
-/// Blok monitörü: 0 = ortak (`None`), 1..4 = `MONS`.
+/// AI bloğunun monitörü: 0 = otomatik (ortak monitör, `None`), 1..4 = `MONS`.
 fn block_idx(m: Option<Monitor>) -> i32 {
     m.and_then(|m| MONS.iter().position(|x| *x == m))
         .map_or(0, |i| i as i32 + 1)
@@ -49,7 +50,7 @@ pub fn load() -> (SettingsForm, Vec<String>) {
     let (bind, port) = match lowmon_deck::load(&lowmon_deck::config_path()) {
         Ok(d) => (d.bind, d.port.to_string()),
         Err(e) => {
-            errs.push(e.to_string());
+            errs.push(format!("deck.toml: {e}"));
             (String::new(), String::new())
         }
     };
@@ -64,26 +65,16 @@ pub fn load() -> (SettingsForm, Vec<String>) {
         },
         csv: ai.csv_log,
         all_accounts: ai.all_accounts,
-        report: s(&ai.report_sessions),
-        // Ortak monitörde `other` anlamsız: listede yok, sağ sayılır
-        monitor: MONS[..3].iter().position(|m| *m == tb.monitor).unwrap_or(2) as i32,
         font_pt: s(&tb.font_pt),
         ai_on: tb.ai.enabled,
         ai_mon: block_idx(tb.ai.monitor),
         bubble: tb.ai.bubble,
-        bubble_agents: AGENTS
-            .iter()
-            .position(|a| *a == tb.ai.bubble_agents)
-            .unwrap_or(0) as i32,
         ag_gemini: tb.ai.antigravity_gemini,
         ag_claude_gpt: tb.ai.antigravity_claude_gpt,
         rotate_sec: s(&tb.ai.rotate_sec),
         sys_on: tb.sys.enabled,
-        // `[sys] monitor` yoksa `other`: "ortak" seçeneği yok, 0..3 = MONS
-        sys_mon: MONS
-            .iter()
-            .position(|m| Some(*m) == tb.sys.monitor)
-            .unwrap_or(3) as i32,
+        // 0 = otomatik (`other`, varsayılan), 1..3 = MONS
+        sys_mon: block_idx(tb.sys.monitor) % 4,
         cpu_temp: tb.sys.cpu_temp,
         sys_cores: tb.sys.cores,
         warn: s(&tb.sys.warn_pct),
@@ -110,7 +101,10 @@ fn pair(name: &str, w: &str, c: &str, hi: i64) -> Result<(i64, i64), String> {
     if w >= c {
         return Err(format!(
             "{name}: {}",
-            crate::tr("uyarı < kritik olmalı", "warn must be < critical")
+            tr(
+                "uyarı, kritikten küçük olmalı",
+                "warning must be below critical"
+            )
         ));
     }
     Ok((w, c))
@@ -136,7 +130,12 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         &["language"],
         Val::Str(["tr", "en"][new.lang.clamp(0, 1) as usize].into())
     );
-    let refresh = int("refresh_sec", &new.refresh, 30, 86_400)?;
+    let refresh = int(
+        tr("Yenileme aralığı", "Refresh every"),
+        &new.refresh,
+        30,
+        86_400,
+    )?;
     ch!(ai, refresh, &["refresh_sec"], Val::Int(refresh));
     ch!(
         ai,
@@ -151,18 +150,10 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         &["all_accounts"],
         Val::Bool(new.all_accounts)
     );
-    let report = int("report_sessions", &new.report, 1, 200)?;
-    ch!(ai, report, &["report_sessions"], Val::Int(report));
 
-    ch!(
-        tb,
-        monitor,
-        &["monitor"],
-        Val::Str(mon_name(MONS[new.monitor.clamp(0, 2) as usize]).into())
-    );
     let pt = match new.font_pt.trim().parse::<f64>() {
         Ok(v) if (6.0..=24.0).contains(&v) => v,
-        _ => return Err("font_pt: 6–24".into()),
+        _ => return Err(format!("{}: 6–24", tr("Yazı boyutu", "Text size"))),
     };
     ch!(tb, font_pt, &["font_pt"], Val::Float(pt));
     let block = |i: i32| match i {
@@ -172,17 +163,12 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
     ch!(tb, ai_on, &["ai", "enabled"], Val::Bool(new.ai_on));
     ch!(tb, ai_mon, &["ai", "monitor"], block(new.ai_mon));
     ch!(tb, bubble, &["ai", "bubble"], Val::Bool(new.bubble));
-    ch!(
-        tb,
-        bubble_agents,
-        &["ai", "bubble_agents"],
-        Val::Str(
-            AGENTS[new.bubble_agents.clamp(0, 2) as usize]
-                .as_str()
-                .into()
-        )
-    );
-    let rot = int("rotate_sec", &new.rotate_sec, 2, 300)?;
+    let rot = int(
+        tr("Değişme aralığı", "Switch every"),
+        &new.rotate_sec,
+        2,
+        300,
+    )?;
     ch!(tb, rotate_sec, &["ai", "rotate_sec"], Val::Int(rot));
     ch!(
         tb,
@@ -201,17 +187,27 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         tb,
         sys_mon,
         &["sys", "monitor"],
-        Val::Str(mon_name(MONS[new.sys_mon.clamp(0, 3) as usize]).into())
+        Val::Str(mon_name(MONS[(new.sys_mon as usize + 3) % 4]).into())
     );
     ch!(tb, cpu_temp, &["sys", "cpu_temp"], Val::Bool(new.cpu_temp));
     ch!(tb, sys_cores, &["sys", "cores"], Val::Bool(new.sys_cores));
-    let (w, c) = pair("%", &new.warn, &new.crit, 100)?;
+    let (w, c) = pair(tr("Kullanım", "Usage"), &new.warn, &new.crit, 100)?;
     ch!(tb, warn, &["sys", "warn_pct"], Val::Int(w));
     ch!(tb, crit, &["sys", "crit_pct"], Val::Int(c));
-    let (w, c) = pair("CPU-GPU °C", &new.twarn, &new.tcrit, 150)?;
+    let (w, c) = pair(
+        tr("CPU ve GPU sıcaklığı", "CPU and GPU temperature"),
+        &new.twarn,
+        &new.tcrit,
+        150,
+    )?;
     ch!(tb, twarn, &["sys", "temp_warn_c"], Val::Int(w));
     ch!(tb, tcrit, &["sys", "temp_crit_c"], Val::Int(c));
-    let (w, c) = pair("Disk °C", &new.dwarn, &new.dcrit, 150)?;
+    let (w, c) = pair(
+        tr("Disk sıcaklığı", "Disk temperature"),
+        &new.dwarn,
+        &new.dcrit,
+        150,
+    )?;
     ch!(tb, dwarn, &["sys", "disk_warn_c"], Val::Int(w));
     ch!(tb, dcrit, &["sys", "disk_crit_c"], Val::Int(c));
 
@@ -219,14 +215,15 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
         let b = new.bind.trim();
         if b.parse::<std::net::IpAddr>().is_err() {
             return Err(format!(
-                "bind: {}",
-                crate::tr("geçerli bir IP adresi değil", "not a valid IP address")
+                "{}: {}",
+                tr("Adres", "Address"),
+                tr("geçerli bir IP adresi değil", "not a valid IP address")
             ));
         }
         deck.push((&["bind"], Val::Str(b.into())));
     }
     if old.port != new.port {
-        let port = int("port", &new.port, 1024, 65_535)?;
+        let port = int("Port", &new.port, 1024, 65_535)?;
         deck.push((&["port"], Val::Int(port)));
     }
     Ok([ai, tb, deck])
@@ -272,7 +269,7 @@ pub fn svc_config_path() -> std::path::PathBuf {
 }
 
 fn svc_empty() -> String {
-    lowmon_ai::text::tr(
+    tr(
         "config.toml boş: eski kayıtlar silinmiyor. Saklama süresini dosyaya yazın ya da dosyayı silin",
         "config.toml is empty: old records are kept. Write the retention days or delete the file",
     )
@@ -381,7 +378,6 @@ mod tests {
     fn base() -> SettingsForm {
         SettingsForm {
             refresh: "60".into(),
-            report: "20".into(),
             font_pt: "9".into(),
             warn: "75".into(),
             crit: "90".into(),
@@ -392,7 +388,6 @@ mod tests {
             bind: "127.0.0.1".into(),
             port: "47810".into(),
             ai_mon: 2,
-            sys_mon: 3,
             ag_gemini: true,
             ag_claude_gpt: true,
             rotate_sec: "8".into(),
@@ -408,7 +403,7 @@ mod tests {
         let n = SettingsForm {
             lang: 1,
             ai_mon: 0,
-            sys_mon: 0,
+            sys_mon: 1,
             ag_claude_gpt: false,
             rotate_sec: "12".into(),
             ..base()
@@ -425,6 +420,28 @@ mod tests {
             ]
         );
         assert!(deck.is_empty());
+    }
+
+    /// Listede seçilen monitör dosyadan aynı seçenek olarak geri okunur.
+    #[test]
+    fn sys_monitor_roundtrip() {
+        for i in 0..4 {
+            let old = SettingsForm {
+                sys_mon: (i + 1) % 4,
+                ..base()
+            };
+            let new = SettingsForm {
+                sys_mon: i,
+                ..base()
+            };
+            let [_, tb, _] = diff(&old, &new).unwrap();
+            let [(_, Val::Str(name))] = &tb[..] else {
+                panic!("{tb:?}")
+            };
+            let cfg =
+                lowmon_taskbar::Config::parse(&format!("[sys]\nmonitor = \"{name}\"\n")).unwrap();
+            assert_eq!(block_idx(cfg.sys.monitor) % 4, i, "{name}");
+        }
     }
 
     #[test]

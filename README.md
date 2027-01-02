@@ -14,7 +14,7 @@ Türkçe: [README.tr.md](README.tr.md)
 ## Install
 1. Download `LowMonitor-Setup-<version>.exe` from [GitHub Releases](https://github.com/kalkanozgur/lowmonitor/releases/latest).
 2. Pick a profile (Basic, Claude user, With phone, Full) and answer a few plain questions; the component list is under Advanced. Parts you leave out are greyed out in the app.
-3. Later updates: Settings ▸ Update & diagnostics ▸ "Update from GitHub…", or the tray menu when a new version was found (SHA-256 verified, starts setup after you confirm).
+3. Later updates: Settings ▸ System ▸ "Check and update…", or the tray menu when a new version was found (SHA-256 verified, starts setup after you confirm).
 
 Dev builds: the [`dev` pre-release](https://github.com/kalkanozgur/lowmonitor/releases/tag/dev) is rebuilt from `main` after every merge; the tray never offers it as an update. Each pull request gets its own setup, `lowmonitor-pr<number>-<author>`, under Artifacts on its `dev` run.
 
@@ -30,10 +30,10 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 - Connection problems and active alarms show as short notices next to the bell, without moving the page; if the tray is closed, "Start" opens it. Live and History show placeholders until their data arrives, and keep the last graph dimmed when it stops
 - `Ctrl+1…6` tabs, `Ctrl+F` search, `Esc` back; window size, last tab and the order of the History cards (drag a card by its title) are remembered
 - Live and historical graphs (CPU, RAM, disk, network, GPU, temperatures); click a Live card to open it large in History
-- The right-click menu is short and flat: open window, Processes, AI dashboard, the two taskbar meters, mute / dismiss alarms, update when there is one, Settings, exit. Every other setting is on the Settings page
+- The right-click menu is short and flat: open window, Processes, AI dashboard, the two taskbar meters, mute / dismiss alarms, update when there is one, Settings, exit. Every other setting is on the Settings page (General, Taskbar, AI, Phone, System), and changes apply at once
 
 ### Taskbar
-- System grid (CPU / GPU / MEM / ↑, °C / disk busy % / ↓; disk temperature can be dragged back in); cells and size are customisable (Settings ▸ Taskbar meters, `taskbar.toml` `[sys]`)
+- System grid (CPU / GPU / MEM / ↑, °C / disk busy % / ↓; disk temperature can be dragged back in); cells and size are customisable (Settings ▸ Taskbar, `taskbar.toml` `[sys]`)
 - Five-tone meter with per-core load bars; on hybrid laptops the GPU column follows the busy GPU
 - AI usage meter (two short lines per provider; optional Claude Code, Antigravity and Codex activity hooks, set up automatically for the shown providers; a temporary icon while OpenCode works): Claude, Codex from its local session file (no token, no network), and Antigravity model pools from its local loopback RPC while Antigravity runs, or from `agy usage` while the Antigravity CLI runs (and once after an Antigravity `Stop` hook); when both are closed the last value stays, dimmed as it ages (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI is not read); `S` = session window (≤ 12 h), `W` = week (≥ 1 day); a Codex window that has reset since the last local record shows `↻`; side-by-side or rotating view (`taskbar.toml` `[ai]`, per-pool toggles `antigravity_gemini` / `antigravity_claude_gpt`)
 - Each meter can be toggled from the tray menu; follows the taskbar across monitors
@@ -42,16 +42,16 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 ### AI usage and activity
 - Claude usage: 5 h session and weekly limit, colour by pace (orange warning, red critical, grey stale)
 - **Several accounts:** the meter follows the account of the session you last typed in. Sign in a second account once with `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
-- **All accounts at once** (optional, Settings ▸ AI usage ▸ "Show all Claude accounts"): one taskbar block per account with a letter badge; the working colour shows on the block of the account that is working, and the session list carries the same letter
+- **All accounts at once** (optional, Settings ▸ Taskbar ▸ "All Claude accounts"): one taskbar block per account with a letter badge; the working colour shows on the block of the account that is working, and the session list carries the same letter
 - **AI dashboard:** filter by provider and range (24 h / 7 d / 30 d); with Claude selected you can filter by account, and the pencil button renames an account (`ai.toml` `[account_names]`; the badge follows the new name)
 - **Live tab:** token rate (tokens/min), today's total and estimated time until the session / weekly limit is reached, plus every provider's quota cards
-- **Activity bubble** above the meter: one list with your 3 most important sessions, the most urgent at the bottom (waiting, then failed, done, working). Each row has the project, what it is doing (tool, plan step, file name or a safe command summary), how long, and the account letter. Needs the activity hooks: installed automatically for the providers you show, extra Claude sign-ins included, or by hand in Settings ▸ AI usage; Codex asks you to trust its hook once
+- **Activity bubble** above the meter: one list with your 3 most important sessions, the most urgent at the bottom (waiting, then failed, done, working). Each row has the project, what it is doing (tool, plan step, file name or a safe command summary), how long, and the account letter. Needs the activity hooks: installed automatically for the providers you show, extra Claude sign-ins included, or by hand in Settings ▸ AI; Codex asks you to trust its hook once
 - Rest the mouse on the AI block and the same list grows to every open session and the three latest finished ones, with their subagents
 - Click a row to bring that session forward (Claude desktop: `claude://code/continue`); clicking the meter opens the most urgent one. Rows that are still working let clicks through to the window below
 - `Claude.Input` alarm when Claude waits for you
 - State colours on the logo: Claude and Codex working yellow/white blink, Antigravity working 4-colour logo wave (4 redraws/s), waiting orange, error red, done green; done and error rows stay until clicked
 - Session counters above each AI icon: working (yellow), waiting for you (orange), finished and not yet clicked (green)
-- System meter layout: drag and drop (or click two) cells in Settings ▸ Taskbar meters
+- System meter layout in Settings ▸ Taskbar: click a cell to turn it on or off, drag it to move it (keyboard: arrows, Space, Shift+arrow)
 - The bubble is hidden while a full-screen app covers the monitor of its taskbar block (games, presentations, full-screen video)
 - A finished Claude turn that still has background commands or agents says so (`Done · 1 in background` plus the task description)
 - Animations stop when nobody has used the PC for 5 minutes (ADR-0075)
@@ -66,7 +66,7 @@ User settings: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai.toml`, 
 - Audio, media, keyboard / mouse lock (sends the shortcut of the separate cat-lock app, which must be running); sleep, or shut down / restart the PC (these two with a 10 s cancellable countdown; no UAC; `deck.toml` `power = false` turns it off)
 
 ### Updates and privacy
-- The tray checks GitHub at startup and every 24 h; only new MAJOR.MINOR releases are announced, patch releases appear when you press "Update from GitHub…"; can be turned off
+- The tray checks GitHub at startup and every 24 h; only new MAJOR.MINOR releases are announced, patch releases appear when you press "Check and update…"; can be turned off
 - Privacy / network switches on the Settings page (alarm balloons, phone server on the LAN, update check); notifications and update check are off by default
 - Diagnostics report: opens in Notepad and goes to the developer only if you confirm; no GitHub account needed, reports are not public; token lines are removed, user name, IP addresses and Claude account id masked (ADR-0076)
 - English / Turkish UI (`ai.toml` `language`)

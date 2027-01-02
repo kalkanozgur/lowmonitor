@@ -14,7 +14,7 @@ English: [README.md](README.md)
 ## Kurulum
 1. [GitHub Releases](https://github.com/kalkanozgur/lowmonitor/releases/latest)'tan `LowMonitor-Setup-<sürüm>.exe` indir.
 2. Profil seç (Temel, Claude kullanıcısı, Telefonlu, Tam) ve birkaç sade soruyu yanıtla; bileşen listesi Gelişmiş altında. Seçilmeyen bölümler uygulamada gri görünür.
-3. Sonraki güncellemeler: Ayarlar ▸ Güncelleme ve tanılama ▸ "GitHub'dan güncelle…" ya da yeni sürüm bulunduysa tray menüsü (SHA-256 doğrulanır, onayınla kurulum başlar).
+3. Sonraki güncellemeler: Ayarlar ▸ Sistem ▸ "Denetle ve güncelle…" ya da yeni sürüm bulunduysa tray menüsü (SHA-256 doğrulanır, onayınla kurulum başlar).
 
 Dev build: [`dev` ön sürümü](https://github.com/kalkanozgur/lowmonitor/releases/tag/dev) her merge'den sonra `main`den yeniden derlenir; tray onu güncelleme olarak önermez. Her PR'ın kendi kurulum dosyası vardır: `dev` çalışmasının Artifacts bölümünde `lowmonitor-pr<no>-<geliştirici>`.
 
@@ -30,10 +30,10 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 - Bağlantı sorunu ve aktif alarm zilin yanında kısa uyarı olarak çıkar, sayfa kaymaz; tray kapalıysa "Başlat" onu açar. Canlı ve Geçmiş veri gelene kadar yer tutucu gösterir, veri kesilince son grafik soluk kalır
 - `Ctrl+1…6` sekme, `Ctrl+F` arama, `Esc` geri; pencere boyutu, son sekme ve Geçmiş kartlarının sırası (kartı başlığından sürükleyin) hatırlanır
 - Canlı ve geçmiş grafikler (CPU, RAM, disk, ağ, GPU, sıcaklıklar); Canlı kartına tık Geçmiş'te büyük açar
-- Sağ tık menüsü kısa ve düz: arayüzü aç, Süreçler, AI panosu, iki taskbar göstergesi, alarm susturma / kapatma, varsa güncelleme, Ayarlar, çıkış. Diğer tüm ayarlar Ayarlar sayfasında
+- Sağ tık menüsü kısa ve düz: arayüzü aç, Süreçler, AI panosu, iki taskbar göstergesi, alarm susturma / kapatma, varsa güncelleme, Ayarlar, çıkış. Diğer tüm ayarlar Ayarlar sayfasında (Genel, Taskbar, AI, Telefon, Sistem) ve değişiklik hemen uygulanır
 
 ### Taskbar
-- Sistem ızgarası (CPU / GPU / MEM / ↑, °C / disk kullanım % / ↓; disk sıcaklığı sürükleyip geri alınabilir); hücreler ve boyut özelleştirilebilir (Ayarlar ▸ Taskbar göstergeleri, `taskbar.toml` `[sys]`)
+- Sistem ızgarası (CPU / GPU / MEM / ↑, °C / disk kullanım % / ↓; disk sıcaklığı sürükleyip geri alınabilir); hücreler ve boyut özelleştirilebilir (Ayarlar ▸ Taskbar, `taskbar.toml` `[sys]`)
 - Beş tonlu gösterge ve çekirdek başına yük çubukları; hibrit dizüstünde GPU sütunu çalışan kartı izler
 - AI kullanım göstergesi (sağlayıcı başına iki kısa satır; isteğe bağlı Claude Code, Antigravity ve Codex etkinlik hook'ları; gösterilen sağlayıcılar için kendiliğinden kurulur; OpenCode çalışırken geçici simge): Claude, Codex (yerel oturum dosyasından, belirteçsiz ve ağsız) ve Antigravity açıkken yerel loopback RPC'den, Antigravity CLI (`agy`) açıkken (ve Antigravity `Stop` hook'undan sonra bir kez) `agy usage`'dan model havuzları; ikisi de kapalıyken son değer kalır, eskidikçe soluklaşır (ADR-0064, ADR-0065, ADR-0066, ADR-0077; Gemini CLI okunmaz); `S` = oturum penceresi (≤ 12 sa), `W` = hafta (≥ 1 gün); son yerel kayıttan sonra yenilenen Codex penceresi `↻` görünür; yan yana ya da dönüşümlü görünüm (`taskbar.toml` `[ai]`, havuz anahtarları `antigravity_gemini` / `antigravity_claude_gpt`)
 - Her gösterge tray menüsünden açılıp kapanır; monitörler arasında taskbar'ı izler
@@ -42,16 +42,16 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 ### AI kullanımı ve etkinliği
 - Claude kullanımı: 5 saatlik oturum ve haftalık limit, tempoya göre renk (turuncu uyarı, kırmızı kritik, gri eski)
 - **Birden çok hesap:** gösterge son yazdığın oturumun hesabını izler. İkinci hesaba bir kez giriş: `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
-- **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster"): taskbar'da hesap başına blok ve harf rozeti; çalışma rengi çalışan hesabın bloğunda; oturum listesinde de aynı harf durur
+- **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ Taskbar ▸ "Bütün Claude hesapları"): taskbar'da hesap başına blok ve harf rozeti; çalışma rengi çalışan hesabın bloğunda; oturum listesinde de aynı harf durur
 - **AI panosu:** sağlayıcı ve aralık (24 sa / 7 g / 30 g) süzgeci; Claude süzgecinde hesaba göre süzme, kalem düğmesiyle hesabı yeniden adlandırma (`ai.toml` `[account_names]`; rozet yeni adı izler)
 - **Canlı sekmesi:** token tüketimi (token/dk), bugünkü toplam ve oturum / hafta limitine kalan süre tahmini, tüm sağlayıcıların kota kartları
-- Göstergenin üstünde **etkinlik balonu**: en önemli 3 oturumun tek listesi, en acili en altta (bekliyor, sonra hata, bitti, çalışıyor). Satırda proje, ne yaptığı (araç, plan adımı, dosya adı ya da güvenli komut özeti), süre ve hesap harfi. Etkinlik hook'ları gerekir: gösterilen sağlayıcılar ve ek Claude girişleri için kendiliğinden ya da Ayarlar ▸ AI kullanımı'ndan elle kurulur; Codex hook'una bir kez güven onayı ister
+- Göstergenin üstünde **etkinlik balonu**: en önemli 3 oturumun tek listesi, en acili en altta (bekliyor, sonra hata, bitti, çalışıyor). Satırda proje, ne yaptığı (araç, plan adımı, dosya adı ya da güvenli komut özeti), süre ve hesap harfi. Etkinlik hook'ları gerekir: gösterilen sağlayıcılar ve ek Claude girişleri için kendiliğinden ya da Ayarlar ▸ AI'dan elle kurulur; Codex hook'una bir kez güven onayı ister
 - Fareyi AI bloğunda kısa süre tut: aynı liste bütün açık oturumlara ve en yeni üç bitene, alt ajanlarıyla birlikte büyür
 - Satıra tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); göstergeye tık en acil olanı açar. Çalışan satırlar tıkı alttaki pencereye geçirir
 - Claude girdi bekleyince `Claude.Input` alarmı
 - Logoda durum renkleri: Claude ve Codex çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti ve hata satırları tıklanana dek kalır
 - Her AI simgesinin üstünde oturum sayaçları: süren (sarı), seni bekleyen (turuncu), bitip henüz tıklanmamış (yeşil)
-- Sistem göstergesi yerleşimi: Ayarlar ▸ Taskbar göstergeleri'nde hücreleri sürükleyip bırakın (ya da ikisine tıklayın)
+- Sistem göstergesi yerleşimi Ayarlar ▸ Taskbar'da: hücreye tıklayınca açılır / kapanır, sürükleyince taşınır (klavye: ok, Boşluk, Shift+ok)
 - Balonun taskbar bloğunun monitörünü tam ekran bir uygulama (oyun, sunum, tam ekran video) kaplarken balon gizlenir
 - Turu biten ama arka planda komutu ya da ajanı süren Claude bunu yazar (`Bitti · 1 arka planda` ve işin açıklaması)
 - PC başında 5 dakika kimse yoksa animasyonlar durur (ADR-0075)
@@ -66,7 +66,7 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 - Ses, medya, klavye / fare kilidi (ayrı cat-lock uygulamasının kısayolunu gönderir, o açık olmalı); PC'yi uyutma, kapatma / yeniden başlatma (bu ikisi 10 sn iptal edilebilir geri sayımla; UAC yok; `deck.toml` `power = false` kapatır)
 
 ### Güncelleme ve gizlilik
-- Tray açılışta ve 24 saatte bir GitHub'ı denetler; yalnız yeni MAJOR.MINOR sürümleri duyurur, yama sürümleri "GitHub'dan güncelle…" ile görünür; kapatılabilir
+- Tray açılışta ve 24 saatte bir GitHub'ı denetler; yalnız yeni MAJOR.MINOR sürümleri duyurur, yama sürümleri "Denetle ve güncelle…" ile görünür; kapatılabilir
 - Ayarlar sayfasında gizlilik / ağ anahtarları (alarm balonları, yerel ağda telefon sunucusu, güncelleme denetimi); bildirim ve güncelleme denetimi varsayılan kapalı
 - Tanılama raporu: Not Defteri'nde açılır, yalnız onaylarsanız geliştiriciye gider; GitHub hesabı gerekmez, raporlar herkese açık değildir; token satırları çıkarılır, kullanıcı adı, IP adresleri ve Claude hesap kimliği maskelenir (ADR-0076)
 - İngilizce / Türkçe arayüz (`ai.toml` `language`)

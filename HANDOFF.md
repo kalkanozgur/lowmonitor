@@ -4,8 +4,8 @@
 
 ## Durum
 - v1.8.0 yayında (2026-12-28, main'den elle release, `975f8df`; ADR-0077–0103). Her merge `dev` ön sürümünü yeniler.
-- Kurulu: dev sürüm `6522a10` (tek oturum listesi, ADR-0104; #200). `dev-6522a10` soak'ı 2027-01-02 19:21'de başladı, tray ölçümü 19:39'dan sonra denemelerle bölündü.
-- `fix/list-session-profile` dalında: satıra tık doğru Claude profilini açar, liste dururken saydam (ADR-0105). Kurulu sürümde yok.
+- Kurulu: dev `0774011` (tek oturum listesi, doğru Claude profili, saydam liste; ADR-0104, 0105). 24 saatlik soak'ı (`dev-0774011`) sürüyor.
+- Ayarlar sayfası yenilendi (ADR-0106); kurulu sürümde henüz yok.
 - ADR-0101 kurulu sürümde denendi: tam ekranda gizleme (test penceresi, iki monitör), arka plan satırı (gerçek `Stop` hook'u), Codex bloğu.
 - ADR-0102 kurulu: üzerine kurulum klasör denetiminden geçti, 31 günlük geçmiş duruyor. Saat, bozuk dosya ve dolu disk yolları yalnız testte. Durma kodu düzeltmesi (#189) gerçek kapanışta doğrulandı.
 
@@ -27,14 +27,14 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
+- [ ] Ayarlar (ADR-0106) kurulu sürümde: ses anahtarı tray yeniden başlayınca korunuyor mu, Sistem ▸ "Yeniden yükle" ve "Klasörü aç", servis penceresi (UAC), açık tema
 - [ ] Tek liste (ADR-0104, 0105): bloğa tık, iki Claude profilinde de satırdan doğru oturumu açma; açık tema, %150 ölçek, ikinci monitör
 - [ ] Eski "LowMonitor soak" görevi kalmış mı, yönetici PowerShell ile bak; ADR-0103 kalanlar: Wi-Fi değiştir (grafik silinmemeli), yönetici servis penceresi açıkken normal pencere
 - [ ] Tray kapanırken bitmemiş dakikanın sıcaklığı yazılmıyor: grafikte 1 dakikalık boşluk kalıyor
 - [ ] ADR-0101 kalanlar: gerçek tam ekran video / F11 / oyun; araç süresi, izin bekleyen araç
 - [ ] Tam ekran pencerede göstergeye tıkla (#183: küçülmemeli); boşta tray CPU'sunu ölç
 - [ ] Elle dene: Süreçler ▸ "Ağ 24 sa" sütunu ve ayrıntıdaki ↓ / ↑ (Ayarlar ▸ Ağ ▸ Veri kullanımı ile karşılaştır)
-- [ ] Elle dene: Geçmiş'te başlıktan sürükle; Ayarlar ▸ Taskbar göstergeleri ızgarasında tıkla aç / sürükle; büyük monitörden dönünce pencere boyutu
-- [ ] Elle dene: tepsi sağ tık menüsü, sol tık ayarı, "Dosya konumunu aç"
+- [ ] Elle dene: Geçmiş'te başlıktan sürükle; büyük monitörden dönünce pencere boyutu; tepsi sağ tık menüsü, sol tık ayarı, "Dosya konumunu aç"
 - [ ] ADR-0077, 0079, 0080, 0081, 0085'in kalan yerlerini dene; `lowmon-net` `one_sample` boru okumasında zaman aşımı yok (`docs/referans/2026-12-22-kod-incelemesi.md` madde C; B, D, E kodda çözülmüş)
 - [ ] Servis: gece 03:00 bakımının sonucu, dakikalık özet boyutu, `run` modunda Ctrl+C, EcoQoS ve `opt-level` karşılaştırması
 - [ ] Süreçler: UAC ile sonlandırmayı SYSTEM sürecinde dene
@@ -44,7 +44,7 @@
 - [ ] Elle dene: gerçek Wi-Fi kesintisi, ses tekerleği, port değiştirme, kurulumu iptal, USB "Güvenle kaldır", açık tema; `.claude` junction iken sonraki kurulumda tray Gezgin'den yeniden açılıyor mu (`deck.log`, 448), kaldırmada `--hooks off` aynı engele takılıyor mu
 
 ## Sıradaki 3 adım
-1. `fix/list-session-profile` birleşip kurulunca 24 saatlik soak baştan; bitince raporu commit edilir
+1. `dev-0774011` soak'ı bitince raporu commit edilir; sonra Ayarlar'ın yeni hâli (ADR-0106) kurulur
 2. Soak raporundan bellek ve CPU'yu spek §1 tablosuna işle: genel değer kullanımdaki yükü, "Boşta" sütunu bilgisayara dokunulmayan aralıkları gösterir
 3. Kalan elle denemeler (Yapılacaklar)
 

@@ -6,11 +6,15 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 - Fare AI bloğunda kısa süre durunca balon bütün açık oturumlara (ve en yeni üç bitene) alt ajanlarıyla büyür; satıra tık o oturumu açar, bitti / hata kaydını kapatır (ADR-0104)
 
 ### Değişti
+- Ayarlar sayfası yenilendi: 7 yerine 5 kategori, grup başına tek kart, dar pencerede kategoriler üstte. Değişiklikler Kaydet'e basmadan uygulanır; geçersiz sayı eski hâline döner ve nedeni yazar (ADR-0106)
+- Tekerlekle ses anahtarı kalıcı: yeniden başlatınca korunur (ADR-0106)
+- Hücre ızgarası klavyeyle de kullanılır; ızgara içinde taşınan kapalı hücre kapalı kalır (ADR-0106)
 - AI balonu tek liste: iki ayrı balonun yerine en önemli 3 oturum hep görünür, en acili en altta. Plan adımı, son araç ve araç süresi her zaman yazar; çalışan satırlar tıkı alttaki pencereye geçirir (ADR-0104)
 - Oturum listesi dururken yarı saydam, arkası görünür; fareyle büyüyünce opak (ADR-0105)
 
 ### Kaldırıldı
 - "Ayrıntılı balon" ve "Balon şeffaflığı" ayarları, kayan yazı ve balonun solması (ADR-0104). `taskbar.toml`'daki eski anahtarlar yok sayılır
+- Ayarlar'daki "Hücre:" satırları (ızgara yeter), "Alarmları 1 saat sustur" (tepsi menüsünde), "Rapor oturumu" ve ortak "Monitör" (dosyadan değişir, kayıtlı değer geçerli) (ADR-0106)
 
 ### Düzeltildi
 - AI balonunda satıra tık, veri klasörü `%APPDATA%` dışında olan ek Claude masaüstünün oturumunu o pencerede açar (varsayılan Claude'a gidiyordu); satırda klasör adı yerine oturum başlığı yazar

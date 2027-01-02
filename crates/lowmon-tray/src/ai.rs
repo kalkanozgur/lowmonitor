@@ -33,8 +33,6 @@ pub const TIMER: usize = 0xA1;
 /// `rotate` modunda sağlayıcıyı değiştirir (ADR-0046)
 pub const TIMER_ROT: usize = 0xA5;
 pub const ID_NOW: usize = lowmon_core::tray::cmd::AI_NOW;
-pub const ID_CFG: usize = lowmon_core::tray::cmd::AI_CFG;
-pub const ID_RELOAD: usize = lowmon_core::tray::cmd::AI_RELOAD;
 pub const ID_KEY_SAVE: usize = lowmon_core::tray::cmd::KEY_SAVE;
 pub const ID_KEY_DEL: usize = lowmon_core::tray::cmd::KEY_DEL;
 pub const ID_REPORT: usize = lowmon_core::tray::cmd::AI_REPORT;

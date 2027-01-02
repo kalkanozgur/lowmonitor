@@ -2,23 +2,13 @@
 use super::*;
 use lowmon_taskbar::{SYS_CELLS, SysCell};
 
-/// Formu dosyalardan doldurur; `note` başarı iletisi (okuma hatası varsa o gösterilir).
-pub(super) fn settings_load(ui: &MainWindow, note: Option<String>) {
+/// Formu dosyalardan doldurur; okuma hatası gösterilir.
+pub(super) fn settings_load(ui: &MainWindow) {
     let (f, errs) = settings::load();
     ST_BASE.with(|b| *b.borrow_mut() = f.clone());
     ui.set_st(f);
     set_sys_order(ui);
-    ui.set_st_dirty(false);
-    ui.set_st_invalid("".into());
-    ui.set_st_error(!errs.is_empty());
-    ui.set_st_status(
-        if errs.is_empty() {
-            note.unwrap_or_default()
-        } else {
-            errs.join(" · ")
-        }
-        .into(),
-    );
+    ui.set_st_status(errs.join(" · ").into());
 }
 
 fn sys_order() -> [SysCell; 9] {
@@ -48,32 +38,14 @@ fn write_sys_order(ui: &MainWindow, v: settings::Val) {
             #[cfg(windows)]
             win::tray_reload(1);
         }
-        Err(e) => {
-            ui.set_st_error(true);
-            ui.set_st_status(e.into());
-        }
+        Err(e) => ui.set_st_status(e.into()),
     }
     set_sys_order(ui);
 }
 
-/// Formda kaydedilmemiş değişiklik yok.
+/// Formda yazılmamış değişiklik (bitmemiş sayı) yok.
 pub(super) fn settings_clean(ui: &MainWindow) -> bool {
     ST_BASE.with_borrow(|b| *b == ui.get_st())
-}
-
-/// Form değişti: kaydedilmemiş / geçersiz göstergesi.
-fn settings_edited(ui: &MainWindow) {
-    let dirty = !settings_clean(ui);
-    let invalid = if dirty {
-        ui.set_st_error(false); // önceki kayıt hatası eskidi
-        ST_BASE
-            .with_borrow(|b| settings::diff(b, &ui.get_st()).err())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-    ui.set_st_dirty(dirty);
-    ui.set_st_invalid(invalid.into());
 }
 
 /// Tray'in şu an dinlediği telefon portu (taze sorulur; tray kapalıysa `None`).
@@ -101,15 +73,10 @@ pub(super) fn tray_state(m: Option<&std::collections::HashMap<String, String>>) 
             .unwrap_or_default();
         ModelRc::new(VecModel::from(v))
     };
-    let names: Vec<slint::SharedString> = lowmon_taskbar::Provider::ALL
-        .iter()
-        .map(|p| p.name().into())
-        .collect();
     TrayState {
         running: true,
         autostart: b("autostart"),
         balloons: b("balloons"),
-        mute: b("mute"),
         left_click: m
             .get("left_click")
             .and_then(|v| v.parse().ok())
@@ -123,12 +90,11 @@ pub(super) fn tray_state(m: Option<&std::collections::HashMap<String, String>>) 
         phone: s("phone"),
         phone_listening: b("phone_listening"),
         lan: b("lan"),
-        ai_status: s("ai_status"),
+        ai_status: s("ai_status").replace(" | ", "\n").into(),
         ag_status: s("ag_status"),
         ai_hint: s("ai_hint"),
         ai_side: b("ai_view_side"),
         ai_long: b("ai_long"),
-        prov_names: ModelRc::new(VecModel::from(names)),
         providers: list("ai_providers"),
         ai_key: b("ai_key"),
         ai_hooks: b("ai_hooks"),
@@ -165,7 +131,12 @@ pub(super) fn tray_refresh(ui: &MainWindow, delay_ms: u64, reload: bool) {
                 let r = w.upgrade_in_event_loop(move |ui| {
                     ui.set_tray(tray_state(m.as_ref()));
                     if first && settings_clean(&ui) {
-                        settings_load(&ui, None);
+                        let shown = ui.get_st_status();
+                        settings_load(&ui);
+                        // Komuttan hemen önce reddedilen sayının nedeni silinmesin
+                        if ui.get_st_status().is_empty() {
+                            ui.set_st_status(shown);
+                        }
                     }
                 });
                 if r.is_err() || !busy {
@@ -250,12 +221,10 @@ pub(super) fn svc_init(ui: &MainWindow) {
 pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
     ui.set_tray(tray_state(None));
     let w = ui.as_weak();
-    ui.on_st_edited(move || {
-        w.upgrade().inspect(settings_edited);
-    });
-    let w = ui.as_weak();
     ui.on_tray_cmd(move |id| {
         let Some(ui) = w.upgrade() else { return };
+        // Komut, sayı kutusunun satırını gizleyebilir: yazılan değer önce kaydedilir
+        settings_save(&ui, offset);
         #[cfg(windows)]
         win::tray_cmd(id as usize);
         #[cfg(not(windows))]
@@ -273,7 +242,6 @@ pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
                     return;
                 }
                 let _ = w.upgrade_in_event_loop(move |ui| {
-                    ui.set_st_error(true);
                     ui.set_st_status(
                         format!(
                             "{} ({code})",
@@ -307,67 +275,57 @@ pub(super) fn settings_init(ui: &MainWindow, offset: i64) {
         }
     });
     let w = ui.as_weak();
-    ui.on_settings_load(move || {
-        if let Some(ui) = w.upgrade() {
-            settings_load(&ui, None);
-        }
-    });
-    let w = ui.as_weak();
     ui.on_settings_save(move || {
-        let Some(ui) = w.upgrade() else { return };
-        let old = ST_BASE.with(|b| b.borrow().clone());
-        let new = ui.get_st();
-        // Tray'in kendi dinlediği porta dönüş engellenmez
-        let port = new.port.trim().parse().unwrap_or(0);
-        let saved =
-            if old.port != new.port && settings::port_busy(port) && tray_port() != Some(port) {
-                Err(format!(
-                    "port {port}: {}",
-                    tr("başka bir program kullanıyor", "used by another program")
-                ))
-            } else {
-                settings::save(&old, &new)
-            };
-        match saved {
-            Ok(written) if written == [false; 3] => {
-                ui.set_st_error(false);
-                ui.set_st_status(tr("Değişiklik yok", "No changes").into());
-            }
-            Ok(written) => {
-                if written[0] && old.lang != new.lang {
-                    let l = if new.lang == 1 {
-                        lowmon_ai::text::Lang::En
-                    } else {
-                        lowmon_ai::text::Lang::Tr
-                    };
-                    lowmon_ai::text::set_lang(l);
-                    ui.global::<Lang>().set_english(new.lang == 1);
-                }
-                let bits = (written[0] || written[1]) as usize | (written[2] as usize) << 1;
-                #[cfg(windows)]
-                let sent = bits == 0 || win::tray_reload(bits);
-                #[cfg(not(windows))]
-                let sent = bits == 0;
-                let note = if sent {
-                    tr("Kaydedildi, tray'e bildirildi", "Saved, tray notified")
-                } else {
-                    tr(
-                        "Kaydedildi (tray kapalı: açılışta okunur)",
-                        "Saved (tray not running: read on start)",
-                    )
-                };
-                settings_load(&ui, Some(note.into()));
-                // Tray yeni portta dinleyecek; `link_check` portun değiştiğini görüp istemciyi yeniden kurar
-                if written[2] && old.port != new.port {
-                    let reason = "port".into();
-                    apply(&ui, Event::Disconnected { reason }, offset);
-                }
-                tray_refresh(&ui, 500, false);
-            }
-            Err(e) => {
-                ui.set_st_error(true);
-                ui.set_st_status(e.into());
-            }
+        if let Some(ui) = w.upgrade() {
+            settings_save(&ui, offset);
         }
     });
+}
+
+/// Değişen alanları hemen yazar. Yazılamayan ya da geçersiz değer eski hâline döner, nedeni sayfada kalır.
+pub(super) fn settings_save(ui: &MainWindow, offset: i64) {
+    if settings_clean(ui) {
+        return;
+    }
+    let old = ST_BASE.with_borrow(Clone::clone);
+    let new = ui.get_st();
+    // Tray'in kendi dinlediği porta dönüş engellenmez
+    let port = new.port.trim().parse().unwrap_or(0);
+    let saved = if old.port != new.port && settings::port_busy(port) && tray_port() != Some(port) {
+        Err(format!(
+            "Port {port}: {}",
+            tr("başka bir program kullanıyor", "used by another program")
+        ))
+    } else {
+        settings::save(&old, &new)
+    };
+    let written = match saved {
+        Ok(w) => w,
+        Err(e) => {
+            settings_load(ui);
+            ui.set_st_status(format!("{}: {e}", tr("Kaydedilmedi", "Not saved")).into());
+            return;
+        }
+    };
+    if old.lang != new.lang {
+        let en = new.lang == 1;
+        lowmon_ai::text::set_lang(if en {
+            lowmon_ai::text::Lang::En
+        } else {
+            lowmon_ai::text::Lang::Tr
+        });
+        ui.global::<Lang>().set_english(en);
+    }
+    let bits = (written[0] || written[1]) as usize | (written[2] as usize) << 1;
+    #[cfg(windows)]
+    if bits != 0 {
+        win::tray_reload(bits); // tray kapalıysa açılışta okur
+    }
+    settings_load(ui);
+    // Tray yeni portta dinleyecek; `link_check` portun değiştiğini görüp istemciyi yeniden kurar
+    if written[2] && old.port != new.port {
+        let reason = "port".into();
+        apply(ui, Event::Disconnected { reason }, offset);
+    }
+    tray_refresh(ui, 500, false);
 }
