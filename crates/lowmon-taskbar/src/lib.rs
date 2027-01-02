@@ -33,7 +33,7 @@ pub const EV_HOVER: usize = 5;
 pub const EV_PANEL: usize = 6;
 
 /// Bir hücre: metin + renk.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Line {
     pub text: String,
     /// 0xRRGGBB
@@ -41,11 +41,19 @@ pub struct Line {
 }
 
 /// Oturum panelinin satırı (ADR-0068): simge, başlık, durum, süre (sağa yaslı), hesap harfi.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelRow {
-    /// Tıkta dönen oturum numarası; alt ajan satırında üst oturumunki
+    /// Tıkta dönen oturum numarası; alt ajan satırında üst oturumunki; 0 = tıklanmaz
     pub key: usize,
     pub cells: [Line; 5],
+    /// Fare üstündeyken süre yerine yazılan eylem
+    pub hint: String,
+    /// Dikkat isteyen satır: solda bu renkte şerit, kalın başlık
+    pub accent: Option<u32>,
+    /// Alt ajan: alçak satır, başlık durum sütununa taşabilir
+    pub agent: bool,
+    /// Üstünde ayırıcı çizgi
+    pub rule: bool,
 }
 
 /// AI sağlayıcısı (ADR-0046). Simge maskesi yoksa yerine baş harf çizilir.

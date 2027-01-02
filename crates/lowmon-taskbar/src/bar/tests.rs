@@ -288,26 +288,34 @@ fn panel_rows_are_drawn_and_hit() {
             text: t.into(),
             rgb: 0xFF0000,
         }),
+        hint: "Aç".into(),
+        ..Default::default()
     };
-    let rows = [row(7, "kısa"), row(7, ""), row(9, "çok daha uzun başlık")];
-    let draw = |r: &[PanelRow], hover| draw::draw_rows(r, hover, 96, &cfg, fam, 140).unwrap();
+    let mut rows = [
+        row(7, "kısa"),
+        row(7, ""),
+        row(9, "çok daha uzun başlık"),
+        row(0, "+2"),
+    ];
+    rows[1].agent = true;
+    let draw = |r: &[PanelRow], hover| draw::draw_rows(r, hover, 96, &cfg, fam).unwrap();
     let (img, hit) = draw(&rows, None);
     let (lit, _) = draw(&rows, Some(9));
     let narrow = draw(&rows[..1], None).0.w;
-    let mid = |i: i32| hit.top + i * hit.row_h + hit.row_h / 2;
+    let mid = |i: usize| hit.rows[i].0 - 10;
     // SAFETY: DC'ler görüntülerle birlikte yaşar.
-    let px = |i: &Image, y| unsafe { GetPixel(i.dc, 2, y) };
+    let px = |i: &Image, y| unsafe { GetPixel(i.dc, 8, y) };
     let lit_rows = [0, 1, 2].map(|i| px(&img, mid(i)) != px(&lit, mid(i)));
-    let (w, h) = (img.w, img.h);
+    let (w, h) = ((img.w, lit.w), img.h);
     drop((img, lit));
     // SAFETY: yukarıda alınanlar, bir kez.
     unsafe {
         GdipDeleteFontFamily(fam);
         GdiplusShutdown(token);
     }
-    assert!(w > narrow, "{w} {narrow}");
+    assert!(w.0 > narrow && w.0 == w.1, "{w:?} {narrow}"); // ipucu genişletmez
     assert_eq!(lit_rows, [false, false, true]);
-    let at = [0, 1, 2].map(|i| hit.at(mid(i)));
-    assert_eq!(at, [Some(7), Some(7), Some(9)]);
+    let at = [0, 1, 2, 3].map(|i| hit.at(mid(i)));
+    assert_eq!(at, [Some(7), Some(7), Some(9), None]);
     assert_eq!((hit.at(0), hit.at(h - 1)), (None, None)); // kenar boşluğu satır değil
 }

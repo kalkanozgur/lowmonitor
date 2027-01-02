@@ -27,7 +27,7 @@
 - Home Assistant olay bildirimi; MQTT, `wss://`, 64'ten çok çekirdek, kod imzalama (spek §15)
 
 ## Yapılacaklar
-- [ ] Oturum panelini ekranda dene (soak bitince): açılma / kapanma, satıra tık, bloğa tık, iki monitör, açıkken tray CPU'su
+- [ ] Oturum paneli, kalan denemeler: satırdan gerçek Claude oturumunu açma, açık tema, %125 / %150 ölçek, AI bloğu ikinci monitördeyken
 - [ ] Eski "LowMonitor soak" görevi kalmış mı, yönetici PowerShell ile bak; ADR-0103 kalanlar: Wi-Fi değiştir (grafik silinmemeli), yönetici servis penceresi açıkken normal pencere
 - [ ] Tray kapanırken bitmemiş dakikanın sıcaklığı yazılmıyor: grafikte 1 dakikalık boşluk kalıyor
 - [ ] ADR-0101 kalanlar: gerçek tam ekran video / F11 / oyun; gizli balonken AI bloğuna tık; `↻`, araç süresi, alt ajan satırı, izin bekleyen araç

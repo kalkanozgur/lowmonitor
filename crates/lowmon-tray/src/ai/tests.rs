@@ -362,25 +362,86 @@ fn hook_state_keeps_marker_and_opt_out() {
     assert_eq!(super::hooks::parse_state(""), (String::new(), Vec::new()));
 }
 
-#[test]
-fn open_panel_keeps_rows_in_place() {
-    let row = |key| lowmon_ai::activity::PanelRow {
+fn panel_row(key: usize, kind: lowmon_ai::activity::Kind) -> lowmon_ai::activity::PanelRow {
+    lowmon_ai::activity::PanelRow {
         key,
-        source: lowmon_ai::activity::Source::Claude,
+        source: lowmon_ai::activity::Source::Codex,
         org: String::new(),
-        kind: lowmon_ai::activity::Kind::Working,
+        kind,
         head: String::new(),
         status: String::new(),
         elapsed: String::new(),
         agents: Vec::new(),
-    };
+        openable: true,
+    }
+}
+
+#[test]
+fn open_panel_keeps_rows_in_place() {
     let mut order = Vec::new();
     let mut run = |keys: &[usize]| {
-        let mut l: Vec<_> = keys.iter().map(|&k| row(k)).collect();
+        let row = |&k| panel_row(k, lowmon_ai::activity::Kind::Working);
+        let mut l: Vec<_> = keys.iter().map(row).collect();
         keep_order(&mut l, &mut order);
         order.clone()
     };
     assert_eq!(run(&[3, 1, 2]), [3, 1, 2]); // açılış: öncelik sırası
     assert_eq!(run(&[2, 3, 1]), [3, 1, 2]); // öncelik değişti, satırlar yerinde
     assert_eq!(run(&[2, 9, 1]), [9, 1, 2]); // yeni oturum üste, kapanan düşer
+}
+
+#[test]
+fn panel_rows_mark_state_and_groups() {
+    use lowmon_ai::activity::Kind::*;
+    let mut list = [(1, Waiting), (2, Working), (3, Done), (4, Done)].map(|(k, s)| panel_row(k, s));
+    list[1].agents = vec![("tarama".into(), "1 dk".into())];
+    let rows = rows_of(&list, 2, false);
+    let keys: Vec<_> = rows.iter().map(|r| r.key).collect();
+    assert_eq!(keys, [1, 2, 2, 3, 4, 0]); // alt ajan üst oturumu açar, "+2" tıklanmaz
+    let rules: Vec<_> = rows.iter().filter(|r| r.rule).map(|r| r.key).collect();
+    assert_eq!(rules, [3]); // tek çizgi, bitenlerin başında
+    assert!(rows[0].accent.is_some() && rows[1].accent.is_none());
+    let mut marks: Vec<_> = [Waiting, Error, Working, Done]
+        .map(|k| {
+            rows_of(&[panel_row(1, k)], 0, false)[0].cells[0]
+                .text
+                .clone()
+        })
+        .into();
+    marks.dedup();
+    assert_eq!(marks.len(), 4); // durum renksiz de ayrılır
+    // yalnız bitenler, ya da açıkken sıraya karışmış biten: çizgi yok
+    assert!(rows_of(&list[2..], 0, false).iter().all(|r| !r.rule));
+    list.swap(1, 3);
+    list.swap(2, 3);
+    assert!(rows_of(&list[..3], 0, false).iter().all(|r| !r.rule));
+}
+
+/// WCAG AA: panel yazısı düz ve vurgulu zeminde en az 4,5:1.
+#[test]
+fn panel_colors_are_readable() {
+    use lowmon_ai::activity::Kind::*;
+    let lum = |c: u32| {
+        let ch = |s: u32| {
+            let v = f64::from((c >> s) & 0xFF) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+    };
+    // `lowmon-taskbar` `body_colors` zemini ve %9 vurgusu
+    for (light, grounds) in [(false, [0x2B2B2B, 0x3F3F3F]), (true, [0xF3F3F3, 0xDCDCDC])] {
+        for kind in [None, Some(Waiting), Some(Error), Some(Working), Some(Done)] {
+            for bg in grounds {
+                let (a, b) = (lum(panel_rgb(kind, light)) + 0.05, lum(bg) + 0.05);
+                let ratio = a.max(b) / a.min(b);
+                // simge (biten ✓) yazı değil: 3:1 yeter
+                let need = if kind == Some(Done) { 3.0 } else { 4.5 };
+                assert!(ratio >= need, "{kind:?} açık={light} {bg:06x}: {ratio:.2}");
+            }
+        }
+    }
 }

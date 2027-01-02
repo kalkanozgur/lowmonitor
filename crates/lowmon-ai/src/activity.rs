@@ -458,6 +458,7 @@ impl Session {
             status: join(parts).replace('\n', " · "),
             elapsed: elapsed(now - since, lang),
             agents,
+            openable: self.window != 0 || !self.host.is_empty(),
         }
     }
 
@@ -590,6 +591,8 @@ pub struct PanelRow {
     pub elapsed: String,
     /// Alt ajanlar: (metin, süre)
     pub agents: Vec<(String, String)>,
+    /// Penceresi ya da masaüstü kimliği biliniyor: tık oturumu açabilir
+    pub openable: bool,
 }
 
 fn elapsed(sec: i64, lang: Lang) -> String {

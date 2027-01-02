@@ -34,7 +34,16 @@ Kaynak: `%APPDATA%\LowMonitor\deck.log` (`2026-12-20 13:30`, `feat/ai-bubble-age
 
 ## Faz 2 eki (2027-01-02): oturum paneli
 - **Açılma:** fare AI bloğunda 200 ms durunca (`TME_HOVER`); üstünden geçmek açmaz. "AI balonu" ayarı kapalıysa ya da tam ekran uygulama varsa açılmaz.
-- **Kapanma:** `WM_MOUSELEAVE` yerine 100 ms'lik imleç denetimi (yalnız panel açıkken): blokla panel arasındaki boşluk geçilebilsin diye 300 ms tanınır. 5 dk girdi yoksa da kapanır. Tıktan sonra fare bloktan çıkmadan yeniden açılmaz.
+- **Kapanma:** `WM_MOUSELEAVE` yerine 100 ms'lik imleç denetimi (yalnız panel açıkken): blokla panel arasındaki boşluk geçilebilsin diye 300 ms tanınır (konseyden sonra 400 ms). 5 dk girdi yoksa da kapanır. Tıktan sonra fare bloktan çıkmadan yeniden açılmaz.
 - **Balonlar** panel açıkken gizlenir, içerik ve solma durumu korunur; bloğa tık panel yokmuş gibi davranır.
 - **Satır sırası** açılışta ADR-0051 önceliğidir, panel açıkken değişmez (tam tıklanırken satır kaymasın); yeni oturum üste eklenir. Tık, sıra değil oturum numarası taşır.
 - **Süre:** çalışırken turun başından, diğer durumlarda son durumdan beri. Oturum başına en çok 4 alt ajan satırı, kalanı `+N`. Claude dışı oturumda kaynak adı yazılır.
+
+### Görünüm (UI/UX konseyi, 2027-01-02)
+İki tur: Claude Opus 5.5, gpt-6.3-astra, Gemini Helium ve Hydrogen; OpenCode'dan 1. turda Nemotron, 2. turda DeepSeek yanıt verdi. Hüküm Claude Opus 5.6.
+- **Zemin opak**, balonun şeffaflık ayarını izlemez: %55 opak zeminde beyaz pencere üstünde gri yazı 1,2:1'e düşüyordu. Yazı renkleri düz ve vurgulu satırda ≥ 4,5:1 (`panel_colors_are_readable`).
+- **Durum şekille de ayrılır:** bekliyor ◆, hata ✕, çalışıyor ⬤, bitti ✓. Bekliyor / hata satırında solda 3 px şerit, başlık kalın; bitenlerin üstünde ince çizgi.
+- **Satır** 28 px, alt ajan 22 px (DPI ile ölçekli); alt ajan proje sütununda girintili; vurgu oturum ve alt ajanlarını birlikte kapsar.
+- **Tık önceden yazılır:** fare satırdayken süre yerine `Aç`, `Aç · kaldır`, `Kaldır` ya da `Pencere yok`.
+- **Kalabalık:** en çok 10 oturum, kalanı `+N oturum` (öncelik sırasıyla kesilir, bekleyen en son düşer); 6'dan çok oturumda alt ajanlar yalnız sayı.
+- **Reddedilen:** satır içi × düğmesi (küçük hedef; balona tık da açıp kapatıyor), kaydırma, akrilik, animasyon, emoji, hesap harfini kaldırma (ADR-0071 kullanıcı isteği).

@@ -1,24 +1,24 @@
 //! Oturum paneli (ADR-0068 Faz 2): blokta bekleyen fareyle açılan tıklanabilir liste.
 use super::*;
-use crate::{PanelRow, bubble_bg_alpha};
+use crate::PanelRow;
 use std::cell::{OnceCell, RefCell};
 
 thread_local! {
     /// Ekrandaki satırlar; `wndproc` tıkta buradan okur (`Bar` o sırada ödünçte olabilir)
-    static HIT: RefCell<Hit> = const { RefCell::new(Hit { top: 0, row_h: 1, keys: Vec::new() }) };
+    static HIT: RefCell<Hit> = const { RefCell::new(Hit { top: 0, rows: Vec::new() }) };
 }
 
 /// Çizilen satırların dikey yerleşimi (px) ve oturum numaraları.
 pub(super) struct Hit {
     pub(super) top: i32,
-    pub(super) row_h: i32,
-    pub(super) keys: Vec<usize>,
+    /// (alt kenar, oturum)
+    pub(super) rows: Vec<(i32, usize)>,
 }
 
 impl Hit {
     pub(super) fn at(&self, y: i32) -> Option<usize> {
-        let i = usize::try_from((y - self.top).div_euclid(self.row_h.max(1))).ok()?;
-        self.keys.get(i).copied()
+        let &(_, key) = self.rows.iter().find(|r| y < r.0)?;
+        (y >= self.top && key != 0).then_some(key)
     }
 }
 
@@ -135,8 +135,7 @@ impl Bar {
             if self.panel.shown.as_ref() == Some(&new) {
                 return true;
             }
-            let bg = bubble_bg_alpha(self.cfg.ai.bubble_transparency, false);
-            let Some((img, hit)) = draw_rows(&new.rows, hover, dpi, &self.cfg, self.fam, bg) else {
+            let Some((img, hit)) = draw_rows(&new.rows, hover, dpi, &self.cfg, self.fam) else {
                 return false;
             };
             if self.panel.hwnd.is_null() {
