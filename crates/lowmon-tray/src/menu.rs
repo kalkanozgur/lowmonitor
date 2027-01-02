@@ -48,8 +48,6 @@ pub(super) fn left_click(hwnd: HWND) {
 // Yalnız menüde kullanılan kimlikler: arayüzden gelemez (`remote_allowed` 100 ve üstünü reddeder).
 const ID_PROCS: usize = 101;
 const ID_SETTINGS: usize = 102;
-const ID_DIR: usize = 103;
-const ID_RELOAD_ALL: usize = 104;
 
 /// Menünün içeriğini belirleyen durum (ADR-0088).
 #[derive(Default)]
@@ -97,7 +95,7 @@ pub(super) fn rows(s: &MenuState) -> Vec<(usize, u32, String)> {
         );
         row(
             &mut v,
-            ID_RELOAD_ALL,
+            ID_RELOAD,
             0,
             tr("Ayarları yeniden yükle", "Reload settings"),
         );
@@ -266,15 +264,16 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
             ID_UI => open_ui(hwnd, ""),
             ID_PROCS => open_ui(hwnd, "--processes"),
             ID_SETTINGS => open_ui(hwnd, "--settings"),
-            ID_RELOAD_ALL => {
-                command(hwnd, ID_RELOAD);
-                command(hwnd, ai::ID_RELOAD);
-                command(hwnd, volume::ID_RELOAD);
+            ID_RELOAD => {
+                deck_reload(true);
+                notify(hwnd, NIM_MODIFY);
+                ai::start(hwnd);
+                volume::reload();
             }
             ID_DIR => {
-                if let Some(dir) = lowmon_deck::config_path().parent() {
-                    open_folder(hwnd, dir);
-                }
+                // Öteki dosyaları tray açılışta yazar; bu yoksa klasörde görünmezdi
+                volume::ensure_config(&lowvolume::Config::path());
+                open_folder(hwnd, &diag::dir());
             }
             ai::ID_REPORT => open_ui(hwnd, "--ai"),
             ID_MUTE => {
@@ -285,10 +284,7 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                 };
                 MUTE_UNTIL.store(until, Ordering::Relaxed);
             }
-            ID_CFG => open_notepad(hwnd, &lowmon_deck::config_path()),
             ai::ID_NOW => ai::refresh_now(),
-            ai::ID_CFG => open_notepad(hwnd, &lowmon_ai::config_path()),
-            ai::ID_RELOAD => ai::start(hwnd),
             ai::ID_KEY_SAVE => ai::save_key(hwnd),
             ai::ID_KEY_DEL => ai::delete_key(),
             ai::ID_HOOK_SET => ai::hooks(hwnd, true),
@@ -304,11 +300,6 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
             ai::ID_OC_HOOK_DEL => ai::oc_hooks(hwnd, false),
             id @ ai::ID_PROV..=ai::ID_PROV_LAST => {
                 ai::toggle_provider(hwnd, lowmon_taskbar::Provider::ALL[id - ai::ID_PROV]);
-            }
-            ID_LOG => open_notepad(hwnd, &lowmon_deck::config_path().with_file_name("deck.log")),
-            ID_RELOAD => {
-                deck_reload(true);
-                notify(hwnd, NIM_MODIFY);
             }
             // UAC tek kez: cmd.exe yükseltilir, tray yükseltilmemiş kalır. Sonuç dönmez (runas asenkron).
             ID_FIREWALL => {
@@ -333,7 +324,6 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                 diag_open(hwnd);
             }
             ID_DIAG_SEND => diag_send(hwnd),
-            ID_DIAG_DIR => open_folder(hwnd, &diag::dir()),
             id @ CLICK..=CLICK_LAST => {
                 let _ = prefs::set(|p| p.left_click = prefs::LeftClick::ALL[id - CLICK]);
             }
@@ -365,8 +355,6 @@ pub(super) fn command(hwnd: HWND, cmd: usize) {
                 schedule_update(hwnd);
             }
             volume::ID_ENABLED => volume::toggle(),
-            volume::ID_CFG => open_notepad(hwnd, &volume::ensure_config()),
-            volume::ID_RELOAD => volume::reload(),
             ID_TB_SYS => taskbar_toggle(hwnd, "sys", !tb.sys.enabled),
             ID_TB_AI => taskbar_toggle(hwnd, "ai", !tb.ai.enabled),
             id @ ID_CELL..=ID_CELL_LAST => {
@@ -569,7 +557,7 @@ mod tests {
         let got = ids(&s);
         assert!(got.contains(&ID_DIR) && got.contains(&ID_DIAG_REPORT));
         // Arayüzsüz kurulum: dosyayla yapılamayanlar menüde kalır, güncelleme satırı tek
-        for id in [ID_AUTO, ID_RELOAD_ALL, ID_UPDATE_NOW] {
+        for id in [ID_AUTO, ID_RELOAD, ID_UPDATE_NOW] {
             assert_eq!(got.iter().filter(|&&g| g == id).count(), 1, "{id}");
         }
         assert!(!got.contains(&ID_UI) && !got.contains(&ID_TB_AI) && !got.contains(&ai::ID_NOW));

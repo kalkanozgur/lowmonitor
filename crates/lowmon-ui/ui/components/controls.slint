@@ -5,7 +5,9 @@ import { Theme } from "../theme.slint";
 export component Chip inherits Rectangle {
     in property <string> label;
     in property <bool> active;
+    in property <bool> enabled: true;
     callback clicked();
+    opacity: root.enabled ? 1 : 0.4;
     height: 30px;
     min-width: t.preferred-width + 28px;
     horizontal-stretch: 0;
@@ -15,7 +17,7 @@ export component Chip inherits Rectangle {
     background: root.active ? Theme.accent : ta.has-hover ? Theme.subtle : Theme.surface;
     accessible-role: button;
     accessible-label: root.label;
-    ta := TouchArea { clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
     t := Text {
         text: root.label;
         color: root.active ? Theme.on-accent : Theme.text;
@@ -135,6 +137,25 @@ export component Toggle inherits Rectangle {
     background: root.checked ? (root.enabled ? Theme.accent : Theme.disabled) : transparent;
     accessible-role: checkbox;
     accessible-checked: root.checked;
+    accessible-action-default => { if (root.enabled) { root.toggled(); } }
+    // Klavye: Tab ile odak, Boşluk / Enter ile tık
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text != " " && e.text != Key.Return) { return reject; }
+            root.toggled();
+            accept
+        }
+    }
+    if fs.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: 13px;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
     TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;

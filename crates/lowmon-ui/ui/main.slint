@@ -54,12 +54,7 @@ export component MainWindow inherits Window {
 
     // Ayarlar (spek §9.6, ilk parti: kullanıcı dosyaları)
     in-out property <SettingsForm> st;
-    in property <string> st-status;
-    in property <bool> st-error;
-    in property <bool> st-dirty;
-    in property <string> st-invalid; // "" = geçerli
-    callback st-edited();
-    changed st => { root.st-edited(); }
+    in property <string> st-status; // kayıt hatası; "" = yok
     in-out property <int> settings-cat;
     // Tray durumu + menü komutları (ADR-0055)
     in property <TrayState> tray;
@@ -74,7 +69,6 @@ export component MainWindow inherits Window {
     callback svc-save();
     in property <bool> admin;
     callback service-elevate();
-    callback settings-load();
     callback settings-save();
 
     // Menü genişliği pencere genişliğinden (≥ 900 px etiketli, altında simge rayı).
@@ -224,16 +218,12 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             st <=> root.st;
             st-status: root.st-status;
-            st-error: root.st-error;
-            st-dirty: root.st-dirty;
-            st-invalid: root.st-invalid;
             svc <=> root.svc;
             svc-status: root.svc-status;
             svc-error: root.svc-error;
             admin: root.admin;
             tray: root.tray;
             cat <=> root.settings-cat;
-            load => { root.settings-load(); }
             save => { root.settings-save(); }
             svc-load => { root.svc-load(); }
             svc-save => { root.svc-save(); }

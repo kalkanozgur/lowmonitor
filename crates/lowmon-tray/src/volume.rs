@@ -1,11 +1,10 @@
-//! lowvolume (ADR-0039): taskbar üstünde tekerlek → sistem sesi; aynı süreçte, ayarı arayüzde (Ayarlar > Ses).
+//! lowvolume (ADR-0039): taskbar üstünde tekerlek → sistem sesi; aynı süreçte, ayarı arayüzde (Ayarlar > Genel).
 
 use lowmon_ai::text::tr;
 use std::cell::RefCell;
+use std::path::Path;
 
 pub const ID_ENABLED: usize = lowmon_core::tray::cmd::VOL_ENABLED;
-pub const ID_CFG: usize = lowmon_core::tray::cmd::VOL_CFG;
-pub const ID_RELOAD: usize = lowmon_core::tray::cmd::VOL_RELOAD;
 
 thread_local! {
     /// Yalnız UI thread'inde. Err = çalışmıyor (neden Ayarlar'da).
@@ -50,12 +49,25 @@ pub fn stop() {
     VOL.set(Err(String::new()));
 }
 
+/// Anahtar kalıcı (ADR-0106): `lowvolume.toml` `[general] enabled`. Yazılamazsa bu oturumda yine geçerli.
 pub fn toggle() {
     VOL.with_borrow(|v| {
         if let Ok(h) = v {
-            h.set_enabled(!h.enabled());
+            let on = !h.enabled();
+            h.set_enabled(on);
+            if let Err(e) = persist(&lowvolume::Config::path(), on) {
+                lowmon_deck::log::write(&format!("lowvolume.toml yazılamadı: {e}"));
+            }
         }
     });
+}
+
+fn persist(path: &Path, on: bool) -> Result<(), String> {
+    use lowmon_deck::tomlw::{Val, write};
+    ensure_config(path);
+    write(path, &[(&["general", "enabled"], Val::Bool(on))], |s| {
+        lowvolume::Config::parse(s).1.map_or(Ok(()), Err)
+    })
 }
 
 /// Arayüz için durum (ADR-0055): metin + etkin ("1" / "0" / "" = çalışmıyor).
@@ -69,9 +81,9 @@ pub fn ui_status(out: &mut Vec<(&'static str, String)>) {
     out.push(("vol_enabled", enabled.into()));
 }
 
-/// "Ayar dosyasını aç" için dosya yoksa yorumlu şablonu yazar (Notepad boş / "oluşturulsun mu" açmasın).
+/// Dosya yoksa yorumlu şablonu yazar.
 /// Şablon varsayılanlarla birebir (test); standalone `lowvolume.exe` ile aynı metin.
-const TEMPLATE: &str = r#"# lowvolume — taskbar üstünde tekerlek → sistem sesi. Değişince Ayarlar > Ses > "Yeniden yükle".
+const TEMPLATE: &str = r#"# lowvolume — taskbar üstünde tekerlek → sistem sesi. Elle değişince Ayarlar > Sistem > "Yeniden yükle".
 
 [general]
 enabled = true
@@ -88,20 +100,18 @@ secondary = true         # diğer monitörlerin taskbar'ı
 rehook_interval_s = 60   # hook'u periyodik yeniden kur (0 = kapalı)
 "#;
 
-pub fn ensure_config() -> std::path::PathBuf {
-    let path = lowvolume::Config::path();
+pub fn ensure_config(path: &Path) {
     if !path.exists() {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        // create_new: aynı anda oluşmuşsa üzerine yazmaz; hata sessiz, Notepad kendi sorusunu sorar
+        // create_new: aynı anda oluşmuşsa üzerine yazmaz; hata sessiz, varsayılanlar geçerli kalır
         let _ = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&path)
+            .open(path)
             .and_then(|mut f| std::io::Write::write_all(&mut f, TEMPLATE.as_bytes()));
     }
-    path
 }
 
 #[cfg(test)]
@@ -113,5 +123,22 @@ mod tests {
         let (c, err) = lowvolume::Config::parse(TEMPLATE);
         assert!(err.is_none());
         assert_eq!(c, lowvolume::Config::default());
+    }
+
+    #[test]
+    fn switch_is_kept_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("lowmon-vol-{}", std::process::id()));
+        let path = dir.join("lowvolume.toml");
+        persist(&path, false).unwrap(); // dosya yok: şablondan
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# tekerlek yönünü ters çevir"));
+        assert!(!lowvolume::Config::load(&path).0.general.enabled);
+        persist(&path, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), TEMPLATE);
+        // Bozuk dosyaya dokunulmaz
+        std::fs::write(&path, "[general").unwrap();
+        assert!(persist(&path, false).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[general");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

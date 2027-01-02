@@ -80,7 +80,7 @@ impl Headless {
     }
 }
 
-/// Izgarada tık hücreyi açıp kapatır; yedekten sürüklenen kapalı hücre hem taşınır hem açılır.
+/// Izgarada tık / Boşluk hücreyi açıp kapatır, sürükleme / Shift+ok taşır; yalnız yedekten gelen hücre açılır (ADR-0106).
 #[cfg(windows)]
 #[test]
 fn grid_click_toggles_and_drag_enables() {
@@ -112,8 +112,8 @@ fn grid_click_toggles_and_drag_enables() {
     // yuva → hücre merkezi
     let at = |slot: i32| {
         (
-            GRID.0 + 120.0 * (slot / 2) as f32,
-            GRID.1 + 48.0 * (slot % 2) as f32,
+            GRID.0 + GRID_STEP.0 * (slot / 2) as f32,
+            GRID.1 + GRID_STEP.1 * (slot % 2) as f32,
         )
     };
     let (x, y) = at(1);
@@ -138,6 +138,67 @@ fn grid_click_toggles_and_drag_enables() {
         button,
     });
     assert_eq!(log.take(), ["swap 8 0", "cmd 60"]);
+    // Klavye: imleç bırakılan yuvada (0)
+    let key = |k: slint::SharedString, press: bool| {
+        h.0.dispatch_event(if press {
+            E::KeyPressed { text: k }
+        } else {
+            E::KeyReleased { text: k }
+        })
+    };
+    let tap = |k: slint::SharedString| {
+        key(k.clone(), true);
+        key(k, false);
+    };
+    use slint::platform::Key;
+    tap(" ".into());
+    assert_eq!(log.take(), ["cmd 61"]);
+    // Kapalı hücre (0) ızgara içinde taşınınca kapalı kalır
+    ui.set_sys_order(ModelRc::new(VecModel::from(vec![
+        0, 1, 2, 3, 4, 5, 6, 7, 8,
+    ])));
+    h.draw("grid-keys");
+    key(Key::Shift.into(), true);
+    tap(Key::RightArrow.into());
+    key(Key::Shift.into(), false);
+    assert_eq!(log.take(), ["swap 0 2"]);
+    // İmleç 2'de; aşağı → 3 (hücre 3)
+    tap(Key::DownArrow.into());
+    tap(" ".into());
+    assert_eq!(log.take(), ["cmd 63"]);
+}
+
+/// Sayı Enter'da, odak çıkınca ve kategori değişince kaydedilir (ADR-0106: Kaydet düğmesi yok).
+#[cfg(windows)]
+#[test]
+fn numbers_save_without_a_button() {
+    use slint::platform::{Key, WindowEvent as E};
+    let (h, ui) = Headless::new();
+    let saved = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let (s, w) = (saved.clone(), ui.as_weak());
+    ui.on_settings_save(move || s.borrow_mut().push(w.unwrap().get_st().font_pt.into()));
+    ui.set_tray(tray_state(Some(&Default::default())));
+    ui.set_settings_cat(TASKBAR_CAT);
+    ui.set_tab(4);
+    h.draw("number"); // sekme açılınca form kullanıcının dosyasından dolar
+    let mut form = ui.get_st();
+    form.font_pt = "".into();
+    ui.set_st(form);
+    h.draw("number");
+    let tap = |k: slint::SharedString| {
+        h.0.dispatch_event(E::KeyPressed { text: k.clone() });
+        h.0.dispatch_event(E::KeyReleased { text: k });
+    };
+    saved.take();
+    h.click(980.0, 86.0);
+    tap("1".into());
+    assert!(saved.take().is_empty(), "yazarken kaydedilmez");
+    tap(Key::Return.into());
+    assert_eq!(saved.take(), ["1"]);
+    tap("2".into());
+    ui.set_settings_cat(0);
+    h.draw("number-left");
+    assert_eq!(saved.take().last().map(String::as_str), Some("12"));
 }
 
 /// Geçmiş kartı başlığından sürüklenince hedefteki kartla yer değiştirir; tık büyütür (ADR-0093).
@@ -399,13 +460,16 @@ fn link_note_explains_the_reason() {
 const HIST_TITLE: (f32, f32) = (250.0, 172.0);
 
 const TASKBAR_CAT: i32 = 1;
-const GRID: (f32, f32) = (480.0, 846.0);
+/// Izgaranın ilk yuvasının merkezi ve yuva aralığı
+const GRID: (f32, f32) = (422.0, 373.0);
+const GRID_STEP: (f32, f32) = (138.8, 46.0);
 
 /// Bir grafikte gezerken tüm kartların kutucuğunda o anın değeri, sıcaklıklı kartta sıcaklık da yazar.
 #[cfg(windows)]
 #[test]
 fn shared_cursor_tips() {
     use lowmon_sensors::log::{Agg, Rec};
+    let _lang = with_lang(lowmon_ai::text::Lang::Tr); // kart adı dile bağlı
     let (h, ui) = Headless::new();
     let now = now_ms();
     let wave = |i: u64, a: f32, b: f32| a + b * (i as f32 / 17.0).sin();
@@ -517,7 +581,7 @@ fn missing_section_is_passive() {
     let mut st = tray_state(Some(&Default::default()));
     ui.set_settings_cat(3);
     ui.set_tab(4);
-    for (missing, y) in [(false, 159.0), (true, 207.0)] {
+    for (missing, y) in [(false, 90.0), (true, 138.0)] {
         (st.no_phone, st.no_ai) = (missing, missing);
         ui.set_tray(st.clone());
         h.mv(-1.0, -1.0);
@@ -656,10 +720,10 @@ fn tray_state_from_status() {
     let off = tray_state(None);
     assert!(!off.running && off.vol_enabled == -1);
     let m = lowmon_core::tray::parse_status(
-        "autostart\t1\nmute\t0\ncells\t1,0,1\nai_view_side\t1\nvol_enabled\t\nphone\tx\nag_hooks\t1\nag_status\tyerel RPC · 2 havuz · 0 dk önce\n",
+        "autostart\t1\ncells\t1,0,1\nai_view_side\t1\nvol_enabled\t\nphone\tx\nag_hooks\t1\nag_status\tyerel RPC · 2 havuz · 0 dk önce\n",
     );
     let t = tray_state(Some(&m));
-    assert!(t.running && t.autostart && !t.mute && t.ai_side && t.ag_hooks);
+    assert!(t.running && t.autostart && t.ai_side && t.ag_hooks);
     assert_eq!(t.cells.iter().collect::<Vec<_>>(), [true, false, true]);
     assert_eq!((t.vol_enabled, t.phone.as_str()), (-1, "x"));
     assert_eq!(t.ag_status.as_str(), "yerel RPC · 2 havuz · 0 dk önce");
@@ -795,4 +859,82 @@ fn set_tab_alone_starts_the_scan() {
     ui.set_tab(0);
     h.draw("tab-2");
     assert!(!PROCS.with_borrow(|p| p.open));
+}
+
+/// Ayarlar'ın bütün kategorileri çizilir (`LOWMON_SHOTS` ile görüntü).
+#[cfg(windows)]
+#[test]
+fn settings_pages_draw() {
+    let _lang = with_lang(lowmon_ai::text::Lang::En);
+    let (h, ui) = Headless::new();
+    ui.global::<Lang>().set_english(true);
+    let m: std::collections::HashMap<String, String> = [
+        ("autostart", "1"),
+        ("balloons", "1"),
+        ("left_click", "1"),
+        ("update", "Up to date (v1.8.0)"),
+        ("update_check", "1"),
+        ("phone", "127.0.0.1 · 47810 · Waiting"),
+        ("phone_listening", "1"),
+        (
+            "ai_status",
+            "OAuth · 1 min ago | personal · S 12% · W 30% | work · S 4% · W 61%",
+        ),
+        ("ag_status", "agy CLI · 2 pools · 3 min ago"),
+        ("ai_view_side", "1"),
+        ("ai_providers", "1,1,1"),
+        ("ai_hooks", "1"),
+        ("ag_hooks", "1"),
+        ("codex_hooks", "1"),
+        ("oc_hooks", "0"),
+        ("vol_status", "Running"),
+        ("vol_enabled", "1"),
+        ("cells", "1,1,1,1,1,1,1,1,1"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+    ui.set_tray(tray_state(Some(&m)));
+    let mut st = ui.get_st();
+    (st.lang, st.refresh, st.csv, st.all_accounts) = (1, "180".into(), true, true);
+    (st.font_pt, st.ai_on, st.ai_mon, st.bubble) = ("9".into(), true, 1, true);
+    (
+        st.ag_gemini,
+        st.rotate_sec,
+        st.sys_on,
+        st.sys_mon,
+        st.cpu_temp,
+        st.sys_cores,
+    ) = (true, "8".into(), true, 2, true, true);
+    (st.warn, st.crit, st.twarn, st.tcrit, st.dwarn, st.dcrit) = (
+        "75".into(),
+        "90".into(),
+        "80".into(),
+        "90".into(),
+        "55".into(),
+        "65".into(),
+    );
+    (st.bind, st.port) = ("127.0.0.1".into(), "47810".into());
+    ui.set_st(st);
+    ui.set_sys_order(ModelRc::new(VecModel::from((0..9).collect::<Vec<i32>>())));
+    ui.set_tab(4);
+    for (cat, ht) in [(0, 700), (1, 1560), (2, 820), (3, 700), (4, 700)] {
+        h.0.set_size(slint::PhysicalSize::new(Headless::W, ht));
+        ui.set_settings_cat(cat);
+        h.draw(&format!("settings-{cat}"));
+    }
+    // Dar pencere: kategoriler üstte; Türkçe; tray kapalı
+    h.0.set_size(slint::PhysicalSize::new(560, 900));
+    ui.set_settings_cat(TASKBAR_CAT);
+    h.draw("settings-narrow");
+    ui.global::<Lang>().set_english(false);
+    ui.set_settings_cat(2);
+    h.draw("settings-narrow-tr");
+    ui.set_tray(tray_state(None));
+    ui.set_st_status("Kaydedilmedi: font_pt: 6–24".into());
+    ui.set_settings_cat(0);
+    h.draw("settings-off-tr");
+    ui.set_st_status("".into());
+    ui.set_admin(true);
+    h.0.set_size(slint::PhysicalSize::new(Headless::W, 700));
+    h.draw("settings-admin-tr");
 }

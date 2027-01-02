@@ -77,7 +77,7 @@ pub fn status(st: &State, now: i64, cfg_err: Option<&str>) -> String {
     )
 }
 
-/// Antigravity durum satırı (`Ayarlar ▸ AI kullanımı ▸ Antigravity`).
+/// Antigravity durum satırı (Ayarlar ▸ AI ▸ Durum).
 fn ag_status_line(now: i64) -> String {
     let Ok(g) = GEMINI.lock() else {
         return String::new();

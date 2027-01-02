@@ -8,7 +8,6 @@ pub(super) fn write_status() {
     v.push(("autostart", b(autostart::enabled())));
     v.push(("balloons", b(prefs::balloons())));
     v.push(("left_click", (prefs::left_click() as u8).to_string()));
-    v.push(("mute", b(muted())));
     let st = update::status();
     v.push(("update", update::describe(&st, tr)));
     v.push((

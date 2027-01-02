@@ -92,7 +92,7 @@ fn main() -> Result<(), slint::PlatformError> {
     live_cards(&ui, offset); // kart başlıkları baştan yerinde
     if admin {
         ui.set_admin(true);
-        ui.set_settings_cat(5);
+        ui.set_settings_cat(4);
         ui.set_tab(4);
         svc_init(&ui);
     }
@@ -111,7 +111,10 @@ fn main() -> Result<(), slint::PlatformError> {
         uistate::restore(&ui);
         let w = ui.as_weak();
         ui.window().on_close_requested(move || {
-            w.upgrade().inspect(uistate::save);
+            if let Some(ui) = w.upgrade() {
+                ui.invoke_settings_save();
+                uistate::save(&ui);
+            }
             slint::CloseRequestResponse::HideWindow
         });
     }

@@ -11,15 +11,12 @@ pub mod cmd {
     pub const MUTE: usize = 2;
     pub const EXIT: usize = 3;
     pub const AUTO: usize = 4;
-    pub const DECK_CFG: usize = 5;
-    pub const DECK_RELOAD: usize = 6;
-    pub const DECK_LOG: usize = 7;
     pub const FIREWALL: usize = 8;
     pub const TB_SYS: usize = 9;
     pub const TB_AI: usize = 10;
+    /// Bütün ayar dosyalarını yeniden oku (ADR-0106)
+    pub const RELOAD: usize = 11;
     pub const AI_NOW: usize = 20;
-    pub const AI_CFG: usize = 21;
-    pub const AI_RELOAD: usize = 22;
     pub const KEY_SAVE: usize = 23;
     pub const KEY_DEL: usize = 24;
     pub const AI_REPORT: usize = 25;
@@ -33,12 +30,11 @@ pub mod cmd {
     pub const BALLOONS: usize = 33;
     pub const LAN: usize = 34;
     pub const DIAG_REPORT: usize = 35;
-    pub const DIAG_DIR: usize = 36;
+    /// Ayar + kayıt klasörü
+    pub const DIR: usize = 36;
     pub const AG_HOOK_SET: usize = 38;
     pub const AG_HOOK_DEL: usize = 39;
     pub const VOL_ENABLED: usize = 40;
-    pub const VOL_CFG: usize = 41;
-    pub const VOL_RELOAD: usize = 42;
     pub const DIAG_SEND: usize = 43;
     pub const CODEX_HOOK_SET: usize = 44;
     pub const CODEX_HOOK_DEL: usize = 45;
@@ -90,10 +86,10 @@ mod tests {
 
     #[test]
     fn status_roundtrip_and_allowlist() {
-        let t = format_status(&[("ai", "org x\tok\nline".into()), ("mute", "1".into())]);
+        let t = format_status(&[("ai", "org x\tok\nline".into()), ("lan", "1".into())]);
         let m = parse_status(&t);
         assert_eq!(m["ai"], "org x ok line");
-        assert_eq!(m["mute"], "1");
+        assert_eq!(m["lan"], "1");
         assert!(remote_allowed(cmd::AUTO) && remote_allowed(cmd::CELL + 3));
         assert!(!remote_allowed(cmd::EXIT) && !remote_allowed(cmd::UI) && !remote_allowed(0));
     }

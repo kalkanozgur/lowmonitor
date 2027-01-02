@@ -93,9 +93,8 @@ const ID_UI: usize = lowmon_core::tray::cmd::UI;
 const ID_MUTE: usize = lowmon_core::tray::cmd::MUTE;
 const ID_EXIT: usize = lowmon_core::tray::cmd::EXIT;
 const ID_AUTO: usize = lowmon_core::tray::cmd::AUTO;
-const ID_CFG: usize = lowmon_core::tray::cmd::DECK_CFG;
-const ID_RELOAD: usize = lowmon_core::tray::cmd::DECK_RELOAD;
-const ID_LOG: usize = lowmon_core::tray::cmd::DECK_LOG;
+const ID_RELOAD: usize = lowmon_core::tray::cmd::RELOAD;
+const ID_DIR: usize = lowmon_core::tray::cmd::DIR;
 const ID_FIREWALL: usize = lowmon_core::tray::cmd::FIREWALL;
 /// Taskbar blokları (`taskbar.toml` `[sys] enabled` / `[ai] enabled`)
 const ID_TB_SYS: usize = lowmon_core::tray::cmd::TB_SYS;
@@ -105,7 +104,7 @@ const ID_CELL: usize = lowmon_core::tray::cmd::CELL;
 const ID_CELL_LAST: usize = ID_CELL + lowmon_taskbar::SYS_CELLS.len() - 1;
 const ID_SIZE: usize = lowmon_core::tray::cmd::SIZE;
 const ID_SIZE_LAST: usize = ID_SIZE + lowmon_taskbar::SIZES.len() - 1;
-/// Güncelleme, kalıcı balon tercihi, telefon LAN anahtarı (ai: 20–27, volume: 40–42)
+/// Güncelleme, kalıcı balon tercihi, telefon LAN anahtarı (ai: 20–27, volume: 40)
 const ID_UPDATE_NOW: usize = lowmon_core::tray::cmd::UPDATE_NOW;
 const ID_UPDATE_NOTES: usize = lowmon_core::tray::cmd::UPDATE_NOTES;
 const ID_UPDATE_AUTO: usize = lowmon_core::tray::cmd::UPDATE_AUTO;
@@ -113,7 +112,6 @@ const ID_BALLOONS: usize = lowmon_core::tray::cmd::BALLOONS;
 const ID_LAN: usize = lowmon_core::tray::cmd::LAN;
 /// Tanılama ▸ (ADR-0043)
 const ID_DIAG_REPORT: usize = lowmon_core::tray::cmd::DIAG_REPORT;
-const ID_DIAG_DIR: usize = lowmon_core::tray::cmd::DIAG_DIR;
 const ID_DIAG_SEND: usize = lowmon_core::tray::cmd::DIAG_SEND;
 const ID_ALARM_DISMISS: usize = lowmon_core::tray::cmd::ALARM_DISMISS;
 const RATE_MS: u32 = 2_000;
