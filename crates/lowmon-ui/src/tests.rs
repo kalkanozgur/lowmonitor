@@ -399,7 +399,7 @@ fn link_note_explains_the_reason() {
 const HIST_TITLE: (f32, f32) = (250.0, 172.0);
 
 const TASKBAR_CAT: i32 = 1;
-const GRID: (f32, f32) = (480.0, 974.0);
+const GRID: (f32, f32) = (480.0, 846.0);
 
 /// Bir grafikte gezerken tüm kartların kutucuğunda o anın değeri, sıcaklıklı kartta sıcaklık da yazar.
 #[cfg(windows)]

@@ -42,20 +42,19 @@ Kullanıcı ayarları: `%APPDATA%\LowMonitor\` (`tray.toml`, `taskbar.toml`, `ai
 ### AI kullanımı ve etkinliği
 - Claude kullanımı: 5 saatlik oturum ve haftalık limit, tempoya göre renk (turuncu uyarı, kırmızı kritik, gri eski)
 - **Birden çok hesap:** gösterge son yazdığın oturumun hesabını izler. İkinci hesaba bir kez giriş: `$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.claude-work"; claude` → `/login`
-- **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster"): taskbar'da hesap başına blok ve harf rozeti; balon ve çalışma rengi, çalışan hesabın bloğunda; balonun köşesinde de aynı harf durur
+- **Tüm hesaplar aynı anda** (isteğe bağlı, Ayarlar ▸ AI kullanımı ▸ "Tüm Claude hesaplarını göster"): taskbar'da hesap başına blok ve harf rozeti; çalışma rengi çalışan hesabın bloğunda; oturum listesinde de aynı harf durur
 - **AI panosu:** sağlayıcı ve aralık (24 sa / 7 g / 30 g) süzgeci; Claude süzgecinde hesaba göre süzme, kalem düğmesiyle hesabı yeniden adlandırma (`ai.toml` `[account_names]`; rozet yeni adı izler)
 - **Canlı sekmesi:** token tüketimi (token/dk), bugünkü toplam ve oturum / hafta limitine kalan süre tahmini, tüm sağlayıcıların kota kartları
-- Göstergenin üstünde etkinlik balonu (etkinlik hook'ları gerekir: gösterilen sağlayıcılar ve ek Claude girişleri için kendiliğinden ya da Ayarlar ▸ AI kullanımı'ndan elle kurulur; Codex hook'una bir kez güven onayı ister): proje, güvenli özet (Bash/`run_command` özeti, dosya adı), Claude girdi bekleyince `Claude.Input` alarmı
-- Logoda durum renkleri: Claude ve Codex çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti/hata balonu tıklanana dek kalır
+- Göstergenin üstünde **etkinlik balonu**: en önemli 3 oturumun tek listesi, en acili en altta (bekliyor, sonra hata, bitti, çalışıyor). Satırda proje, ne yaptığı (araç, plan adımı, dosya adı ya da güvenli komut özeti), süre ve hesap harfi. Etkinlik hook'ları gerekir: gösterilen sağlayıcılar ve ek Claude girişleri için kendiliğinden ya da Ayarlar ▸ AI kullanımı'ndan elle kurulur; Codex hook'una bir kez güven onayı ister
+- Fareyi AI bloğunda kısa süre tut: aynı liste bütün açık oturumlara ve en yeni üç bitene, alt ajanlarıyla birlikte büyür
+- Satıra tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); göstergeye tık en acil olanı açar. Çalışan satırlar tıkı alttaki pencereye geçirir
+- Claude girdi bekleyince `Claude.Input` alarmı
+- Logoda durum renkleri: Claude ve Codex çalışıyor sarı/beyaz yanıp söner, Antigravity çalışıyor 4-renk logo dalgası (4 çizim/sn), bekliyor turuncu, hata kırmızı, bitti yeşil; bitti ve hata satırları tıklanana dek kalır
 - Her AI simgesinin üstünde oturum sayaçları: süren (sarı), seni bekleyen (turuncu), bitip henüz tıklanmamış (yeşil)
 - Sistem göstergesi yerleşimi: Ayarlar ▸ Taskbar göstergeleri'nde hücreleri sürükleyip bırakın (ya da ikisine tıklayın)
-- Bekliyor / bitti / hata balonuna (ya da balon görünürken göstergeye) tık o oturumu öne getirir (Claude masaüstü: `claude://code/continue`); çalışan oturumun balonu ayrıdır ve tıkı alttaki pencereye geçirir
-- **Oturum paneli:** fareyi AI bloğunda kısa süre tut; bütün açık oturumlar ve en yeni üç biten durum, plan adımı, süre ve alt ajanlarıyla listelenir. Satıra tık o oturumu açar
 - Balonun taskbar bloğunun monitörünü tam ekran bir uygulama (oyun, sunum, tam ekran video) kaplarken balon gizlenir
 - Turu biten ama arka planda komutu ya da ajanı süren Claude bunu yazar (`Bitti · 1 arka planda` ve işin açıklaması)
-- **Ayrıntılı balon** (isteğe bağlı, Ayarlar ▸ Taskbar göstergeleri ▸ "Ayrıntılı balon"): Claude düşünürken de plan adımı (`Adım 2/5 · …`) ve son araç görünür; adım yazılarak açılır, uzunsa iki tur kayıp durur; ayrıca süren alt ajanlar, aracın kaç dakikadır sürdüğü ve izin bekleyen araç
 - PC başında 5 dakika kimse yoksa animasyonlar durur (ADR-0075)
-- **Balon şeffaflığı** (Ayarlar ▸ Taskbar göstergeleri): ayarlanabilir zemin; çalışırken balonun üzerine gelince balon saydamlaşır, altındaki yazı okunur. Bekliyor, hata ve bitti balonları saydamlaşmaz
 
 ### Alarmlar ve olaylar
 - Alarm kuralları → olaylar, tray balonları, telefonda alarm bandı

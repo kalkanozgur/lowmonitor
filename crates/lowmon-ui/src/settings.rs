@@ -71,12 +71,10 @@ pub fn load() -> (SettingsForm, Vec<String>) {
         ai_on: tb.ai.enabled,
         ai_mon: block_idx(tb.ai.monitor),
         bubble: tb.ai.bubble,
-        bubble_verbose: tb.ai.bubble_verbose,
         bubble_agents: AGENTS
             .iter()
             .position(|a| *a == tb.ai.bubble_agents)
             .unwrap_or(0) as i32,
-        bubble_transparency: s(&tb.ai.bubble_transparency),
         ag_gemini: tb.ai.antigravity_gemini,
         ag_claude_gpt: tb.ai.antigravity_claude_gpt,
         rotate_sec: s(&tb.ai.rotate_sec),
@@ -176,12 +174,6 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
     ch!(tb, bubble, &["ai", "bubble"], Val::Bool(new.bubble));
     ch!(
         tb,
-        bubble_verbose,
-        &["ai", "bubble_verbose"],
-        Val::Bool(new.bubble_verbose)
-    );
-    ch!(
-        tb,
         bubble_agents,
         &["ai", "bubble_agents"],
         Val::Str(
@@ -189,13 +181,6 @@ pub fn diff(old: &SettingsForm, new: &SettingsForm) -> Result<[Changes; 3], Stri
                 .as_str()
                 .into()
         )
-    );
-    let tr = int("bubble_transparency", &new.bubble_transparency, 0, 90)?;
-    ch!(
-        tb,
-        bubble_transparency,
-        &["ai", "bubble_transparency"],
-        Val::Int(tr)
     );
     let rot = int("rotate_sec", &new.rotate_sec, 2, 300)?;
     ch!(tb, rotate_sec, &["ai", "rotate_sec"], Val::Int(rot));
@@ -411,7 +396,6 @@ mod tests {
             ag_gemini: true,
             ag_claude_gpt: true,
             rotate_sec: "8".into(),
-            bubble_transparency: "45".into(),
             ..Default::default()
         }
     }
@@ -427,7 +411,6 @@ mod tests {
             sys_mon: 0,
             ag_claude_gpt: false,
             rotate_sec: "12".into(),
-            bubble_transparency: "70".into(),
             ..base()
         };
         let [ai, tb, deck] = diff(&b, &n).unwrap();
@@ -436,7 +419,6 @@ mod tests {
             tb,
             vec![
                 (&["ai", "monitor"][..], Val::Remove),
-                (&["ai", "bubble_transparency"][..], Val::Int(70)),
                 (&["ai", "rotate_sec"][..], Val::Int(12)),
                 (&["ai", "antigravity_claude_gpt"][..], Val::Bool(false)),
                 (&["sys", "monitor"][..], Val::Str("primary".into()))
@@ -463,10 +445,6 @@ mod tests {
         }));
         assert!(bad(SettingsForm {
             rotate_sec: "1".into(),
-            ..base()
-        }));
-        assert!(bad(SettingsForm {
-            bubble_transparency: "91".into(),
             ..base()
         }));
         assert!(bad(SettingsForm {

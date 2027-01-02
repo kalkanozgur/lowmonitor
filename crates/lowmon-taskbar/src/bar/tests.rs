@@ -1,5 +1,5 @@
 use super::*;
-use crate::Provider;
+use crate::{Line, Provider};
 
 /// Çizim yolunun parça maliyetleri (µs / çağrı); pencere göstermez.
 /// `cargo test --release -p lowmon-taskbar cost -- --ignored --nocapture`
@@ -53,9 +53,18 @@ fn cost() {
     t("draw (AI bloğu)", 500, || {
         assert!(draw(&ai, 48, 96, &cfg, fam, &mut cols).is_some());
     });
-    let text = line("lowmonitor · 3/7\nplan adımı metni burada\nBash: cargo test");
-    t("draw_bubble", 500, || {
-        assert!(draw_bubble(&text, None, 96, &cfg, fam, 0, 140, Some('w')).is_some());
+    let rows = |status: &str| {
+        let row = |key| PanelRow {
+            key,
+            cells: ["⬤", "lowmonitor", status, "6 dk", "w"].map(line),
+            pass: true,
+            ..Default::default()
+        };
+        vec![row(1), row(2), row(3)]
+    };
+    let text = "Bash… · Adım 3/7 · testleri yaz";
+    t("draw_rows (3 satır)", 500, || {
+        assert!(draw_rows(&rows(text), None, 96, &cfg, fam).is_some());
     });
     t("font ailesi + font", 500, || unsafe {
         let (mut fam, mut font) = (null_mut(), null_mut());
@@ -128,10 +137,10 @@ fn cost() {
     for i in 0..4 {
         bar.show(i, ai.clone());
     }
-    bar.bubble(Bubble::Working, 1, Some(text.clone()), None, Some('w'));
+    bar.list(1, rows(text), false);
     assert!(
-        bar.bubbles[0].h > 0,
-        "balon çizilmedi (sunum ayarı: {}, blok: {:?})",
+        bar.list_front() == Some(3),
+        "liste çizilmedi (sunum ayarı: {}, blok: {:?})",
         presentation(),
         (bar.blocks[1].w, bar.alive())
     );
@@ -155,17 +164,43 @@ fn cost() {
             );
         }
     });
-    t("kayan yazı karesi", 400, || {
+    t("liste: metin değişti", 400, || {
         n += 1;
-        let l = line(&format!("{} {n}", text.text));
-        bar.bubble(Bubble::Working, 1, Some(l), None, Some('w'));
+        bar.list(1, rows(&format!("{text} {n}")), false);
     });
-    t("üzerine gelme karesi", 400, || {
-        if !bar.hover_step() {
-            bar.bubbles[0].hover ^= true;
-            bar.hover_step();
-        }
+    t("liste: aynı içerik", 400, || {
+        bar.list(1, rows(text), false);
     });
+}
+
+/// Küçük listede çalışan satır fareyi alta bırakır, dikkat isteyen satır tıklanır; büyükte hepsi tıklanır.
+#[test]
+fn small_list_lets_clicks_through_working_rows() {
+    let row = |key, pass| PanelRow {
+        key,
+        pass,
+        ..Default::default()
+    };
+    let p = |hover, faint, through| Pointer {
+        hover,
+        faint,
+        through,
+    };
+    let working = [row(0, false), row(1, true)];
+    assert_eq!(pointer(&working, false, false, None), p(None, false, true));
+    assert_eq!(pointer(&working, false, true, None), p(None, true, true));
+    assert_eq!(
+        pointer(&working, true, true, Some(1)),
+        p(Some(1), false, false)
+    );
+    let mixed = [row(1, true), row(2, false)];
+    assert_eq!(pointer(&mixed, false, false, None), p(None, false, false)); // hızlı tık kaçmasın
+    assert_eq!(pointer(&mixed, false, true, Some(1)), p(None, true, true));
+    assert_eq!(
+        pointer(&mixed, false, true, Some(2)),
+        p(Some(2), false, false)
+    );
+    assert_eq!(pointer(&mixed, false, true, None), p(None, false, false)); // kenar boşluğu
 }
 
 #[test]

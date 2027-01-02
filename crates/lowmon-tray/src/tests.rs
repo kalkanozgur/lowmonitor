@@ -100,12 +100,9 @@ fn timer_ids_are_distinct() {
     let mut ids = [
         ai::TIMER,
         ai::TIMER_BLINK,
-        ai::TIMER_FADE,
         ai::TIMER_ROT,
-        ai::TIMER_HOVER,
         ai::TIMER_LINGER,
-        ai::TIMER_SCREEN,
-        ai::TIMER_PANEL,
+        ai::TIMER_LIST,
         TIMER_UPDATE,
         TIMER_DISPLAY,
     ];

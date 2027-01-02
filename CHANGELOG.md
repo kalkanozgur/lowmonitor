@@ -3,7 +3,13 @@ Format: Keep a Changelog. Sürümleme: SemVer (CLAUDE.md > Build / test / CI).
 
 ## [Unreleased]
 ### Eklendi
-- Oturum paneli: fare AI bloğunda kısa süre durunca balonların yerine bütün açık oturumlar (ve en yeni üç biten) durum, plan adımı, süre ve alt ajanlarıyla listelenir; satıra tık o oturumu açar, bitti / hata kaydını kapatır (ADR-0068 Faz 2)
+- Fare AI bloğunda kısa süre durunca balon bütün açık oturumlara (ve en yeni üç bitene) alt ajanlarıyla büyür; satıra tık o oturumu açar, bitti / hata kaydını kapatır (ADR-0104)
+
+### Değişti
+- AI balonu tek liste: iki ayrı balonun yerine en önemli 3 oturum hep görünür, en acili en altta. Plan adımı, son araç ve araç süresi her zaman yazar; çalışan satırlar tıkı alttaki pencereye geçirir (ADR-0104)
+
+### Kaldırıldı
+- "Ayrıntılı balon" ve "Balon şeffaflığı" ayarları, kayan yazı ve balonun solması (ADR-0104). `taskbar.toml`'daki eski anahtarlar yok sayılır
 
 ### Düzeltildi
 - Varsayılan Claude hesabı başka bir girişten (`.claude-*`) okunurken arayüzdeki Claude geçmişi ve "dolar ~" tahmini güncellenmeye devam eder
